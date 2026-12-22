@@ -31,7 +31,8 @@
    - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
 7. **与任务网/AgentNet 结合**：本期只出架构设计与能力卡片示例（docs/TASKNET-AGENTNET.md、docs/agent-card.example.json），**未接通**；二期实现出站领单客户端。
 8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/serve-webhook`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
-9. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
+9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
+10. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
 
 技术约束：纯 Python 3.11+ 标准库，零第三方依赖；状态存 JSON/JSONL 文件。
 

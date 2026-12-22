@@ -45,7 +45,7 @@ class ScanTextTest(unittest.TestCase):
         own = "https://github" + ".com/zhanglunet/open-ai-coworker"
         self.assertEqual(self.rules(own), [])
         # 已确认公开并明确引用的技能包仓库放行
-        for allowed in ("obra/superpowers", "zhanglunet/livepowers"):
+        for allowed in ("obra/superpowers", "zhanglunet/livepowers", "zhanglunet/req-code-kb"):
             self.assertEqual(self.rules("https://github" + ".com/" + allowed), [])
         # 同名但不同 owner 不放行
         self.assertIn(

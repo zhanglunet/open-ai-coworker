@@ -38,6 +38,12 @@
 
 按岗位二选一或叠加装配；团队记忆的 `skill` 类条目是技能沉淀入口（纠正→验证→固化）。装配与档案 scopes、任务网派单的对应关系见 [docs/SKILLS.md](docs/SKILLS.md)。
 
+## 代码+需求知识库与开发日志
+
+开发全程参考代码文档知识库方法：[req-code-kb](https://github.com/zhanglunet/req-code-kb)（MIT，按需求建代码知识库：一个需求只给最小完备上下文，来源是代码、需求文档与群消息，零依赖 Python）。本仓知识库在 [docs/kb/](docs/kb/index.md)：按需求分页（需求出处/代码模块与关键符号/对应测试/当前状态/最小上下文清单）+ 机器可读 `context.jsonl`，由 `scripts/build_kb.py` 扫描代码/文档/测试生成。改代码前先查对应需求页，改完跑生成器更新；CI 的 `--check` 门禁保证知识库随仓同步（没有独立实时同步服务，靠 CI 把关）。
+
+开发日志在 [docs/devlog/](docs/devlog/README.md)：每天一篇、按可公开发布口径写（脱敏、如实标未验收），随当日 PR 提交。日志是时间线，知识库是需求页，两者分工。
+
 ## 快速开始
 
 ```bash
@@ -83,6 +89,7 @@ python3 -m open_ai_coworker audit tail
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 python3 scripts/check_public_safe.py
+python3 scripts/build_kb.py --check
 ```
 
 ## MVP 范围与路线图

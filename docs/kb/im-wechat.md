@@ -1,0 +1,42 @@
+# IM 抽象与微信研究
+
+- 需求 ID：`im-wechat`
+- 当前状态：飞书已实现；微信为研究结论（不接入）
+
+<!-- kb:manual:start -->
+需求出处：docs/WECHAT-RESEARCH.md。第二期其他 IM 实现 im.IMAdapter（企微智能机器人长连接优先）；个人微信无官方 API、非官方手段违规，只研究不接入，不留空壳代码。
+<!-- kb:manual:end -->
+
+<!-- kb:generated:start -->
+### 代码模块与关键符号（生成）
+
+- `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
+  - 类 `InboundMessage`
+  - 类 `IMAdapter`：`send_text(self, chat_id, content)`, `parse_event(self, payload)`
+- `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
+  - 类 `FeishuError`
+  - 类 `FeishuConfigError`
+  - 类 `FeishuVerificationError`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 函数 `urllib_transport(method, url, headers, body)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink)`
+
+### 需求文档（生成）
+
+- [`docs/WECHAT-RESEARCH.md`](../../docs/WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
+- [`docs/FEISHU.md`](../../docs/FEISHU.md) — 飞书接入（第一期 MVP）
+
+### 对应测试（生成）
+
+- `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+
+### 最小完备上下文清单（生成）
+
+改本需求前只需读：
+
+- `docs/WECHAT-RESEARCH.md`
+- `docs/FEISHU.md`
+- `src/open_ai_coworker/im.py`
+- `src/open_ai_coworker/feishu.py`
+- `tests/test_feishu.py`
+<!-- kb:generated:end -->

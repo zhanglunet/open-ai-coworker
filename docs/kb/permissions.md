@@ -1,0 +1,35 @@
+# 权限边界
+
+- 需求 ID：`permissions`
+- 当前状态：已实现
+
+<!-- kb:manual:start -->
+需求出处：PRD 第一期范围第 2 条。群白名单、敏感群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。
+<!-- kb:manual:end -->
+
+<!-- kb:generated:start -->
+### 代码模块与关键符号（生成）
+
+- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+  - 类 `Decision`
+  - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
+- `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
+  - 类 `CoworkerProfile`：`to_dict(self)`, `from_dict(cls, data)`
+
+### 需求文档（生成）
+
+- [`docs/PRD.md`](../../docs/PRD.md) — PRD · Open AI Coworker 第一期（MVP）
+
+### 对应测试（生成）
+
+- `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
+
+### 最小完备上下文清单（生成）
+
+改本需求前只需读：
+
+- `docs/PRD.md`
+- `src/open_ai_coworker/permissions.py`
+- `src/open_ai_coworker/profile.py`
+- `tests/test_open_ai_coworker.py`
+<!-- kb:generated:end -->

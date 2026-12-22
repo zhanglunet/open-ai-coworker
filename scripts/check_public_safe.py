@@ -32,6 +32,7 @@ ALLOW_GITHUB_REPOS = {
     ("zhanglunet", "open-ai-coworker"),
     ("obra", "superpowers"),
     ("zhanglunet", "livepowers"),
+    ("zhanglunet", "req-code-kb"),
 }
 
 RULES: list[tuple[str, re.Pattern]] = [
