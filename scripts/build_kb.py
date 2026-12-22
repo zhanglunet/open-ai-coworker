@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""代码+需求知识库生成器（docs/kb/），纯标准库。
+
+方法参考 req-code-kb（https://github.com/zhanglunet/req-code-kb，
+MIT）：按需求建页，每页只给最小完备上下文——需求出处、对应代码
+模块与关键符号、对应测试、当前状态；另附机器可读 context.jsonl。
+
+- 需求页分人工区与生成区（HTML 注释标记分隔）：生成器只重写
+  生成区，人工区原样保留（首次生成时填入默认说明，之后可手改）。
+- 生成区内容来自扫描：src/ 用 ast 提取模块 docstring 首行、
+  类与函数签名；docs/*.md 标题；tests/ 测试类名。确定性输出，
+  同一仓库状态生成结果逐字一致。
+- 「随仓更新」靠 CI 门禁：`--check` 时生成结果与仓内不一致
+  即非零退出，改了代码/文档没同步知识库的 PR 会红。
+  没有独立实时同步服务。
+
+用法：
+  python3 scripts/build_kb.py           # 生成/更新 docs/kb/
+  python3 scripts/build_kb.py --check   # 只校验是否过期
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import sys
+from pathlib import Path
+
+MANUAL_START = "<!-- kb:manual:start -->"
+MANUAL_END = "<!-- kb:manual:end -->"
+GEN_START = "<!-- kb:generated:start -->"
+GEN_END = "<!-- kb:generated:end -->"
+
+# 需求注册表：id / 标题 / 状态 / 需求文档 / 代码文件 / 测试文件 / 人工说明
+REQUIREMENTS: list[dict] = [
+    {
+        "id": "identity-onboarding",
+        "title": "档案与入职审批",
+        "status": "已实现",
+        "docs": ["docs/PRD.md"],
+        "files": [
+            "src/open_ai_coworker/profile.py",
+            "src/open_ai_coworker/onboarding.py",
+        ],
+        "tests": ["tests/test_open_ai_coworker.py"],
+        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
+    },
+    {
+        "id": "permissions",
+        "title": "权限边界",
+        "status": "已实现",
+        "docs": ["docs/PRD.md"],
+        "files": [
+            "src/open_ai_coworker/permissions.py",
+            "src/open_ai_coworker/profile.py",
+        ],
+        "tests": ["tests/test_open_ai_coworker.py"],
+        "manual": "需求出处：PRD 第一期范围第 2 条。群白名单、敏感群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。",
+    },
+    {
+        "id": "memory",
+        "title": "团队记忆",
+        "status": "已实现（v1）",
+        "docs": ["docs/PRD.md", "docs/SKILLS.md"],
+        "files": ["src/open_ai_coworker/memory.py"],
+        "tests": ["tests/test_open_ai_coworker.py"],
+        "manual": "需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。",
+    },
+    {
+        "id": "drafts-feishu",
+        "title": "草稿门与飞书接入",
+        "status": "已实现（未经真实租户验收）",
+        "docs": ["docs/PRD.md", "docs/FEISHU.md"],
+        "files": [
+            "src/open_ai_coworker/drafts.py",
+            "src/open_ai_coworker/feishu.py",
+            "src/open_ai_coworker/cli.py",
+        ],
+        "tests": ["tests/test_feishu.py", "tests/test_open_ai_coworker.py"],
+        "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、send_draft 发送并标 sent；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。",
+    },
+    {
+        "id": "im-wechat",
+        "title": "IM 抽象与微信研究",
+        "status": "飞书已实现；微信为研究结论（不接入）",
+        "docs": ["docs/WECHAT-RESEARCH.md", "docs/FEISHU.md"],
+        "files": [
+            "src/open_ai_coworker/im.py",
+            "src/open_ai_coworker/feishu.py",
+        ],
+        "tests": ["tests/test_feishu.py"],
+        "manual": "需求出处：docs/WECHAT-RESEARCH.md。第二期其他 IM 实现 im.IMAdapter（企微智能机器人长连接优先）；个人微信无官方 API、非官方手段违规，只研究不接入，不留空壳代码。",
+    },
+    {
+        "id": "tasknet-agentnet",
+        "title": "与任务网/AgentNet 结合",
+        "status": "架构设计，未接通",
+        "docs": ["docs/TASKNET-AGENTNET.md", "docs/agent-card.example.json"],
+        "files": [
+            "src/open_ai_coworker/permissions.py",
+            "src/open_ai_coworker/drafts.py",
+            "src/open_ai_coworker/audit.py",
+        ],
+        "tests": [],
+        "manual": "需求出处：docs/TASKNET-AGENTNET.md。三层分工（目录/派单验收/执行）、公网实例出站领单桥、L1/L2 与草稿门复用、数据分级。本期只有架构与能力卡片示例，未实现领单客户端；二期实现时在本页补代码与测试。",
+    },
+    {
+        "id": "skills",
+        "title": "技能层（引用 Superpowers / livepowers）",
+        "status": "引用已落地；装配工具二期",
+        "docs": ["docs/SKILLS.md"],
+        "files": [
+            "src/open_ai_coworker/memory.py",
+            "src/open_ai_coworker/profile.py",
+        ],
+        "tests": [],
+        "manual": "需求出处：docs/SKILLS.md。本仓管身份治理，技能包引用 Superpowers（编码方法）与 livepowers（业务工作流），只链接不 vendor。装什么技能才声明什么 scope；记忆 skill 条目是沉淀入口。",
+    },
+    {
+        "id": "audit-cli",
+        "title": "审计与 CLI",
+        "status": "已实现",
+        "docs": ["docs/PRD.md"],
+        "files": [
+            "src/open_ai_coworker/audit.py",
+            "src/open_ai_coworker/cli.py",
+        ],
+        "tests": ["tests/test_open_ai_coworker.py", "tests/test_feishu.py"],
+        "manual": "需求出处：PRD 第一期范围第 5、8 条。append-only JSONL 审计覆盖建档案/入职迁移/记忆/草稿入队与裁决与发送；CLI 子命令 init/onboard/memory/draft/feishu/audit，数据目录默认 ./.coworker。",
+    },
+    {
+        "id": "public-safe-kb",
+        "title": "脱敏、知识库与开发日志",
+        "status": "已实现",
+        "docs": ["docs/devlog/README.md"],
+        "files": [
+            "scripts/check_public_safe.py",
+            "scripts/build_kb.py",
+        ],
+        "tests": ["tests/test_public_safe.py", "tests/test_build_kb.py"],
+        "manual": "开源仓脱敏：无公司名/真实人名/私有仓链接，示例虚构；check_public_safe.py 通用模式拦截，CI 把关。本知识库由 build_kb.py 生成、CI --check 防过期；开发日志 docs/devlog/ 是时间线，不进 context.jsonl 需求清单。",
+    },
+]
+
+
+def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    args = [a.arg for a in node.args.args]
+    if node.args.vararg:
+        args.append("*" + node.args.vararg.arg)
+    args += [a.arg for a in node.args.kwonlyargs]
+    if node.args.kwarg:
+        args.append("**" + node.args.kwarg.arg)
+    return f"{node.name}({', '.join(args)})"
+
+
+def scan_python(path: Path) -> dict:
+    """提取模块 docstring 首行、顶层类（含方法名）与函数签名。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    doc = (ast.get_docstring(tree) or "").strip().splitlines()
+    classes = []
+    functions = []
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            methods = [
+                _signature(item)
+                for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and not item.name.startswith("_")
+            ]
+            classes.append({"name": node.name, "methods": methods})
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not node.name.startswith("_"):
+                functions.append(_signature(node))
+    return {
+        "doc": doc[0] if doc else "",
+        "classes": classes,
+        "functions": functions,
+    }
+
+
+def scan_test_classes(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name.endswith("Test")
+    ]
+
+
+def doc_title(path: Path) -> str:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
+    return path.name
+
+
+def _generated_section(root: Path, req: dict) -> str:
+    lines = ["### 代码模块与关键符号（生成）", ""]
+    for rel in req["files"]:
+        path = root / rel
+        if not path.exists():
+            lines.append(f"- `{rel}`（缺失，待补）")
+            continue
+        if path.suffix == ".py":
+            info = scan_python(path)
+            lines.append(f"- `{rel}` — {info['doc']}")
+            for cls in info["classes"]:
+                methods = ", ".join(f"`{m}`" for m in cls["methods"])
+                lines.append(f"  - 类 `{cls['name']}`" + (f"：{methods}" if methods else ""))
+            for fn in info["functions"]:
+                lines.append(f"  - 函数 `{fn}`")
+        else:
+            lines.append(f"- `{rel}`")
+    lines += ["", "### 需求文档（生成）", ""]
+    for rel in req["docs"]:
+        path = root / rel
+        title = doc_title(path) if path.exists() and path.suffix == ".md" else rel
+        lines.append(f"- [`{rel}`](../../{rel}) — {title}")
+    lines += ["", "### 对应测试（生成）", ""]
+    if not req["tests"]:
+        lines.append("- （暂无直接测试，状态见上）")
+    for rel in req["tests"]:
+        path = root / rel
+        classes = scan_test_classes(path) if path.exists() else []
+        lines.append(f"- `{rel}`：" + (", ".join(f"`{c}`" for c in classes) or "（无测试类）"))
+    lines += [
+        "",
+        "### 最小完备上下文清单（生成）",
+        "",
+        "改本需求前只需读：",
+        "",
+    ]
+    for rel in req["docs"] + req["files"] + req["tests"]:
+        lines.append(f"- `{rel}`")
+    return "\n".join(lines) + "\n"
+
+
+def _extract_manual(existing: str | None, default: str) -> str:
+    if existing and MANUAL_START in existing and MANUAL_END in existing:
+        start = existing.index(MANUAL_START) + len(MANUAL_START)
+        end = existing.index(MANUAL_END)
+        return existing[start:end].strip("\n")
+    return default
+
+
+def requirement_page(root: Path, req: dict, existing: str | None) -> str:
+    manual = _extract_manual(existing, req["manual"])
+    return (
+        f"# {req['title']}\n\n"
+        f"- 需求 ID：`{req['id']}`\n"
+        f"- 当前状态：{req['status']}\n\n"
+        f"{MANUAL_START}\n{manual}\n{MANUAL_END}\n\n"
+        f"{GEN_START}\n{_generated_section(root, req)}{GEN_END}\n"
+    )
+
+
+def code_index_page(root: Path) -> str:
+    lines = [
+        "# 代码索引（生成）",
+        "",
+        "由 `scripts/build_kb.py` 扫描生成，勿手改。改代码后跑生成器更新，CI `--check` 把关。",
+        "",
+        "## src/ 模块",
+        "",
+    ]
+    src = root / "src"
+    for path in sorted(src.rglob("*.py")) if src.exists() else []:
+        rel = path.relative_to(root).as_posix()
+        info = scan_python(path)
+        symbols = [c["name"] for c in info["classes"]] + info["functions"]
+        lines.append(f"- `{rel}` — {info['doc']}")
+        if symbols:
+            lines.append("  - " + ", ".join(f"`{s}`" for s in symbols))
+    lines += ["", "## docs/ 文档标题", ""]
+    docs = root / "docs"
+    for path in sorted(docs.glob("*.md")) if docs.exists() else []:
+        rel = path.relative_to(root).as_posix()
+        lines.append(f"- [`{rel}`](../{path.name}) — {doc_title(path)}")
+    lines += ["", "## tests/ 测试类", ""]
+    tests = root / "tests"
+    for path in sorted(tests.glob("test_*.py")) if tests.exists() else []:
+        rel = path.relative_to(root).as_posix()
+        classes = scan_test_classes(path)
+        lines.append(f"- `{rel}`：" + ", ".join(f"`{c}`" for c in classes))
+    lines.append("")
+    lines.append("开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。")
+    return "\n".join(lines) + "\n"
+
+
+def index_page() -> str:
+    lines = [
+        "# 代码+需求知识库",
+        "",
+        "按需求建页，每页只给最小完备上下文（需求出处、代码模块与关键符号、",
+        "对应测试、当前状态），方法参考",
+        "[req-code-kb](https://github.com/zhanglunet/req-code-kb)（MIT，",
+        "按需求建代码知识库：一个需求只给最小完备上下文）。",
+        "",
+        "## 开发流程",
+        "",
+        "1. 改代码/需求前，先查对应需求页的最小上下文清单，只读清单内文件。",
+        "2. 改完跑 `python3 scripts/build_kb.py` 更新知识库，随 PR 一起提交；",
+        "   需求页人工区可手改，生成区勿手改。",
+        "3. CI 跑 `build_kb.py --check` + unittest + 脱敏检查：改了代码/文档",
+        "   没同步知识库，PR 就红。「随仓更新」靠 CI 门禁保证，",
+        "   没有独立实时同步服务。",
+        "",
+        "## 需求页",
+        "",
+        "| 需求 | 状态 | 页 |",
+        "|---|---|---|",
+    ]
+    for req in REQUIREMENTS:
+        lines.append(f"| {req['title']} | {req['status']} | [{req['id']}.md]({req['id']}.md) |")
+    lines += [
+        "",
+        "- [code-index.md](code-index.md)：全仓代码/文档/测试索引（生成）",
+        "- [context.jsonl](context.jsonl)：机器可读最小上下文清单（每行一条需求）",
+        "",
+        "## 与开发日志的分工",
+        "",
+        "知识库是**需求页**（按主题、随代码更新）；",
+        "[开发日志](../devlog/README.md) 是**时间线**（每天一篇、可公开发布）。",
+        "日志不进 context.jsonl，避免污染最小上下文。",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def context_jsonl() -> str:
+    lines = []
+    for req in REQUIREMENTS:
+        record = {
+            "requirement": req["id"],
+            "title": req["title"],
+            "status": req["status"],
+            "files": req["files"],
+            "docs": req["docs"],
+            "tests": req["tests"],
+        }
+        lines.append(json.dumps(record, ensure_ascii=False, sort_keys=True))
+    return "\n".join(lines) + "\n"
+
+
+def generate(root: Path) -> dict[str, str]:
+    """返回 {相对路径: 期望内容}，不写盘。"""
+    outputs: dict[str, str] = {}
+    for req in REQUIREMENTS:
+        rel = f"docs/kb/{req['id']}.md"
+        existing_path = root / rel
+        existing = (
+            existing_path.read_text(encoding="utf-8") if existing_path.exists() else None
+        )
+        outputs[rel] = requirement_page(root, req, existing)
+    outputs["docs/kb/index.md"] = index_page()
+    outputs["docs/kb/code-index.md"] = code_index_page(root)
+    outputs["docs/kb/context.jsonl"] = context_jsonl()
+    return outputs
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="生成/校验 docs/kb 知识库")
+    parser.add_argument("--check", action="store_true", help="只校验，过期则非零退出")
+    parser.add_argument("--root", default=None, help="仓库根目录（默认脚本上级目录）")
+    args = parser.parse_args(argv)
+    root = Path(args.root) if args.root else Path(__file__).resolve().parent.parent
+    outputs = generate(root)
+    stale = []
+    for rel, content in sorted(outputs.items()):
+        path = root / rel
+        current = path.read_text(encoding="utf-8") if path.exists() else None
+        if current != content:
+            stale.append(rel)
+            if not args.check:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+    if args.check and stale:
+        print("知识库已过期，请跑 python3 scripts/build_kb.py 更新：")
+        for rel in stale:
+            print(f"  {rel}")
+        return 1
+    print("知识库已是最新" if not stale else f"已更新 {len(stale)} 个知识库文件")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

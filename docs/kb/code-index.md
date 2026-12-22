@@ -1,0 +1,43 @@
+# 代码索引（生成）
+
+由 `scripts/build_kb.py` 扫描生成，勿手改。改代码后跑生成器更新，CI `--check` 把关。
+
+## src/ 模块
+
+- `src/open_ai_coworker/__init__.py` — Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。
+- `src/open_ai_coworker/__main__.py` — 
+- `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
+  - `AuditLog`, `utc_now_iso()`
+- `src/open_ai_coworker/cli.py` — 命令行入口。
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_audit(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+- `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
+  - `DraftQueue`, `send_draft(queue, draft_id, adapter, actor)`
+- `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
+  - `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink)`
+- `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
+  - `InboundMessage`, `IMAdapter`
+- `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
+  - `MemoryStore`
+- `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
+  - `InvalidTransition`, `Onboarding`
+- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+  - `Decision`, `PermissionPolicy`
+- `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
+  - `CoworkerProfile`
+
+## docs/ 文档标题
+
+- [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
+- [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
+- [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
+- [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）
+- [`docs/WECHAT-RESEARCH.md`](../WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
+
+## tests/ 测试类
+
+- `tests/test_build_kb.py`：`BuildKbTest`
+- `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
+- `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+
+开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。

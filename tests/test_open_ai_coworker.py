@@ -23,8 +23,8 @@ def make_profile(**overrides) -> CoworkerProfile:
     kwargs = dict(
         name="小同",
         department="产品部",
-        supervisor="张路",
-        collaborators=["王鹏"],
+        supervisor="王经理",
+        collaborators=["李小明"],
         scopes=["read:group", "draft:reply"],
         group_allowlist=["g1", "g-secret"],
         sensitive_groups=["g-secret"],
@@ -58,7 +58,7 @@ class OnboardingTest(unittest.TestCase):
 
     def test_happy_path_two_approvals(self):
         self.assertEqual(self.flow.submit("admin"), "pending_supervisor")
-        self.assertEqual(self.flow.approve_supervisor("张路"), "pending_department")
+        self.assertEqual(self.flow.approve_supervisor("王经理"), "pending_department")
         self.assertEqual(self.flow.approve_department("部门负责人"), "active")
         self.assertTrue(self.flow.is_active)
         actions = [e["action"] for e in self.audit.all()]
@@ -76,11 +76,11 @@ class OnboardingTest(unittest.TestCase):
     def test_supervisor_approval_only_by_supervisor(self):
         self.flow.submit("admin")
         with self.assertRaises(InvalidTransition):
-            self.flow.approve_supervisor("王鹏")
+            self.flow.approve_supervisor("李小明")
 
     def test_suspend_and_reinstate_requires_reonboarding(self):
         self.flow.submit("admin")
-        self.flow.approve_supervisor("张路")
+        self.flow.approve_supervisor("王经理")
         self.flow.approve_department("部门负责人")
         self.assertEqual(self.flow.suspend("admin"), "suspended")
         self.assertEqual(self.flow.reinstate("admin"), "draft")
@@ -122,14 +122,14 @@ class MemoryTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_add_and_list_by_kind(self):
-        self.store.add("rule", "周报周五 17 点前交", source="张路纠正")
+        self.store.add("rule", "周报周五 17 点前交", source="王经理纠正")
         self.store.add("fact", "上线窗口是周二", source="群公告")
         self.assertEqual(len(self.store.list()), 2)
         self.assertEqual(len(self.store.list(kind="rule")), 1)
 
     def test_correct_supersedes_without_deleting(self):
-        old = self.store.add("rule", "周报周五交", source="张路")
-        new = self.store.correct(old["id"], "周报周四 17 点前交", source="张路纠正")
+        old = self.store.add("rule", "周报周五交", source="王经理")
+        new = self.store.correct(old["id"], "周报周四 17 点前交", source="王经理纠正")
         self.assertEqual(new["version"], 2)
         active = self.store.list(kind="rule")
         self.assertEqual([e["id"] for e in active], [new["id"]])
@@ -160,22 +160,22 @@ class DraftsTest(unittest.TestCase):
     def test_approve_marks_sendable(self):
         draft = self.queue.add("收到，明天给结论", group_id="g1", created_by="小同")
         self.assertEqual(draft["status"], "pending")
-        approved = self.queue.approve(draft["id"], actor="张路")
+        approved = self.queue.approve(draft["id"], actor="王经理")
         self.assertEqual(approved["status"], "sendable")
-        self.assertEqual(approved["decided_by"], "张路")
+        self.assertEqual(approved["decided_by"], "王经理")
 
     def test_reject_and_no_double_decision(self):
         draft = self.queue.add("草稿", group_id="g1", created_by="小同")
-        self.queue.reject(draft["id"], actor="张路")
+        self.queue.reject(draft["id"], actor="王经理")
         with self.assertRaises(ValueError):
-            self.queue.approve(draft["id"], actor="张路")
+            self.queue.approve(draft["id"], actor="王经理")
 
-    def test_feishu_adapter_is_stub(self):
-        adapter = FeishuAdapter()
-        with self.assertRaises(NotImplementedError):
-            adapter.read_messages("g1")
-        with self.assertRaises(NotImplementedError):
-            adapter.send_message("g1", "hi")
+    def test_feishu_adapter_requires_env_config(self):
+        # 飞书已真接入（见 tests/test_feishu.py）；无凭据时明确报错
+        from open_ai_coworker import FeishuConfigError
+
+        with self.assertRaises(FeishuConfigError):
+            FeishuAdapter.from_env({})
 
 
 class AuditTest(unittest.TestCase):
@@ -183,7 +183,7 @@ class AuditTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             log = AuditLog(Path(tmp) / "audit.jsonl")
             log.append("admin", "coworker.init", "小同")
-            log.append("张路", "draft.approve", "d1")
+            log.append("王经理", "draft.approve", "d1")
             entries = log.tail(1)
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0]["action"], "draft.approve")
@@ -196,22 +196,22 @@ class CliSmokeTest(unittest.TestCase):
             base = ["--data-dir", tmp]
             self.assertEqual(cli_main(base + [
                 "init", "--name", "小同", "--department", "产品部",
-                "--supervisor", "张路", "--groups", "g1,g-secret",
+                "--supervisor", "王经理", "--groups", "g1,g-secret",
                 "--sensitive-groups", "g-secret",
             ]), 0)
             self.assertEqual(cli_main(base + ["onboard", "submit", "--actor", "admin"]), 0)
-            self.assertEqual(cli_main(base + ["onboard", "approve-supervisor", "--actor", "张路"]), 0)
+            self.assertEqual(cli_main(base + ["onboard", "approve-supervisor", "--actor", "王经理"]), 0)
             self.assertEqual(cli_main(base + ["onboard", "approve-department", "--actor", "部门负责人"]), 0)
             self.assertEqual(cli_main(base + [
                 "memory", "add", "--kind", "rule",
-                "--content", "周报周四交", "--source", "张路纠正",
+                "--content", "周报周四交", "--source", "王经理纠正",
             ]), 0)
             self.assertEqual(cli_main(base + [
                 "draft", "add", "--group", "g1",
                 "--content", "收到", "--by", "小同",
             ]), 0)
             drafts = DraftQueue(Path(tmp) / "drafts.json").list()
-            self.assertEqual(cli_main(base + ["draft", "approve", drafts[0]["id"], "--by", "张路"]), 0)
+            self.assertEqual(cli_main(base + ["draft", "approve", drafts[0]["id"], "--by", "王经理"]), 0)
             self.assertEqual(cli_main(base + ["audit", "tail", "-n", "5"]), 0)
 
 

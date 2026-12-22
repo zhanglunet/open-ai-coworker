@@ -1,0 +1,91 @@
+# 飞书接入（第一期 MVP）
+
+公网开源版口径：实例部署在你自己的公网服务器上，通过飞书开放平台
+**企业自建应用**机器人收发消息。代码已实现并有 mock 单测覆盖，
+**未经真实租户验收**——上线前请按文末清单在你的租户里真机走一遍。
+
+## 1. 在飞书开放平台建应用
+
+1. 打开飞书开放平台开发者后台，创建**企业自建应用**（不要选商店应用）。
+2. 在应用能力里启用**机器人**。
+3. 权限管理里开通（至少）：
+   - `im:message`（获取与发送单聊、群组消息）；
+   - `im:message:send_as_bot`（以应用的身份发消息）；
+   - 如需读群成员等信息，再按需开通对应只读权限，遵循最小权限。
+4. 凭证与基础信息页拿到 App ID / App Secret（只放环境变量，见下）。
+5. 创建版本并发布（企业自建应用需管理员审核通过后机器人才能进群）。
+
+## 2. 配置环境变量
+
+凭据只从环境变量读，绝不写进代码、配置文件或仓库：
+
+```bash
+export FEISHU_APP_ID=cli_xxxxxxxxxxxx        # 你的 App ID
+export FEISHU_APP_SECRET=<在后台复制，不要提交进任何仓库>
+export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 Verification Token>
+```
+
+## 3. 把机器人拉进群，拿到 chat_id
+
+1. 在飞书群设置里添加机器人（选你刚发布的应用）。
+2. 群的 `chat_id`（`oc_` 开头）获取方式任一：
+   - 先启动下面的 webhook，在群里发一条消息，落盘的
+     `inbox.jsonl` 里有 `chat_id`（首次可临时把该群加入白名单，
+     或先看服务日志打印的 chat_id）；
+   - 调开放平台「获取群列表」接口查。
+3. 把 chat_id 写进 AI 同事档案的群白名单：
+   `init --groups oc_xxx,oc_yyy`（敏感群另加 `--sensitive-groups`）。
+   白名单外的群消息会被 webhook 直接忽略，草稿也只发往白名单群
+   （草稿的 group 字段即 chat_id）。
+
+## 4. 事件订阅（接收消息）
+
+1. 开放平台「事件与回调」→ 事件订阅，订阅
+   `im.message.receive_v1`（接收消息）。
+2. 请求地址填你公网实例的 HTTPS 回调地址，例如
+   `https://coworker.example.com/feishu/webhook`。
+   **飞书要求公网 HTTPS**：本机服务只监听 HTTP 端口，
+   公网部署须在前面加 HTTPS 反向代理（如 Caddy / Nginx +
+   Let's Encrypt 证书），把路径转发到本机端口。
+3. 加密策略选**明文模式**并配置 Verification Token
+   （与 `FEISHU_VERIFICATION_TOKEN` 一致）。加密模式
+   （Encrypt Key / AES）本期不支持，后续期再加；
+   未配置 token 时服务拒绝一切事件（fail-close）。
+4. 保存时飞书会发 `url_verification` challenge，服务会自动回应。
+
+启动接收服务：
+
+```bash
+export PYTHONPATH=src
+python3 -m open_ai_coworker feishu serve-webhook --port 8765
+# 白名单缺省读档案 group_allowlist，也可 --groups oc_xxx,oc_yyy 覆盖
+```
+
+白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印；
+后续由运行时/模型消费（本期不自动回复，回复走草稿门）。
+
+## 5. 发送（过草稿门）
+
+AI 只起草，人工批准后才发送：
+
+```bash
+python3 -m open_ai_coworker draft add --group oc_xxx --content "收到，明天给结论" --by 小同
+python3 -m open_ai_coworker draft approve <草稿ID> --by 王经理
+python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
+```
+
+只有 `sendable` 草稿能发；`pending` / `rejected` / 已 `sent`
+一律拒绝（防重复发）。发送失败草稿保持 `sendable` 可重试；
+注意若飞书已收到但响应丢失，重试可能重复发送（已知边界）。
+每次发送写审计 `draft.send`。
+
+## 真机验收清单（未经真实租户验收，逐项打勾）
+
+- [ ] 自建应用发布成功，机器人能被拉进测试群
+- [ ] 环境变量配置后 `feishu send-draft` 能把批准草稿发进测试群
+- [ ] 未批准（pending）草稿发送被拒绝
+- [ ] 事件订阅 challenge 验证通过（后台保存成功）
+- [ ] 群里发消息，`inbox.jsonl` 出现对应记录，chat_id/sender/text 正确
+- [ ] 白名单外群发消息不落盘
+- [ ] verification token 改错后事件被 403 拒绝
+- [ ] 审计日志有 `draft.send` 记录

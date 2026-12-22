@@ -1,8 +1,8 @@
 """回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
 
-本期不真正发送到飞书。FeishuAdapter 是接口桩：接通时在
-read_messages / send_message 处调用 lark-cli（或飞书开放平台 API），
-且 send_message 只应发送 status == "sendable" 的草稿。
+发送必须过草稿门 send_draft()：只发 sendable 草稿（pending /
+rejected / 已 sent 一律拒绝，防重复发），发完标记 sent 并写审计。
+平台发送由 im.IMAdapter 实现（如 feishu.FeishuAdapter）。
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from .audit import AuditLog, utc_now_iso
 PENDING = "pending"
 SENDABLE = "sendable"
 REJECTED = "rejected"
+SENT = "sent"
 
 
 class DraftQueue:
@@ -57,6 +58,8 @@ class DraftQueue:
             "status": PENDING,
             "decided_by": None,
             "decided_at": None,
+            "sent_by": None,
+            "sent_at": None,
         }
         self._drafts.append(draft)
         self._save()
@@ -77,11 +80,32 @@ class DraftQueue:
         return draft
 
     def approve(self, draft_id: str, actor: str) -> dict:
-        """人工批准：草稿变为 sendable（本期仅标记，不发送）。"""
+        """人工批准：草稿变为 sendable，之后才允许经 send_draft 发送。"""
         return self._decide(draft_id, actor, SENDABLE, "draft.approve")
 
     def reject(self, draft_id: str, actor: str) -> dict:
         return self._decide(draft_id, actor, REJECTED, "draft.reject")
+
+    def get(self, draft_id: str) -> dict:
+        return dict(self._find(draft_id))
+
+    def mark_sent(self, draft_id: str, actor: str, detail: str = "") -> dict:
+        """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
+        draft = self._find(draft_id)
+        if draft["status"] != SENDABLE:
+            raise ValueError(
+                f"草稿 {draft_id} 状态为 {draft['status']}，只有 sendable 可发送"
+            )
+        draft["status"] = SENT
+        draft["sent_by"] = actor
+        draft["sent_at"] = utc_now_iso()
+        self._save()
+        if self.audit is not None:
+            self.audit.append(
+                actor, "draft.send", draft_id,
+                detail or f"group={draft['group_id']}",
+            )
+        return draft
 
     def list(self, status: str | None = None) -> list[dict]:
         return [
@@ -89,20 +113,20 @@ class DraftQueue:
         ]
 
 
-class FeishuAdapter:
-    """飞书接入接口桩（本期未接通，如实标注）。
+def send_draft(queue: DraftQueue, draft_id: str, adapter, actor: str = "coworker") -> dict:
+    """草稿门：把一条已批准草稿经 IM 适配器发出。
 
-    接通方式（后续期）：read_messages 调 lark-cli 读群消息（bot 身份，
-    只读白名单群）；send_message 调 lark-cli 以 bot 身份发送，
-    且只发送 DraftQueue 中 status == "sendable" 的草稿。
+    只有 status == "sendable" 才发送；pending / rejected / sent
+    一律拒绝。发送抛错时草稿保持 sendable，可重试（注意：若平台
+    已收到但响应丢失，重试可能重复发送，属已知边界）。
+    成功后标记 sent 并写审计，返回更新后的草稿。
     """
-
-    def read_messages(self, group_id: str, limit: int = 50) -> list[dict]:
-        raise NotImplementedError(
-            "飞书读取未接通：后续在此处调用 lark-cli 读白名单群消息"
+    draft = queue.get(draft_id)
+    if draft["status"] != SENDABLE:
+        raise ValueError(
+            f"草稿 {draft_id} 状态为 {draft['status']}，只有 sendable 可发送"
         )
-
-    def send_message(self, group_id: str, content: str) -> dict:
-        raise NotImplementedError(
-            "飞书发送未接通：后续在此处调用 lark-cli 发送已批准（sendable）草稿"
-        )
+    adapter.send_text(draft["group_id"], draft["content"])
+    return queue.mark_sent(
+        draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}"
+    )

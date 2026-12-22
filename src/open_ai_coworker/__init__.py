@@ -1,13 +1,15 @@
-"""Open AI Coworker：开源自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。"""
+"""Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。"""
 
 from .audit import AuditLog
-from .drafts import DraftQueue, FeishuAdapter
+from .drafts import DraftQueue, send_draft
+from .feishu import FeishuAdapter, FeishuConfigError, FeishuError
+from .im import IMAdapter, InboundMessage
 from .memory import MemoryStore
 from .onboarding import InvalidTransition, Onboarding
 from .permissions import Decision, PermissionPolicy
 from .profile import CoworkerProfile
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "AuditLog",
@@ -15,9 +17,14 @@ __all__ = [
     "Decision",
     "DraftQueue",
     "FeishuAdapter",
+    "FeishuConfigError",
+    "FeishuError",
+    "IMAdapter",
+    "InboundMessage",
     "InvalidTransition",
     "MemoryStore",
     "Onboarding",
     "PermissionPolicy",
+    "send_draft",
     "__version__",
 ]

@@ -1,0 +1,55 @@
+# 草稿门与飞书接入
+
+- 需求 ID：`drafts-feishu`
+- 当前状态：已实现（未经真实租户验收）
+
+<!-- kb:manual:start -->
+需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、send_draft 发送并标 sent；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
+<!-- kb:manual:end -->
+
+<!-- kb:generated:start -->
+### 代码模块与关键符号（生成）
+
+- `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor)`, `reject(self, draft_id, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail)`, `list(self, status)`
+  - 函数 `send_draft(queue, draft_id, adapter, actor)`
+- `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
+  - 类 `FeishuError`
+  - 类 `FeishuConfigError`
+  - 类 `FeishuVerificationError`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 函数 `urllib_transport(method, url, headers, body)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink)`
+- `src/open_ai_coworker/cli.py` — 命令行入口。
+  - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`
+  - 函数 `cmd_init(store, args)`
+  - 函数 `cmd_onboard(store, args)`
+  - 函数 `cmd_memory(store, args)`
+  - 函数 `cmd_draft(store, args)`
+  - 函数 `cmd_audit(store, args)`
+  - 函数 `cmd_feishu(store, args)`
+  - 函数 `build_parser()`
+  - 函数 `main(argv)`
+
+### 需求文档（生成）
+
+- [`docs/PRD.md`](../../docs/PRD.md) — PRD · Open AI Coworker 第一期（MVP）
+- [`docs/FEISHU.md`](../../docs/FEISHU.md) — 飞书接入（第一期 MVP）
+
+### 对应测试（生成）
+
+- `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
+
+### 最小完备上下文清单（生成）
+
+改本需求前只需读：
+
+- `docs/PRD.md`
+- `docs/FEISHU.md`
+- `src/open_ai_coworker/drafts.py`
+- `src/open_ai_coworker/feishu.py`
+- `src/open_ai_coworker/cli.py`
+- `tests/test_feishu.py`
+- `tests/test_open_ai_coworker.py`
+<!-- kb:generated:end -->
