@@ -2,7 +2,7 @@
 
 ## 背景与定位
 
-对标字节豆包「AI 同事」：团队智能体的分水岭不是聊天能力，而是组织身份——独立档案、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源版用机器人身份模拟编制，自托管、可进内网，治理透明。
+对标字节豆包「AI 同事」：团队智能体的分水岭不是聊天能力，而是组织身份——独立档案、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源版用机器人身份模拟编制，**公网自托管**（部署在自己的服务器上，内网为可选变体），治理透明。
 
 ## 第一期范围（单同事试点）
 
@@ -16,7 +16,7 @@
    - 写操作默认需要人工审批；档案 scopes 含 `write:auto` 才免审批；未声明的 scope 直接拒绝。
 3. **只读 + 起草回复，人工确认**
    - AI 只生成回复草稿入队（pending）；人工 approve 后标记 `sendable`，reject 后关闭；已裁决草稿不可再次裁决。
-   - 本期**不真正发送到飞书**；`FeishuAdapter` 为接口桩（抛 `NotImplementedError`），注明后续接 lark-cli 的位置，且只发送 sendable 草稿。
+   - 发送过草稿门 `send_draft`：只发 sendable，发完标记 `sent` 并写审计；pending/rejected/已 sent 拒绝，防重复发。
 4. **团队记忆 v1**
    - 条目：kind（rule/skill/fact）、content、source（谁纠正/来源）、created_at、version。
    - 纠正时新增新版本，旧条目标记 `superseded` 并保留（可追溯、可回滚）；已 superseded 的条目不能再次被替代。
@@ -24,21 +24,33 @@
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail。
    - 覆盖建档案、入职迁移、记忆写入、草稿入队与裁决。
-6. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
+6. **飞书真接入**（企业自建应用机器人，见 docs/FEISHU.md）
+   - IM 抽象层 `im.IMAdapter`（`send_text` / `parse_event` → `InboundMessage`），飞书为第一期实现；第二期其他 IM（企微长连接优先）实现同一接口，个人微信只研究不接入（docs/WECHAT-RESEARCH.md）。
+   - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。
+   - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）本期不做，须后台选明文+token。
+   - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
+7. **与任务网/AgentNet 结合**：本期只出架构设计与能力卡片示例（docs/TASKNET-AGENTNET.md、docs/agent-card.example.json），**未接通**；二期实现出站领单客户端。
+8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/serve-webhook`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
+9. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
 
 技术约束：纯 Python 3.11+ 标准库，零第三方依赖；状态存 JSON/JSONL 文件。
 
 ## 非目标（第一期不做）
 
-- 真正接通飞书/钉钉/企微（只留接口桩）。
+- 钉钉/企微/Slack 真接入（第二期；个人微信不接入）。
 - 模型调用与 Agent 运行时（长程任务、主动工作、沙箱）。
-- 多同事分工、技能市场、定制工作台、会中实时互动。
+- 多同事分工、技能市场、定制工作台、会中实时互动（技能层引用 Superpowers / livepowers 两个公开技能包，见 docs/SKILLS.md；本期只引用不装配工具）。
 - 用量计费与部门成本归集。
 - Web UI（CLI 先行）。
 
 ## 验收标准
 
 1. CLI 冒烟全流程可跑：init → submit → 两道审批 → active → memory add/list → draft add → approve → audit tail，输出可核对。
-2. unittest 全绿，覆盖：状态机合法/非法迁移、上级审批身份校验、停用与重新审批、群白名单、敏感群隔离、写审批默认与 `write:auto`、未声明 scope 拒绝、记忆 supersede 保留旧条目、草稿审批流与防重复裁决、审计追加与 tail、飞书桩抛错。
+2. unittest 全绿，覆盖：状态机合法/非法迁移、上级审批身份校验、停用与重新审批、群白名单、敏感群隔离、写审批默认与 `write:auto`、未声明 scope 拒绝、记忆 supersede 保留旧条目、草稿审批流与防重复裁决、审计追加与 tail、飞书 token 缓存/刷新与发送形状（mock）、challenge 与 token 校验、事件解析、白名单忽略、草稿门（pending 不发/sendable 发并标 sent/防重复发）、脱敏检查拦截与放行。
 3. 非法操作有明确报错且不改变状态（如 draft 直接部门审批、上级审批人不对、敏感群不在白名单）。
-4. 文档如实标注未接通项（飞书接口桩），不宣称已接通。
+4. 文档如实标注未验收/未接通项（飞书未经真实租户验收、微信为研究结论、任务网为架构设计），不宣称已接通。
+
+## 路线图（第二/三期）
+
+- **第二期**：其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执）+ 1 个业务系统 MCP 连接器、例行主动工作、用量计量、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
+- **第三期**：多同事分工、技能市场/共享（沿用上述技能格式）、定制工作台、会中实时互动。

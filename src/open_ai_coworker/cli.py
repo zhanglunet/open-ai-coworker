@@ -10,8 +10,9 @@ import json
 import sys
 from pathlib import Path
 
-from .audit import AuditLog
-from .drafts import DraftQueue
+from .audit import AuditLog, utc_now_iso
+from .drafts import DraftQueue, send_draft
+from .feishu import FeishuAdapter, FeishuConfigError, FeishuError, process_webhook
 from .memory import KINDS, MemoryStore
 from .onboarding import DRAFT, InvalidTransition, Onboarding
 from .profile import CoworkerProfile
@@ -108,7 +109,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
 def cmd_draft(store: Store, args: argparse.Namespace) -> int:
     if args.draft_action == "add":
         draft = store.drafts.add(args.content, args.group, args.by)
-        print(f"草稿已入队 [{draft['id']}] pending，等待人工确认（本期不自动发送）")
+        print(f"草稿已入队 [{draft['id']}] pending，等待人工确认（批准后才可发送）")
         return 0
     if args.draft_action == "list":
         drafts = store.drafts.list(status=args.status)
@@ -121,7 +122,7 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
     try:
         if args.draft_action == "approve":
             draft = store.drafts.approve(args.draft_id, args.by)
-            print(f"草稿 [{draft['id']}] 已批准 -> sendable（本期仅标记，未发送到飞书）")
+            print(f"草稿 [{draft['id']}] 已批准 -> sendable（用 feishu send-draft 发送）")
         else:
             draft = store.drafts.reject(args.draft_id, args.by)
             print(f"草稿 [{draft['id']}] 已拒绝")
@@ -138,6 +139,97 @@ def cmd_audit(store: Store, args: argparse.Namespace) -> int:
     for entry in entries:
         print(f"{entry['timestamp']} {entry['actor']} {entry['action']} "
               f"target={entry['target']} {entry['detail']}")
+    return 0
+
+
+def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
+    if args.feishu_action == "send-draft":
+        try:
+            adapter = FeishuAdapter.from_env()
+        except FeishuConfigError as exc:
+            print(f"飞书未配置：{exc}", file=sys.stderr)
+            return 1
+        try:
+            draft = send_draft(store.drafts, args.draft_id, adapter, actor=args.by)
+        except (ValueError, KeyError) as exc:
+            print(f"发送被草稿门拒绝：{exc}", file=sys.stderr)
+            return 1
+        except FeishuError as exc:
+            print(f"飞书发送失败（草稿仍为 sendable，可重试）：{exc}", file=sys.stderr)
+            return 1
+        print(f"草稿 [{draft['id']}] 已发送到飞书群 {draft['group_id']} -> sent")
+        return 0
+    return _serve_webhook(store, args)
+
+
+def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
+    """标准库 http.server 接收飞书事件回调。
+
+    公网部署须放在 HTTPS 反向代理之后（飞书回调要求公网 HTTPS），
+    本进程只监听本机/内侧端口。白名单群消息追加落盘 inbox.jsonl，
+    白名单外忽略。详见 docs/FEISHU.md。
+    """
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    try:
+        adapter = FeishuAdapter.from_env(require_verification_token=True)
+    except FeishuConfigError as exc:
+        print(f"飞书未配置：{exc}", file=sys.stderr)
+        return 1
+    allowlist = _split(args.groups)
+    if not allowlist and store.coworker_file.exists():
+        allowlist = store.load_onboarding().profile.group_allowlist
+    inbox = store.dir / "inbox.jsonl"
+
+    def sink(message) -> None:
+        store.dir.mkdir(parents=True, exist_ok=True)
+        record = {
+            "received_at": utc_now_iso(),
+            "platform": message.platform,
+            "chat_id": message.chat_id,
+            "sender_id": message.sender_id,
+            "text": message.text,
+            "message_id": message.message_id,
+            "chat_type": message.chat_type,
+            "message_type": message.message_type,
+            "mentions": list(message.mentions),
+        }
+        with inbox.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 1024 * 1024:
+                self._reply(413, {"error": "bad content length"})
+                return
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                self._reply(400, {"error": "invalid json"})
+                return
+            status, body = process_webhook(payload, adapter, allowlist, sink)
+            self._reply(status, body)
+
+        def _reply(self, status: int, body: dict) -> None:
+            data = json.dumps(body).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *a):  # 不打访问日志，避免刷屏
+            pass
+
+    server = ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
+          f"（白名单群 {len(allowlist)} 个；公网须经 HTTPS 反代暴露）")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     return 0
 
 
@@ -185,7 +277,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft_add.add_argument("--content", required=True)
     p_draft_add.add_argument("--by", required=True, help="起草人（通常是 AI 同事名）")
     p_draft_list = draft_sub.add_parser("list")
-    p_draft_list.add_argument("--status", choices=["pending", "sendable", "rejected"], default=None)
+    p_draft_list.add_argument("--status", choices=["pending", "sendable", "rejected", "sent"], default=None)
     for verb in ("approve", "reject"):
         p = draft_sub.add_parser(verb)
         p.add_argument("draft_id")
@@ -197,6 +289,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_tail = audit_sub.add_parser("tail")
     p_tail.add_argument("-n", type=int, default=20)
     p_audit.set_defaults(func=cmd_audit)
+
+    p_feishu = sub.add_parser("feishu", help="飞书通道（凭据走环境变量，见 docs/FEISHU.md）")
+    feishu_sub = p_feishu.add_subparsers(dest="feishu_action", required=True)
+    p_send = feishu_sub.add_parser("send-draft", help="发送一条已批准（sendable）草稿到飞书群")
+    p_send.add_argument("draft_id")
+    p_send.add_argument("--by", default="coworker", help="发送操作人（记审计）")
+    p_serve = feishu_sub.add_parser("serve-webhook", help="接收飞书事件回调（公网须 HTTPS 反代）")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8765)
+    p_serve.add_argument("--groups", default="",
+                         help="群白名单 ID，逗号分隔；缺省用档案 group_allowlist")
+    p_feishu.set_defaults(func=cmd_feishu)
 
     return parser
 

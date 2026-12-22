@@ -1,6 +1,6 @@
 # Open AI Coworker · 开源 AI 同事
 
-给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、自托管、零第三方依赖（纯 Python 3.11+ 标准库）。
+给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库）。
 
 ## 与豆包「AI 同事」的差异
 
@@ -9,9 +9,9 @@
 | | 豆包 AI 同事 | Open AI Coworker |
 |---|---|---|
 | 身份 | 飞书通讯录正式编制（平台特权） | 机器人身份模拟编制，档案与审批在自有系统 |
-| 部署 | 字节云端 | **开源自托管，可进企业内网**（豆包版目前不支持内网） |
+| 部署 | 字节云端 | **开源、公网自托管**：跑在你自己的服务器上，数据在自己手里（内网部署是可选变体，不是主口径） |
 | 模型 | 豆包大模型 | BYO 模型（任意 OpenAI 兼容接口/开源权重，后续期接入） |
-| 治理 | 平台权限与审计 | 自有权限策略 + append-only 审计日志，数据不出企业 |
+| 治理 | 平台权限与审计 | 自有权限策略 + append-only 审计日志 |
 | 价格 | 按席位/点数订阅 | MIT 开源，只付自己的模型与算力成本 |
 
 一句话：**豆包有工牌，我们有档案、审批和审计**——编制模拟不了，但治理可以做得更透明。
@@ -21,11 +21,22 @@
 1. **身份层**（本期）：AI 同事档案——姓名/部门/直属上级/可协作范围；入职状态机 `draft → pending_supervisor → pending_department → active`，可停用，停用后恢复须重新审批。
 2. **权限层**（本期）：群白名单、敏感群记忆隔离、写操作默认人工审批、scope 能力声明检查。
 3. **记忆层**（本期 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。
-4. **运行时**（后续期）：长程任务、例行/主动工作、沙箱执行——计划借 openclaw / hermes-agent 等开源发动机。
-5. **连接层**（本期仅接口桩）：飞书/钉钉/企微/Slack 通道与业务系统（MCP 连接器）。`FeishuAdapter` 目前是桩，**未接通飞书**，接通位置已在代码中注明（lark-cli）。
+4. **运行时**（后续期）：长程任务、例行/主动工作、沙箱执行。
+5. **连接层**（本期飞书）：IM 抽象层（`im.IMAdapter`）+ 飞书企业自建应用机器人真接入（发送过草稿门、事件订阅 webhook 收消息；**代码已实现、mock 单测覆盖，未经真实租户验收**，见 [docs/FEISHU.md](docs/FEISHU.md)）。第二期接其他 IM——企业微信智能机器人长连接优先，个人微信只研究不接入（[docs/WECHAT-RESEARCH.md](docs/WECHAT-RESEARCH.md)）；业务系统走 MCP 连接器（后续期）。
 6. **模型与计费**（后续期）：BYO 模型网关、点数额度、部门成本归集。
 
-草稿队列贯穿各层：AI 只起草回复，人工 approve 后才标记 `sendable`；本期不真正发送。
+草稿队列贯穿各层：AI 只起草回复，人工 approve 后标记 `sendable`，再经 `feishu send-draft` 发出并标记 `sent`；未批准的一律发不出去。
+
+与任务派单/验收系统（任务网）及智能体目录（AgentNet）的结合是架构设计、**尚未接通**：公网实例以出站领单方式接任务，内网不开放入站，见 [docs/TASKNET-AGENTNET.md](docs/TASKNET-AGENTNET.md)。
+
+## 技能层：引用 Superpowers 与 livepowers
+
+本项目管组织身份与治理（档案/审批/权限/记忆/审计），不自研工作方法论；AI 同事的技能包引用两个公开开源项目（只链接引用，不拷贝代码）：
+
+- **[Superpowers](https://github.com/obra/superpowers)**（MIT）：编码类工作方法——brainstorm、写计划、TDD、代码评审等可组合技能。
+- **[livepowers](https://github.com/zhanglunet/livepowers)**（MIT）：业务智能体工作流（活产品范式）——探索留证据、成功路径固化为经测试的能力、独立验收；定位「业务智能体的 Superpowers」。
+
+按岗位二选一或叠加装配；团队记忆的 `skill` 类条目是技能沉淀入口（纠正→验证→固化）。装配与档案 scopes、任务网派单的对应关系见 [docs/SKILLS.md](docs/SKILLS.md)。
 
 ## 快速开始
 
@@ -33,43 +44,53 @@
 cd open-ai-coworker
 export PYTHONPATH=src
 
-# 1. 建档案（状态 draft）
+# 1. 建档案（状态 draft；--groups 填飞书群 chat_id，oc_ 开头）
 python3 -m open_ai_coworker init --name 小同 --department 产品部 \
-  --supervisor 张路 --groups g1,g-secret --sensitive-groups g-secret
+  --supervisor 王经理 --groups oc_group1,oc_secret --sensitive-groups oc_secret
 
 # 2. 入职两道审批（上级审批须直属上级本人）
 python3 -m open_ai_coworker onboard submit --actor admin
-python3 -m open_ai_coworker onboard approve-supervisor --actor 张路
+python3 -m open_ai_coworker onboard approve-supervisor --actor 王经理
 python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 
 # 3. 团队记忆：被纠正的规则沉淀下来，全组受益
 python3 -m open_ai_coworker memory add --kind rule \
-  --content "周报周四 17 点前交" --source 张路纠正
+  --content "周报周四 17 点前交" --source 王经理纠正
 python3 -m open_ai_coworker memory list
 
-# 4. 回复草稿：AI 起草，人工确认
-python3 -m open_ai_coworker draft add --group g1 --content "收到，明天给结论" --by 小同
+# 4. 回复草稿：AI 起草，人工确认后发送到飞书
+python3 -m open_ai_coworker draft add --group oc_group1 --content "收到，明天给结论" --by 小同
 python3 -m open_ai_coworker draft list
-python3 -m open_ai_coworker draft approve <草稿ID> --by 张路
+python3 -m open_ai_coworker draft approve <草稿ID> --by 王经理
+export FEISHU_APP_ID=cli_xxxxxxxxxxxx
+export FEISHU_APP_SECRET=<开放平台复制，勿提交进仓库>
+python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 
-# 5. 审计留痕
+# 5. 接收飞书群消息（事件订阅 webhook，公网须 HTTPS 反代）
+export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 token>
+python3 -m open_ai_coworker feishu serve-webhook --port 8765
+
+# 6. 审计留痕
 python3 -m open_ai_coworker audit tail
 ```
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl`），可用 `--data-dir` 指定。
+飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-跑测试：
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl`），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+
+跑测试与脱敏检查：
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+python3 scripts/check_public_safe.py
 ```
 
 ## MVP 范围与路线图
 
-**第一期（本仓库现状）**：单同事试点——档案+上级+两道审批、群白名单与敏感群隔离、只读+起草回复人工确认、团队记忆 v1、审计日志。详见 [docs/PRD.md](docs/PRD.md)。
+**第一期（本仓库现状）**：单同事试点——档案+上级+两道审批、群白名单与敏感群隔离、团队记忆 v1、审计日志、**飞书真接入**（自建应用机器人，发送过草稿门、webhook 收消息落盘；未经真实租户验收）。详见 [docs/PRD.md](docs/PRD.md)。
 
-- **第二期**：接任务派单与验收（立案—质证—打回—归档）、接 1 个业务系统（MCP 连接器）、例行主动工作（晨报/催办/巡检）、用量计量与部门成本归集、飞书通道接通（lark-cli）。
-- **第三期**：多同事分工（协调员+专业智能体）、技能沉淀与共享、定制工作台、钉钉/企微/Slack 通道、会中实时互动（视全双工模型成熟度）。
+- **第二期**：其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入，见研究文档）、任务网领单客户端（出站轮询+回执）与 1 个业务系统 MCP 连接器、例行主动工作（晨报/催办/巡检）、用量计量与部门成本归集、技能装配清单与档案联动（引用 Superpowers / livepowers，不自研技能格式）。
+- **第三期**：多同事分工（协调员+专业智能体）、技能市场/共享（沿用 Superpowers / livepowers 技能格式）、定制工作台、会中实时互动（视全双工模型成熟度）。
 
 ## 许可证
 
