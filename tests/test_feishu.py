@@ -13,7 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from open_ai_coworker import AuditLog, DraftQueue, FeishuAdapter, send_draft  # noqa: E402
+from open_ai_coworker import AuditLog, Decision, DraftQueue, FeishuAdapter, send_draft  # noqa: E402
 from open_ai_coworker.cli import main as cli_main  # noqa: E402
 from open_ai_coworker.feishu import (  # noqa: E402
     FeishuConfigError,
@@ -24,6 +24,10 @@ from open_ai_coworker.feishu import (  # noqa: E402
 from open_ai_coworker.im import IMAdapter  # noqa: E402
 
 VERIFY = "verify-me"
+
+
+def allow(draft):
+    return Decision(True, "测试放行")
 
 
 class FakeTransport:
@@ -207,30 +211,30 @@ class DraftGateTest(unittest.TestCase):
     def test_pending_and_rejected_not_sent(self):
         draft = self.queue.add("草稿", group_id="oc_group1", created_by="小同")
         with self.assertRaises(ValueError):
-            send_draft(self.queue, draft["id"], self._adapter([]))
+            send_draft(self.queue, draft["id"], self._adapter([]), allow)
         self.queue.reject(draft["id"], actor="王经理")
         with self.assertRaises(ValueError):
-            send_draft(self.queue, draft["id"], self._adapter([]))
+            send_draft(self.queue, draft["id"], self._adapter([]), allow)
 
     def test_sendable_sent_marked_and_audited_no_resend(self):
         draft = self.queue.add("收到", group_id="oc_group1", created_by="小同")
         self.queue.approve(draft["id"], actor="王经理")
         adapter = self._adapter([token_resp(), {"code": 0, "data": {}}])
-        sent = send_draft(self.queue, draft["id"], adapter, actor="王经理")
+        sent = send_draft(self.queue, draft["id"], adapter, allow, actor="王经理")
         self.assertEqual(sent["status"], "sent")
         self.assertEqual(sent["sent_by"], "王经理")
         self.assertEqual(self.queue.list(status="sent")[0]["id"], draft["id"])
         actions = [e["action"] for e in self.audit.all()]
         self.assertIn("draft.send", actions)
         with self.assertRaises(ValueError):  # 防重复发
-            send_draft(self.queue, draft["id"], self._adapter([]))
+            send_draft(self.queue, draft["id"], self._adapter([]), allow)
 
     def test_send_failure_keeps_sendable(self):
         draft = self.queue.add("收到", group_id="oc_group1", created_by="小同")
         self.queue.approve(draft["id"], actor="王经理")
         adapter = self._adapter([token_resp(), {"code": 1, "msg": "boom"}])
         with self.assertRaises(FeishuError):
-            send_draft(self.queue, draft["id"], adapter)
+            send_draft(self.queue, draft["id"], adapter, allow)
         self.assertEqual(self.queue.get(draft["id"])["status"], "sendable")
 
 

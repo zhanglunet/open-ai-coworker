@@ -62,6 +62,8 @@ python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 # 3. 团队记忆：被纠正的规则沉淀下来，全组受益
 python3 -m open_ai_coworker memory add --kind rule \
   --content "周报周四 17 点前交" --source 王经理纠正
+# 来自某个群的记忆用 --group 标注来源；敏感群的记忆不会出现在其他群的列表里
+python3 -m open_ai_coworker memory list --group oc_group1
 python3 -m open_ai_coworker memory list
 
 # 4. 回复草稿：AI 起草，人工确认后发送到飞书
@@ -82,7 +84,7 @@ python3 -m open_ai_coworker audit tail
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl`），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

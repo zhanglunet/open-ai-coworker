@@ -11,19 +11,23 @@
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_audit(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - `DraftQueue`, `send_draft(queue, draft_id, adapter, actor)`
+  - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
-  - `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink)`
+  - `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`
+- `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
+  - `Inbox`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - `MemoryStore`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - `InvalidTransition`, `Onboarding`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - `CoworkerProfile`
+- `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
+  - `file_lock(path, suffix)`, `write_json(path, data)`
 
 ## docs/ 文档标题
 
@@ -37,6 +41,7 @@
 
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 

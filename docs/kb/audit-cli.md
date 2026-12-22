@@ -14,7 +14,7 @@
   - 类 `AuditLog`：`append(self, actor, action, target, detail)`, `tail(self, n)`, `all(self)`
   - 函数 `utc_now_iso()`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`
+  - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
   - 函数 `cmd_onboard(store, args)`
   - 函数 `cmd_memory(store, args)`

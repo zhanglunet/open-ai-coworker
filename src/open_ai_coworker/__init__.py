@@ -4,9 +4,10 @@ from .audit import AuditLog
 from .drafts import DraftQueue, send_draft
 from .feishu import FeishuAdapter, FeishuConfigError, FeishuError
 from .im import IMAdapter, InboundMessage
+from .inbox import Inbox
 from .memory import MemoryStore
 from .onboarding import InvalidTransition, Onboarding
-from .permissions import Decision, PermissionPolicy
+from .permissions import Decision, PermissionPolicy, authorize_group_action
 from .profile import CoworkerProfile
 
 __version__ = "0.2.0"
@@ -21,10 +22,12 @@ __all__ = [
     "FeishuError",
     "IMAdapter",
     "InboundMessage",
+    "Inbox",
     "InvalidTransition",
     "MemoryStore",
     "Onboarding",
     "PermissionPolicy",
+    "authorize_group_action",
     "send_draft",
     "__version__",
 ]

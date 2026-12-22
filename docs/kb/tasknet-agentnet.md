@@ -13,9 +13,10 @@
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
+  - 函数 `authorize_group_action(onboarding, group_id, scope)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor)`, `reject(self, draft_id, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail)`, `list(self, status)`
-  - 函数 `send_draft(queue, draft_id, adapter, actor)`
+  - 函数 `send_draft(queue, draft_id, adapter, authorize, actor)`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - 类 `AuditLog`：`append(self, actor, action, target, detail)`, `tail(self, n)`, `all(self)`
   - 函数 `utc_now_iso()`

@@ -30,13 +30,14 @@ export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 Verification Token>
 1. 在飞书群设置里添加机器人（选你刚发布的应用）。
 2. 群的 `chat_id`（`oc_` 开头）获取方式任一：
    - 先启动下面的 webhook，在群里发一条消息，落盘的
-     `inbox.jsonl` 里有 `chat_id`（首次可临时把该群加入白名单，
-     或先看服务日志打印的 chat_id）；
+     `inbox.jsonl` 里有 `chat_id`（仅限已在白名单的群；
+     不在白名单时看服务日志打印的 `[ignored] oc_...`）；
    - 调开放平台「获取群列表」接口查。
 3. 把 chat_id 写进 AI 同事档案的群白名单：
    `init --groups oc_xxx,oc_yyy`（敏感群另加 `--sensitive-groups`）。
    白名单外的群消息会被 webhook 直接忽略，草稿也只发往白名单群
-   （草稿的 group 字段即 chat_id）。
+   （草稿的 group 字段即 chat_id）。改白名单目前只能
+   `init --force` 重建档案，之后须重新走入职审批。
 
 ## 4. 事件订阅（接收消息）
 
@@ -58,10 +59,14 @@ export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 Verification Token>
 ```bash
 export PYTHONPATH=src
 python3 -m open_ai_coworker feishu serve-webhook --port 8765
-# 白名单缺省读档案 group_allowlist，也可 --groups oc_xxx,oc_yyy 覆盖
+# 按档案 group_allowlist 接收；--groups oc_xxx 只能进一步缩小范围
 ```
 
-白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印；
+只有入职审批通过（active）且 scopes 含 `read:group` 时才接收消息，
+每次回调都按当前档案判定，停用后立即停止接收。
+
+白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
+同一条消息按 `message_id` 去重；
 后续由运行时/模型消费（本期不自动回复，回复走草稿门）。
 
 ## 5. 发送（过草稿门）
@@ -75,7 +80,9 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 ```
 
 只有 `sendable` 草稿能发；`pending` / `rejected` / 已 `sent`
-一律拒绝（防重复发）。发送失败草稿保持 `sendable` 可重试；
+一律拒绝，多个进程同时发同一草稿也只发一次。起草人和 AI 同事自己
+不能批准草稿。发送时还会按当前档案检查：在职、scopes 含
+`draft:reply`、目标群在白名单内，任一不满足就拒绝。发送失败草稿保持 `sendable` 可重试；
 注意若飞书已收到但响应丢失，重试可能重复发送（已知边界）。
 每次发送写审计 `draft.send`。
 
@@ -87,5 +94,6 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 - [ ] 事件订阅 challenge 验证通过（后台保存成功）
 - [ ] 群里发消息，`inbox.jsonl` 出现对应记录，chat_id/sender/text 正确
 - [ ] 白名单外群发消息不落盘
+- [ ] 停用（suspend）后不再收消息，已批准草稿也发不出去
 - [ ] verification token 改错后事件被 403 拒绝
 - [ ] 审计日志有 `draft.send` 记录
