@@ -1,0 +1,57 @@
+"""权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+
+默认策略：不在白名单的群不可读；敏感群的记忆不跨群使用；
+写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .profile import CoworkerProfile
+
+WRITE_AUTO_SCOPE = "write:auto"
+
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    reason: str
+    requires_approval: bool = False
+
+
+class PermissionPolicy:
+    def __init__(self, profile: CoworkerProfile):
+        self.profile = profile
+
+    def has_scope(self, scope: str) -> bool:
+        return scope in self.profile.scopes
+
+    def can_read_group(self, group_id: str) -> Decision:
+        if group_id in self.profile.group_allowlist:
+            return Decision(True, "群在白名单内")
+        return Decision(False, f"群 {group_id} 不在白名单内")
+
+    def is_sensitive_group(self, group_id: str) -> bool:
+        return group_id in self.profile.sensitive_groups
+
+    def can_use_memory_across_groups(self, source_group: str, target_group: str) -> Decision:
+        """source_group 沉淀的记忆能否在 target_group 使用。"""
+        if source_group == target_group:
+            return Decision(True, "同群使用")
+        if self.is_sensitive_group(source_group):
+            return Decision(False, f"敏感群 {source_group} 的记忆不跨群使用")
+        if self.is_sensitive_group(target_group):
+            return Decision(False, f"不向敏感群 {target_group} 注入其他群的记忆")
+        return Decision(True, "普通群之间可共享团队记忆")
+
+    def check_write(self, action: str, scope: str | None = None) -> Decision:
+        """写操作判定。scope 给定时先查能力范围；默认需要人工审批。"""
+        if scope is not None and not self.has_scope(scope):
+            return Decision(False, f"档案 scopes 未声明 {scope}")
+        if self.has_scope(WRITE_AUTO_SCOPE):
+            return Decision(True, "档案声明 write:auto，免审批", requires_approval=False)
+        return Decision(
+            True,
+            f"写操作 {action} 允许起草，发送/执行前需人工审批",
+            requires_approval=True,
+        )
