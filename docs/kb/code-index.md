@@ -39,6 +39,7 @@
 
 - [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～3 步已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
+- [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（设计稿，未实现）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）

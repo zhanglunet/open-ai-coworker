@@ -99,6 +99,20 @@ REQUIREMENTS: list[dict] = [
         "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。",
     },
     {
+        "id": "model",
+        "title": "模型接入与自动起草",
+        "status": "方案设计，未实现",
+        "docs": ["docs/MODEL-DESIGN.md"],
+        "files": [
+            "src/open_ai_coworker/inbox.py",
+            "src/open_ai_coworker/memory.py",
+            "src/open_ai_coworker/drafts.py",
+            "src/open_ai_coworker/approvals.py",
+        ],
+        "tests": [],
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。实现时在本页补代码与测试。",
+    },
+    {
         "id": "im-wechat",
         "title": "IM 抽象与微信研究",
         "status": "飞书已实现；微信为研究结论（不接入）",
