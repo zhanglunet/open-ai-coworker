@@ -1,7 +1,9 @@
 """治理闸门回归：发送授权、禁止自批、并发写、消息去重、敏感群记忆隔离。"""
+import contextlib
 import json
 import multiprocessing
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -254,8 +256,9 @@ class WebhookGateTest(TempDirCase):
         with mock.patch.dict(os.environ, FAKE_ENV):
             self.assertEqual(self.cli("feishu", "serve-webhook", "--port", "0", "--groups", "gX"), 1)
 
-    def test_http_end_to_end(self):
-        self.init()
+    @contextlib.contextmanager
+    def running_server(self):
+        """启动真实 HTTP 服务，产出 post(chat_id, text, ...) 函数。"""
         servers = []
         ready = threading.Event()
 
@@ -265,11 +268,14 @@ class WebhookGateTest(TempDirCase):
                 servers.append(self)
                 ready.set()
 
-        def post(chat_id):
+        def post(chat_id, text="hi", chat_type="group", sender="ou_1"):
             payload = {
                 "header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
-                "event": {"message": {"chat_id": chat_id, "message_id": "om_" + chat_id,
-                                      "content": json.dumps({"text": "hi"})}},
+                "event": {
+                    "sender": {"sender_id": {"open_id": sender}},
+                    "message": {"chat_id": chat_id, "message_id": "om_" + chat_id,
+                                "chat_type": chat_type, "content": json.dumps({"text": text})},
+                },
             }
             url = f"http://127.0.0.1:{servers[0].server_address[1]}/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -282,16 +288,49 @@ class WebhookGateTest(TempDirCase):
             thread.start()
             self.assertTrue(ready.wait(10))
             try:
-                for chat_id in ("g1", "g1", "gX"):
-                    self.assertEqual(post(chat_id), 200)
-                self.cli("onboard", "suspend", "--actor", "admin")
-                self.assertEqual(post("g2"), 200)  # 停用后立即不再接收
+                yield post
             finally:
                 servers[0].shutdown()
                 thread.join(10)
-                servers[0].server_close()
+                servers[0].server_close()  # 等待所有请求线程结束
+
+    def test_http_end_to_end(self):
+        self.init()
+        with self.running_server() as post:
+            for chat_id in ("g1", "g1", "gX"):
+                self.assertEqual(post(chat_id), 200)
+            self.cli("onboard", "suspend", "--actor", "admin")
+            self.assertEqual(post("g2"), 200)  # 停用后立即不再接收
         lines = (self.dir / "inbox.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(line)["chat_id"] for line in lines], ["g1"])
+
+
+    def test_pairing_over_private_chat(self):
+        self.init(active=False)  # 入职审批前就要能绑定审批人
+        sent = []
+
+        def transport(method, url, headers, body):
+            if "tenant_access_token" in url:
+                return {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
+            sent.append((url.partition("?")[2], body["receive_id"], json.loads(body["content"])["text"]))
+            return {"code": 0, "data": {}}
+
+        store = Store(str(self.dir))
+        person, code = store.people.invite("王经理", "admin")
+        with mock.patch.object(feishu, "urllib_transport", transport), \
+                self.running_server() as post:
+            post("oc_group", code, sender="ou_x")  # 群里发配对码无效
+            post("oc_p2p", "你好", chat_type="p2p")
+            self.assertEqual(store.people.list()[0]["status"], "invited")
+            post("oc_p2p", code.lower(), chat_type="p2p", sender="ou_wang")
+        self.assertEqual([s[:2] for s in sent], [("receive_id_type=open_id", "ou_wang")])
+        check = re.search(r"\d{6}", sent[0][2]).group()
+        self.assertEqual(self.cli("people", "confirm", person["id"], "--check", check), 0)
+        self.assertEqual(store.people.list()[0]["open_id"], "ou_wang")
+        self.assertFalse((self.dir / "inbox.jsonl").exists())  # 私聊不落盘
+        stored = "".join(p.read_text(encoding="utf-8") for p in self.dir.glob("*.json*"))
+        for secret in (code, code.replace("-", ""), check):
+            self.assertNotIn(secret, stored)
 
 
 class MemoryIsolationTest(TempDirCase):

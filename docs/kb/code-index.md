@@ -9,11 +9,11 @@
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_audit(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
-  - `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored)`
+  - `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
@@ -22,6 +22,8 @@
   - `MemoryStore`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - `InvalidTransition`, `Onboarding`
+- `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
+  - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
   - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
@@ -31,6 +33,7 @@
 
 ## docs/ 文档标题
 
+- [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1 步已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
@@ -43,6 +46,7 @@
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
+- `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 
 开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。

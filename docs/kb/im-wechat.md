@@ -17,9 +17,9 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
   - 函数 `urllib_transport(method, url, headers, body)`
-  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private)`
 
 ### 需求文档（生成）
 

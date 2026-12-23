@@ -22,9 +22,9 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
   - 函数 `urllib_transport(method, url, headers, body)`
-  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
@@ -32,6 +32,7 @@
   - 函数 `cmd_memory(store, args)`
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_audit(store, args)`
+  - 函数 `cmd_people(store, args)`
   - 函数 `cmd_feishu(store, args)`
   - 函数 `build_parser()`
   - 函数 `main(argv)`

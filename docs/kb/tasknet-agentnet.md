@@ -18,7 +18,7 @@
   - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor)`, `reject(self, draft_id, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor)`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
-  - 类 `AuditLog`：`append(self, actor, action, target, detail)`, `tail(self, n)`, `all(self)`
+  - 类 `AuditLog`：`append(self, actor, action, target, detail, via, auth, actor_id, request_id, event_id)`, `tail(self, n)`, `all(self)`
   - 函数 `utc_now_iso()`
 
 ### 需求文档（生成）

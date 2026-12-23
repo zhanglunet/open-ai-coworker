@@ -1,9 +1,17 @@
-"""Append-only JSONL 审计日志：每行一条事件，只追加不修改。"""
+"""Append-only JSONL 审计日志：每行一条事件，只追加不修改。
+
+auth 标明操作人身份是否经过认证：self_asserted 为自报（CLI 填写的
+姓名），verified 为已认证。没有该字段的旧条目按 self_asserted 看待。
+"""
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+SELF_ASSERTED = "self_asserted"
+VERIFIED = "verified"
 
 
 def utc_now_iso() -> str:
@@ -14,16 +22,34 @@ class AuditLog:
     def __init__(self, path: str | Path):
         self.path = Path(path)
 
-    def append(self, actor: str, action: str, target: str, detail: str = "") -> dict:
+    def append(
+        self,
+        actor: str,
+        action: str,
+        target: str,
+        detail: str = "",
+        *,
+        via: str = "cli",
+        auth: str = SELF_ASSERTED,
+        actor_id: str = "",
+        request_id: str = "",
+        event_id: str = "",
+    ) -> dict:
         if not actor or not action:
             raise ValueError("actor 与 action 不能为空")
+        if auth not in (SELF_ASSERTED, VERIFIED):
+            raise ValueError(f"未知的 auth: {auth}")
         entry = {
             "timestamp": utc_now_iso(),
             "actor": actor,
             "action": action,
             "target": target,
             "detail": detail,
+            "via": via,
+            "auth": auth,
         }
+        optional = {"actor_id": actor_id, "request_id": request_id, "event_id": event_id}
+        entry.update({key: value for key, value in optional.items() if value})
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
