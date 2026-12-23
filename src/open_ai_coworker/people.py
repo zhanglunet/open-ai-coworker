@@ -5,7 +5,7 @@
 核对码证明绑定的是本人的账号：配对码若被他人截走抢先绑定，
 核对码只会出现在对方的私聊里，本人报不出来。
 
-草稿的卡片审批用名册认人；入职审批尚未接入。
+卡片审批（见 approvals）用名册认人。
 配对码与核对码只存哈希，不写日志和审计。
 """
 from __future__ import annotations
@@ -79,11 +79,15 @@ class PeopleStore:
         hidden = ("invite_hash", "check_hash")
         return [{k: v for k, v in p.items() if k not in hidden} for p in self._load()]
 
-    def find_active(self, *, name: str = "", open_id: str = "") -> dict | None:
-        """按姓名或 open_id 查已生效人员；未核对或已停用的不返回。"""
+    def find_active(
+        self, *, name: str = "", open_id: str = "", person_id: str = ""
+    ) -> dict | None:
+        """按姓名、open_id 或人员 ID 查已生效人员；未核对或已停用的不返回。"""
         for person in self.list():
             if person["status"] == ACTIVE and (
-                (name and person["name"] == name) or (open_id and person["open_id"] == open_id)
+                (name and person["name"] == name)
+                or (open_id and person["open_id"] == open_id)
+                or (person_id and person["id"] == person_id)
             ):
                 return person
         return None

@@ -52,7 +52,7 @@ class CardAction:
 
 
 def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> dict:
-    """卡片 JSON 2.0。正文只用 plain_text：草稿内容不按 Markdown 解释，
+    """卡片 JSON 2.0。正文只用 plain_text：内容不按 Markdown 解释，
     审批人看到的就是原文，不会被伪装成链接或排版。"""
     return {
         "schema": "2.0",
@@ -66,11 +66,7 @@ def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> d
     }
 
 
-def _draft_lines(draft: dict) -> list[str]:
-    return [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}", draft["content"]]
-
-
-def approval_card(draft: dict, request_id: str) -> dict:
+def approval_card(title: str, lines: list[str], request_id: str, approve_label: str) -> dict:
     """待审批卡片。按钮只带请求 ID 和动作，不带任何身份或权限信息。"""
     def button(label: str, style: str, decision: str) -> dict:
         value = {"request_id": request_id, "decision": decision}
@@ -80,24 +76,27 @@ def approval_card(draft: dict, request_id: str) -> dict:
             "behaviors": [{"type": "callback", "value": value}],
         }
 
-    card = _card("待审批：AI 同事回复草稿", "orange", _draft_lines(draft), [
-        button("批准并发送", "primary", "approve"),
+    card = _card(title, "orange", lines, [
+        button(approve_label, "primary", "approve"),
         button("拒绝", "danger", "reject"),
     ])
     if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > MAX_CARD_BYTES:
-        raise ValueError("草稿过长，卡片放不下全文；请缩短后重新起草")
+        raise ValueError("内容过长，卡片放不下全文；请缩短后重新发起")
     return card
 
 
-def decision_response(message: str, draft: dict | None, approved: bool) -> dict:
-    """卡片回调的响应体。draft 非空表示裁决已生效，原卡片换成无按钮的结果。"""
-    toast = {"type": "success" if draft else "warning", "content": message}
-    if draft is None:
-        return {"toast": toast}
-    title = f"{message}（{draft['decided_by']}）"
-    note = "发送失败时会另行通知。" if approved else "这条草稿不会发送。"
-    card = _card(title, "green" if approved else "grey", _draft_lines(draft) + [note], [])
-    return {"toast": toast, "card": {"type": "raw", "data": card}}
+def toast_response(message: str) -> dict:
+    """点击未生效：只提示，原卡片不变。"""
+    return {"toast": {"type": "warning", "content": message}}
+
+
+def decision_response(message: str, lines: list[str], approved: bool) -> dict:
+    """裁决已生效：提示并把原卡片换成无按钮的结果。"""
+    card = _card(message, "green" if approved else "grey", lines, [])
+    return {
+        "toast": {"type": "success", "content": message},
+        "card": {"type": "raw", "data": card},
+    }
 
 
 class FeishuError(RuntimeError):

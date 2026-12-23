@@ -1,7 +1,7 @@
 """命令行入口。
 
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
-coworker.json（档案+入职状态）、memory.json、drafts.json、audit.jsonl、
+coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求），以及各状态文件的 .lock 锁文件。
 """
@@ -12,8 +12,15 @@ import json
 import sys
 from pathlib import Path
 
-from .approvals import DraftApprovals
+from .approvals import (
+    KIND_DEPARTMENT,
+    KIND_DRAFT,
+    KIND_SUPERVISOR,
+    Approvals,
+    Ticket,
+)
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
+from .coworker import CoworkerStore, pin_approvers
 from .drafts import DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
@@ -22,10 +29,11 @@ from .feishu import (
     approval_card,
     decision_response,
     process_webhook,
+    toast_response,
 )
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
-from .onboarding import DRAFT, InvalidTransition, Onboarding
+from .onboarding import AUTH_FEISHU, AUTH_LOCAL, InvalidTransition, Onboarding
 from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
     DRAFT_REPLY_SCOPE,
@@ -35,9 +43,15 @@ from .permissions import (
     authorize_group_action,
 )
 from .profile import CoworkerProfile
-from .storage import file_lock, write_json
 
 DEFAULT_DATA_DIR = "./.coworker"
+
+# 审批种类 -> (卡片标题, 批准按钮文字)
+CARD_TEXT = {
+    KIND_DRAFT: ("待审批：AI 同事回复草稿", "批准并发送"),
+    KIND_SUPERVISOR: ("待审批：AI 同事入职（直属上级）", "批准"),
+    KIND_DEPARTMENT: ("待审批：AI 同事入职（部门）", "批准"),
+}
 
 
 def _split(value: str | None) -> list[str]:
@@ -51,27 +65,19 @@ class Store:
 
     def __init__(self, data_dir: str):
         self.dir = Path(data_dir)
-        self.coworker_file = self.dir / "coworker.json"
         self.audit = AuditLog(self.dir / "audit.jsonl")
+        self.coworker = CoworkerStore(self.dir / "coworker.json", self.audit)
         self.memory = MemoryStore(self.dir / "memory.json")
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
-        self.approvals = DraftApprovals(
-            self.dir / "approvals.json", self.drafts, self.people,
-            self.load_onboarding, self.audit,
+        self.approvals = Approvals(
+            self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
         )
 
     def load_onboarding(self) -> Onboarding:
-        if not self.coworker_file.exists():
+        if not self.coworker.exists():
             raise SystemExit("尚未初始化：先运行 init 建档案")
-        data = json.loads(self.coworker_file.read_text(encoding="utf-8"))
-        profile = CoworkerProfile.from_dict(data["profile"])
-        return Onboarding(profile, audit=self.audit, status=data.get("status", DRAFT))
-
-    def save_onboarding(self, onboarding: Onboarding) -> None:
-        """调用方须持有 coworker_file 的锁（读-改-写一起锁）。"""
-        payload = {"profile": onboarding.profile.to_dict(), "status": onboarding.status}
-        write_json(self.coworker_file, payload)
+        return self.coworker.load()
 
     def authorize_reply(self, group_id: str) -> Decision:
         """按当前档案判定能否在该群起草/发送。"""
@@ -89,43 +95,104 @@ class Store:
 
 
 def cmd_init(store: Store, args: argparse.Namespace) -> int:
-    with file_lock(store.coworker_file):
+    with store.coworker.locked():
         return _init(store, args)
 
 
 def _init(store: Store, args: argparse.Namespace) -> int:
-    if store.coworker_file.exists() and not args.force:
-        print("档案已存在；确要覆盖请加 --force", file=sys.stderr)
+    auth_mode = AUTH_LOCAL
+    if store.coworker.exists():
+        if not args.force:
+            print("档案已存在；确要覆盖请加 --force", file=sys.stderr)
+            return 1
+        auth_mode = store.coworker.load().auth_mode  # 重建档案不能顺带关掉认证
+    try:
+        profile = CoworkerProfile(
+            name=args.name,
+            department=args.department,
+            supervisor=args.supervisor,
+            collaborators=_split(args.collaborators),
+            scopes=_split(args.scopes),
+            group_allowlist=_split(args.groups),
+            sensitive_groups=_split(args.sensitive_groups),
+            department_approver=args.department_approver,
+            draft_approvers=_split(args.draft_approvers),
+            allow_same_approver=args.allow_same_approver,
+        )
+        if auth_mode == AUTH_FEISHU:
+            pin_approvers(profile, store.people)
+    except ValueError as exc:
+        print(f"建档案失败：{exc}", file=sys.stderr)
         return 1
-    profile = CoworkerProfile(
-        name=args.name,
-        department=args.department,
-        supervisor=args.supervisor,
-        collaborators=_split(args.collaborators),
-        scopes=_split(args.scopes),
-        group_allowlist=_split(args.groups),
-        sensitive_groups=_split(args.sensitive_groups),
-    )
-    onboarding = Onboarding(profile, audit=store.audit)
-    store.save_onboarding(onboarding)
+    store.coworker.save(Onboarding(profile, audit=store.audit, auth_mode=auth_mode))
     store.audit.append(args.actor, "coworker.init", profile.name,
-                       f"department={profile.department} supervisor={profile.supervisor}")
+                       f"department={profile.department} supervisor={profile.supervisor} "
+                       f"department_approver={profile.department_approver or '-'} "
+                       f"allow_same_approver={profile.allow_same_approver} auth_mode={auth_mode}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     return 0
 
 
 def cmd_onboard(store: Store, args: argparse.Namespace) -> int:
     action = args.onboard_action.replace("-", "_")
-    with file_lock(store.coworker_file):
-        onboarding = store.load_onboarding()
-        try:
-            status = getattr(onboarding, action)(args.actor)
-        except (InvalidTransition, ValueError) as exc:
-            print(f"迁移失败：{exc}", file=sys.stderr)
-            return 1
-        store.save_onboarding(onboarding)
-    print(f"{onboarding.profile.name} 状态 -> {status}")
+    if action != "request_approval":
+        with store.coworker.locked():
+            onboarding = store.load_onboarding()
+            try:
+                status = getattr(onboarding, action)(args.actor)
+            except (InvalidTransition, ValueError) as exc:
+                print(f"迁移失败：{exc}", file=sys.stderr)
+                return 1
+            store.coworker.save(onboarding)
+        print(f"{onboarding.profile.name} 状态 -> {status}")
+        if action != "submit" or onboarding.auth_mode != AUTH_FEISHU:
+            return 0
+    try:
+        names = _deliver(
+            store, FeishuAdapter.from_env(), store.approvals.create_onboarding(args.actor)
+        )
+    except (FeishuError, OSError, ValueError) as exc:
+        print(f"审批卡片未发出，排除问题后运行 onboard request-approval：{exc}", file=sys.stderr)
+        return 1
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
     return 0
+
+
+def cmd_auth(store: Store, args: argparse.Namespace) -> int:
+    if args.auth_action == "set":
+        store.load_onboarding()
+        try:
+            store.coworker.set_auth_mode(args.mode, args.actor, store.people, store.drafts)
+        except ValueError as exc:
+            print(f"切换失败：{exc}", file=sys.stderr)
+            return 1
+        print("以前的批准已作废：同事退回 draft，已批准未发送的草稿退回待审批；请重新 onboard submit")
+    onboarding = store.load_onboarding()
+    note = "审批只接受飞书卡片" if onboarding.auth_mode == AUTH_FEISHU else "操作人身份自报，未认证"
+    print(f"认证模式 {onboarding.auth_mode}（{note}），同事状态 {onboarding.status}")
+    return 0
+
+
+def _deliver(store: Store, adapter: FeishuAdapter, ticket: Ticket) -> str:
+    """把审批卡片私聊发给每个审批人，返回送达者姓名；一个都没送达则作废并抛错。"""
+    request = ticket.request
+    delivered, error = [], None
+    try:
+        title, label = CARD_TEXT[request["kind"]]
+        card = approval_card(title, ticket.lines, request["id"], label)
+        for person in ticket.approvers:
+            try:
+                adapter.send_private_card(person["open_id"], card)
+                delivered.append(person["name"])
+            except (FeishuError, OSError, ValueError) as exc:
+                error = exc
+                print(f"卡片未送达 {person['name']}：{exc}", file=sys.stderr)
+        if not delivered:
+            raise error
+    except Exception:
+        store.approvals.void(request["id"])
+        raise
+    return "、".join(delivered)
 
 
 def cmd_memory(store: Store, args: argparse.Namespace) -> int:
@@ -188,15 +255,19 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
                   f"by={draft['created_by']} {draft['content']}")
         return 0
     try:
-        if args.draft_action == "approve":
-            name = store.load_onboarding().profile.name
-            if args.by.strip() == name:
-                raise ValueError(f"AI 同事 {name} 不能批准草稿，须由人工批准")
-            draft = store.drafts.approve(args.draft_id, args.by)
-            print(f"草稿 [{draft['id']}] 已批准 -> sendable（用 feishu send-draft 发送）")
-        else:
-            draft = store.drafts.reject(args.draft_id, args.by)
-            print(f"草稿 [{draft['id']}] 已拒绝")
+        with store.coworker.locked():  # 防止裁决期间切换认证模式
+            onboarding = store.load_onboarding()
+            if onboarding.auth_mode == AUTH_FEISHU:
+                raise ValueError("已启用飞书认证，请运行 feishu request-approval 由审批人在卡片上操作")
+            name = onboarding.profile.name
+            if args.draft_action == "approve":
+                if args.by.strip() == name:
+                    raise ValueError(f"AI 同事 {name} 不能批准草稿，须由人工批准")
+                draft = store.drafts.approve(args.draft_id, args.by)
+                print(f"草稿 [{draft['id']}] 已批准 -> sendable（用 feishu send-draft 发送）")
+            else:
+                draft = store.drafts.reject(args.draft_id, args.by)
+                print(f"草稿 [{draft['id']}] 已拒绝")
     except (ValueError, KeyError) as exc:
         print(f"裁决失败：{exc}", file=sys.stderr)
         return 1
@@ -271,17 +342,11 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
 def _request_approval(store: Store, args: argparse.Namespace) -> int:
     try:
         adapter = FeishuAdapter.from_env()
-        request, draft, approver = store.approvals.create(args.draft_id, args.by)
-        try:
-            adapter.send_private_card(approver["open_id"], approval_card(draft, request["id"]))
-        except Exception:
-            store.approvals.void(request["id"])
-            raise
+        names = _deliver(store, adapter, store.approvals.create_draft(args.draft_id, args.by))
     except (FeishuError, OSError, ValueError, KeyError) as exc:
         print(f"发起审批失败：{exc}", file=sys.stderr)
         return 1
-    print(f"审批卡片已私聊发给 {approver['name']}，24 小时内有效；"
-          "须运行 serve-webhook 才能接收点击结果")
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
     return 0
 
 
@@ -325,28 +390,50 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (FeishuError, OSError, ValueError) as exc:
                 print(f"[people] 核对码发送失败，请重新 invite：{exc}", file=sys.stderr)
 
+    def notify(person, text: str) -> None:
+        try:
+            adapter.send_private_text(person["open_id"], text)
+        except (FeishuError, OSError, ValueError) as exc:
+            print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
+
     def send_approved(outcome) -> None:
         """卡片批准后发送；失败则草稿保持 sendable 并私聊通知审批人。"""
-        draft, request = outcome.draft, outcome.request
+        draft_id, person = outcome.request["target"], outcome.person
         try:
             send_draft(
-                store.drafts, draft["id"], adapter,
+                store.drafts, draft_id, adapter,
                 authorize=lambda d: store.authorize_reply(d["group_id"]),
-                actor=draft["decided_by"], via="feishu_card", auth=VERIFIED,
-                actor_id=request["approver_id"], request_id=request["id"],
+                actor=person["name"], via="feishu_card", auth=VERIFIED,
+                actor_id=person["id"], request_id=outcome.request["id"],
             )
-            print(f"[approval] 草稿 [{draft['id']}] 已批准并发送")
+            print(f"[approval] 草稿 [{draft_id}] 已批准并发送")
         except (FeishuError, OSError, ValueError, KeyError) as exc:
-            print(f"[approval] 草稿 [{draft['id']}] 已批准但发送失败：{exc}", file=sys.stderr)
-            approver = store.people.find_active(name=draft["decided_by"])
-            try:
-                adapter.send_private_text(
-                    approver["open_id"] if approver else "",
-                    f"草稿 {draft['id']} 已批准，但发送时出错。请先到群里确认是否已收到，"
-                    "没收到再让管理员运行 feishu send-draft 重试。",
-                )
-            except (FeishuError, OSError, ValueError) as notify_exc:
-                print(f"[approval] 失败通知也未送达：{notify_exc}", file=sys.stderr)
+            print(f"[approval] 草稿 [{draft_id}] 已批准但发送失败：{exc}", file=sys.stderr)
+            notify(person, f"草稿 {draft_id} 已批准，但发送时出错。请先到群里确认是否已收到，"
+                           "没收到再让管理员运行 feishu send-draft 重试。")
+
+    def request_department(outcome) -> None:
+        """上级批准后，把卡片发给部门审批人。"""
+        try:
+            names = _deliver(
+                store, adapter, store.approvals.create_onboarding(outcome.person["name"])
+            )
+            print(f"[approval] 上级已批准入职，部门审批卡片已发给 {names}")
+        except (FeishuError, OSError, ValueError) as exc:
+            print(f"[approval] 部门审批卡片未发出：{exc}", file=sys.stderr)
+            notify(outcome.person, "你的批准已生效，但部门审批卡片没有发出。"
+                                   "请让管理员运行 onboard request-approval 重发。")
+
+    def after_decision(outcome) -> None:
+        kind = outcome.request["kind"]
+        if not outcome.approved:
+            print(f"[approval] {kind} 被 {outcome.person['name']} 拒绝")
+        elif kind == KIND_DRAFT:
+            send_approved(outcome)
+        elif kind == KIND_SUPERVISOR:
+            request_department(outcome)
+        else:
+            print("[approval] 入职审批全部通过，同事已在职")
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
@@ -369,7 +456,7 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 print("[people] 收到一个绑定请求，待核对（people list）")
                 return True
 
-            approved = []
+            decided = []
 
             def on_card(action) -> dict:
                 outcome = store.approvals.decide(
@@ -377,9 +464,19 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                     str(action.value.get("decision", "")),
                     action.open_id, action.event_id,
                 )
-                if outcome.approved:
-                    approved.append(outcome)
-                return decision_response(outcome.message, outcome.draft, outcome.approved)
+                if not outcome.decided:
+                    return toast_response(outcome.message)
+                decided.append(outcome)
+                note = {
+                    (KIND_DRAFT, True): "发送失败时会另行通知。",
+                    (KIND_DRAFT, False): "这条草稿不会发送。",
+                    (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
+                    (KIND_DEPARTMENT, True): "入职审批全部通过。",
+                }.get((outcome.request["kind"], outcome.approved), "同事退回 draft，修改后可重新提交。")
+                return decision_response(
+                    f"{outcome.message}（{outcome.person['name']}）",
+                    [*outcome.lines, note], outcome.approved,
+                )
 
             status, body = process_webhook(
                 payload, adapter, store.readable_groups(only), sink, on_ignored,
@@ -389,8 +486,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 self._reply(status, body)  # 飞书要求 3 秒内响应，先响应再发消息
             finally:  # 裁决已落盘，对方提前断开也要照常发送
                 send_check_codes(pending)
-                for outcome in approved:
-                    send_approved(outcome)
+                for outcome in decided:
+                    after_decision(outcome)
 
         def _reply(self, status: int, body: dict) -> None:
             data = json.dumps(body).encode("utf-8")
@@ -406,6 +503,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
           f"（可接收群 {len(store.readable_groups(only))} 个；公网须经 HTTPS 反代暴露）")
+    if onboarding.auth_mode == AUTH_LOCAL:
+        print("注意：认证模式 local，操作人身份自报、未认证；正式使用请先 auth set feishu")
     if not onboarding.is_active:
         print(f"注意：同事当前状态 {onboarding.status}，入职审批通过前不接收群消息")
     try:
@@ -428,6 +527,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--scopes", default="read:group,draft:reply", help="能力范围，逗号分隔")
     p_init.add_argument("--groups", default="", help="群白名单 ID，逗号分隔")
     p_init.add_argument("--sensitive-groups", default="", help="敏感群 ID，逗号分隔（须在白名单内）")
+    p_init.add_argument("--department-approver", default="", help="部门审批人")
+    p_init.add_argument("--draft-approvers", default="",
+                        help="除直属上级外可批准草稿的人，逗号分隔（仅卡片审批）")
+    p_init.add_argument("--allow-same-approver", action="store_true",
+                        help="允许直属上级与部门审批人是同一人（记审计）")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -435,7 +539,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard = sub.add_parser("onboard", help="入职审批")
     p_onboard.add_argument(
         "onboard_action",
-        choices=["submit", "approve-supervisor", "approve-department", "suspend", "reinstate"],
+        choices=["submit", "approve-supervisor", "approve-department", "suspend", "reinstate",
+                 "request-approval"],
+        help="request-approval 重发当前环节的审批卡片（飞书认证模式）",
     )
     p_onboard.add_argument("--actor", required=True, help="操作人（上级审批须为直属上级本人）")
     p_onboard.set_defaults(func=cmd_onboard)
@@ -475,6 +581,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_tail.add_argument("-n", type=int, default=20)
     p_audit.set_defaults(func=cmd_audit)
 
+    p_auth = sub.add_parser("auth", help="审批身份认证模式")
+    auth_sub = p_auth.add_subparsers(dest="auth_action", required=True)
+    auth_sub.add_parser("status")
+    p_auth_set = auth_sub.add_parser("set", help="切换模式；以前的批准全部作废")
+    p_auth_set.add_argument("mode", choices=[AUTH_LOCAL, AUTH_FEISHU])
+    p_auth_set.add_argument("--actor", default="admin", help="操作人")
+    p_auth.set_defaults(func=cmd_auth)
+
     p_people = sub.add_parser("people", help="人员名册：姓名绑定飞书账号")
     people_sub = p_people.add_subparsers(dest="people_action", required=True)
     p_invite = people_sub.add_parser("invite", help="新增人员或重发配对码")
@@ -495,7 +609,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_send.add_argument("draft_id")
     p_send.add_argument("--by", default="coworker", help="发送操作人（记审计）")
     p_request = feishu_sub.add_parser(
-        "request-approval", help="把待审草稿以卡片私聊发给直属上级审批（重复运行即重发）")
+        "request-approval", help="把待审草稿以卡片私聊发给审批人（重复运行即重发）")
     p_request.add_argument("draft_id")
     p_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_serve = feishu_sub.add_parser("serve-webhook", help="接收飞书事件回调（公网须 HTTPS 反代）")

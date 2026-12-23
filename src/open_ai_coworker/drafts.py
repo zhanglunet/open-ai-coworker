@@ -102,6 +102,23 @@ class DraftQueue:
     def reject(self, draft_id: str, actor: str, **identity) -> dict:
         return self._decide(draft_id, actor, REJECTED, "draft.reject", identity)
 
+    def revoke_approvals(self, actor: str) -> int:
+        """把已批准未发送的草稿全部退回待审批，返回条数（切换认证模式时用）。
+
+        先拿发送锁，等正在进行的发送结束，避免发出后状态又被退回。
+        """
+        with file_lock(self.path, suffix=".send.lock"), file_lock(self.path):
+            drafts = self._load()
+            revoked = [draft for draft in drafts if draft["status"] == SENDABLE]
+            for draft in revoked:
+                draft.update(status=PENDING, decided_by=None, decided_at=None)
+            if revoked:
+                self._save(drafts)
+        if self.audit is not None:
+            for draft in revoked:
+                self.audit.append(actor, "draft.revoke", draft["id"], f"group={draft['group_id']}")
+        return len(revoked)
+
     def get(self, draft_id: str) -> dict:
         drafts = self._load()
         return dict(self._find(drafts, draft_id))

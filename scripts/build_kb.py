@@ -41,10 +41,16 @@ REQUIREMENTS: list[dict] = [
         "files": [
             "src/open_ai_coworker/profile.py",
             "src/open_ai_coworker/onboarding.py",
+            "src/open_ai_coworker/coworker.py",
             "src/open_ai_coworker/people.py",
+            "src/open_ai_coworker/approvals.py",
         ],
-        "tests": ["tests/test_open_ai_coworker.py", "tests/test_people.py"],
-        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。people 名册把审批人绑定到飞书 open_id，入职审批尚未接入（草稿的卡片审批已接入），方案见 docs/AUTH-DESIGN.md。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
+        "tests": [
+            "tests/test_open_ai_coworker.py",
+            "tests/test_people.py",
+            "tests/test_approvals.py",
+        ],
+        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。auth_mode=feishu 时两道审批只接受本人点击飞书卡片，审批人固定为名册人员 ID；默认 local 模式身份自报。加锁顺序见 coworker 模块，方案见 docs/AUTH-DESIGN.md。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
     },
     {
         "id": "permissions",
