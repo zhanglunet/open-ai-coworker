@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from .im import InboundMessage
+from .safe_http import build_opener
 
 DEFAULT_BASE_URL = "https://open.feishu.cn"
 TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal"
@@ -112,13 +113,13 @@ class FeishuVerificationError(FeishuError):
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: dict | None) -> dict:
-    """默认 HTTP 传输：纯标准库 urllib，超时 15 秒。"""
+    """默认 HTTP 传输：纯标准库 urllib，超时 15 秒，不跟随重定向。"""
     data = None
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:
+        with build_opener().open(request, timeout=15) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise FeishuError(f"飞书 API HTTP {exc.code}（{method} {url.split('?')[0]}）") from exc
@@ -198,9 +199,12 @@ class FeishuAdapter:
         self._token_expires_at = now + float(expire)
         return self._token
 
-    def send_text(self, chat_id: str, content: str) -> dict:
-        """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。"""
-        return self._send("chat_id", chat_id, "text", {"text": content})
+    def send_text(self, chat_id: str, content: str, dedup_key: str = "") -> dict:
+        """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。
+
+        dedup_key 作为飞书的 uuid：相同值 1 小时内至多成功发送一次。
+        """
+        return self._send("chat_id", chat_id, "text", {"text": content}, dedup_key)
 
     def send_private_text(self, open_id: str, content: str) -> dict:
         """私聊发文本。只用于固定的系统文案；AI 生成的内容须走草稿门。"""
@@ -210,9 +214,18 @@ class FeishuAdapter:
         """私聊发审批卡片。"""
         return self._send("open_id", open_id, "interactive", card)
 
-    def _send(self, id_type: str, receive_id: str, msg_type: str, content: dict) -> dict:
+    def _send(
+        self, id_type: str, receive_id: str, msg_type: str, content: dict, dedup_key: str = ""
+    ) -> dict:
         if not receive_id or not str(content.get("text", "card")).strip():
             raise ValueError(f"{id_type} 与 content 不能为空")
+        body = {
+            "receive_id": receive_id,
+            "msg_type": msg_type,
+            "content": json.dumps(content, ensure_ascii=False),
+        }
+        if dedup_key:
+            body["uuid"] = dedup_key
         token = self.tenant_access_token()
         resp = self._transport(
             "POST",
@@ -221,11 +234,7 @@ class FeishuAdapter:
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json; charset=utf-8",
             },
-            {
-                "receive_id": receive_id,
-                "msg_type": msg_type,
-                "content": json.dumps(content, ensure_ascii=False),
-            },
+            body,
         )
         if resp.get("code") != 0:
             raise FeishuError(

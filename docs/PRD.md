@@ -42,7 +42,8 @@
 ## 非目标（第一期不做）
 
 - 钉钉/企微/Slack 真接入（第二期；个人微信不接入）。
-- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱）。
+- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，
+  目前只有未接入流程的客户端。
 - 多同事分工、技能市场、定制工作台、会中实时互动（技能层引用 Superpowers / livepowers 两个公开技能包，见 docs/SKILLS.md；本期只引用不装配工具）。
 - 用量计费与部门成本归集。
 - Web UI（CLI 先行）。
@@ -56,5 +57,5 @@
 
 ## 路线图（第二/三期）
 
-- **第二期**：其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执）+ 1 个业务系统 MCP 连接器、例行主动工作、用量计量、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
+- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执）+ 1 个业务系统 MCP 连接器、例行主动工作、用量计量、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
 - **第三期**：多同事分工、技能市场/共享（沿用上述技能格式）、定制工作台、会中实时互动。

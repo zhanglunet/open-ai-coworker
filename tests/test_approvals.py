@@ -401,7 +401,7 @@ class FeishuModeTest(FeishuCase):
         class SlowAdapter:
             name = "fake"
 
-            def send_text(self, chat_id, content):
+            def send_text(self, chat_id, content, dedup_key=""):
                 sending.set()
                 release.wait(10)
 

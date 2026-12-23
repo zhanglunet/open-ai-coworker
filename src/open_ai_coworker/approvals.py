@@ -20,6 +20,7 @@ from .audit import VERIFIED, AuditLog, utc_now_iso
 from .coworker import CoworkerStore
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import DraftQueue
+from .im import has_mentions, mentions_everyone
 from .onboarding import (
     AUTH_FEISHU,
     PENDING_DEPARTMENT,
@@ -91,7 +92,11 @@ def _onboarding_digest(onboarding: Onboarding) -> str:
 
 
 def _draft_lines(draft: dict) -> list[str]:
-    return [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}", draft["content"]]
+    lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}", draft["content"]]
+    if has_mentions(draft["content"]):
+        who = "所有人" if mentions_everyone(draft["content"]) else "正文标签中的成员"
+        lines.insert(0, f"注意：这条消息发出后会 @{who}")
+    return lines
 
 
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
