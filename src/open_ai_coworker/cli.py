@@ -3,7 +3,7 @@
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
-approvals.json（卡片审批请求），以及各状态文件的 .lock 锁文件。
+approvals.json（卡片审批请求）、usage.jsonl（模型用量），以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from .approvals import (
 )
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .coworker import CoworkerStore, pin_approvers
+from .drafting import generate_reply
 from .drafts import DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
@@ -33,6 +34,7 @@ from .feishu import (
 )
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
+from .model import ModelClient, ModelError
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, InvalidTransition, Onboarding
 from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
@@ -43,6 +45,7 @@ from .permissions import (
     authorize_group_action,
 )
 from .profile import CoworkerProfile
+from .usage import UsageLog
 
 DEFAULT_DATA_DIR = "./.coworker"
 
@@ -118,6 +121,10 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             department_approver=args.department_approver,
             draft_approvers=_split(args.draft_approvers),
             allow_same_approver=args.allow_same_approver,
+            model_host=args.model_host,
+            model_name=args.model_name,
+            model_groups=_split(args.model_groups),
+            allow_sensitive_model=args.allow_sensitive_model,
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -128,8 +135,14 @@ def _init(store: Store, args: argparse.Namespace) -> int:
     store.audit.append(args.actor, "coworker.init", profile.name,
                        f"department={profile.department} supervisor={profile.supervisor} "
                        f"department_approver={profile.department_approver or '-'} "
-                       f"allow_same_approver={profile.allow_same_approver} auth_mode={auth_mode}")
+                       f"allow_same_approver={profile.allow_same_approver} auth_mode={auth_mode} "
+                       f"model={profile.model_host or '-'}/{profile.model_name or '-'} "
+                       f"model_groups={','.join(profile.model_groups) or '-'} "
+                       f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
+    if profile.model_groups:
+        print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
+              f"{profile.model_host}（{profile.model_name}）")
     return 0
 
 
@@ -216,7 +229,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
                            f"group={entry['source_group'] or '-'}")
         print(f"已记入团队记忆 [{entry['id']}] {entry['kind']} v{entry['version']}：{entry['content']}")
         if entry["source_group"] is None:
-            print("未标注来源群，视为全组通用；若来自某个群（尤其敏感群）请用 --group 标注")
+            print("未标注来源群，视为全组通用，启用模型后也可能发给模型服务；若来自某个群（尤其敏感群）请用 --group 标注")
         return 0
     if policy is not None:
         if args.all:
@@ -276,6 +289,40 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
     except (ValueError, KeyError) as exc:
         print(f"裁决失败：{exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_model(store: Store, args: argparse.Namespace) -> int:
+    try:
+        usage = UsageLog.from_env(store.dir / "usage.jsonl")
+        if args.model_action == "usage":
+            today = usage.today()
+            print(f"今天调用 {today['calls']}/{usage.daily_limit} 次，成功 {today['succeeded']} 次；"
+                  f"输入 {today['input_tokens']}、输出 {today['output_tokens']} token"
+                  + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
+                     if today["unknown_tokens"] else ""))
+            return 0
+        onboarding = store.load_onboarding()
+        profile = onboarding.profile
+        if not profile.model_host:
+            raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
+        client = ModelClient.from_env(profile.model_name)
+        result = "error"
+        try:
+            reply = generate_reply(
+                onboarding, args.group, args.content, client,
+                Inbox(store.dir / "inbox.jsonl"), store.memory, usage,
+            )
+            result = f"ok messages={reply.message_count} memories={reply.memory_count}"
+        finally:
+            store.audit.append(args.actor, "model.try", args.group,
+                               f"model={client.host}/{client.model} result={result}")
+    except (ValueError, ModelError) as exc:
+        print(f"未得到回复：{exc}", file=sys.stderr)
+        return 1
+    print(reply.completion.text)
+    print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容：问题、"
+          f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆）")
     return 0
 
 
@@ -537,6 +584,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="除直属上级外可批准草稿的人，逗号分隔（仅卡片审批）")
     p_init.add_argument("--allow-same-approver", action="store_true",
                         help="允许直属上级与部门审批人是同一人（记审计）")
+    p_init.add_argument("--model-host", default="", help="允许调用的模型服务主机名")
+    p_init.add_argument("--model-name", default="", help="允许调用的模型名")
+    p_init.add_argument("--model-groups", default="",
+                        help="允许把消息发给模型的群 ID，逗号分隔（须在白名单内）")
+    p_init.add_argument("--allow-sensitive-model", action="store_true",
+                        help="允许 --model-groups 包含敏感群")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -581,6 +634,16 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("draft_id")
         p.add_argument("--by", required=True, help="裁决人（不能是起草人或 AI 同事自己）")
     p_draft.set_defaults(func=cmd_draft)
+
+    p_model = sub.add_parser("model", help="模型试用与用量（配置见 docs/MODEL-DESIGN.md）")
+    model_sub = p_model.add_subparsers(dest="model_action", required=True)
+    p_try = model_sub.add_parser(
+        "try", help="试看回复：会真的调用模型并计入用量，但不建草稿、不发消息")
+    p_try.add_argument("--group", required=True)
+    p_try.add_argument("--content", required=True, help="要回复的问题")
+    p_try.add_argument("--actor", default="admin", help="操作人（记审计）")
+    model_sub.add_parser("usage", help="今天的调用次数与 token")
+    p_model.set_defaults(func=cmd_model)
 
     p_audit = sub.add_parser("audit", help="审计日志")
     audit_sub = p_audit.add_subparsers(dest="audit_action", required=True)

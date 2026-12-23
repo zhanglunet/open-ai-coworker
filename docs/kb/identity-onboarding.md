@@ -11,7 +11,7 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
-  - 类 `CoworkerProfile`：`to_dict(self)`, `from_dict(cls, data)`
+  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - 类 `InvalidTransition`
   - 类 `Onboarding`：`submit(self, actor)`, `approve_supervisor(self, actor, **identity)`, `approve_department(self, actor, **identity)`, `reject(self, actor, **identity)`, `suspend(self, actor)`, `reinstate(self, actor)`, `is_active(self)`

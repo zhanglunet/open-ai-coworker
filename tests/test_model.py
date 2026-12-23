@@ -22,7 +22,7 @@ def reply(content="好的", finish="stop", **extra):
     return 200, {}, {"choices": [choice], **extra}
 
 
-class ModelClientTest(unittest.TestCase):
+class FakeServerCase(unittest.TestCase):
     def serve(self, *responses):
         """依次返回 (状态, 响应头, 响应体)；只剩一个时重复返回。"""
         queue, calls = list(responses), []
@@ -53,6 +53,8 @@ class ModelClientTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}/v1", calls
 
+
+class ModelClientTest(FakeServerCase):
     def client(self, url, **kwargs):
         self.waits = []
         return ModelClient(url, "m", api_key=KEY, sleep=self.waits.append, **kwargs)
@@ -213,6 +215,9 @@ class ModelClientTest(unittest.TestCase):
         with self.assertRaises(ModelConfigError):
             ModelClient.from_env("m", env={})
         env = {"COWORKER_MODEL_BASE_URL": "https://model.example.com/v1"}
+        for options in ("[]", "{", '{"tools": []}'):
+            with self.assertRaises(ModelConfigError):
+                ModelClient.from_env("m", env={**env, "COWORKER_MODEL_OPTIONS": options})
         self.assertEqual(ModelClient.from_env("m", env=env).host, "model.example.com")
 
 
