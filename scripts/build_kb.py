@@ -115,14 +115,17 @@ REQUIREMENTS: list[dict] = [
             "src/open_ai_coworker/memory.py",
             "src/open_ai_coworker/drafts.py",
             "src/open_ai_coworker/approvals.py",
+            "scripts/try_cases.py",
+            "tests/cases/typical_questions.json",
         ],
         "tests": [
             "tests/test_model.py",
             "tests/test_mentions.py",
             "tests/test_drafting.py",
             "tests/test_autodraft.py",
+            "tests/test_typical_cases.py",
         ],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。",
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
     },
     {
         "id": "im-wechat",
