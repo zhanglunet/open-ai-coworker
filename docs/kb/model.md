@@ -1,21 +1,36 @@
 # 模型接入与自动起草
 
 - 需求 ID：`model`
-- 当前状态：方案设计，未实现
+- 当前状态：第 1 步已实现（客户端未接入流程）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。实现时在本页补代码与测试。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。携带凭据的请求一律用 safe_http（禁止重定向）。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
 ### 代码模块与关键符号（生成）
 
+- `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
+  - 类 `ModelError`
+  - 类 `ModelConfigError`
+  - 类 `_Retryable`
+  - 类 `Completion`
+  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages)`
+- `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
+  - 类 `_NoRedirect`：`redirect_request(self, req, fp, code, msg, headers, newurl)`
+  - 函数 `build_opener(use_proxy)`
+- `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
+  - 类 `InboundMessage`
+  - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key)`, `parse_event(self, payload)`
+  - 函数 `has_mentions(content)`
+  - 函数 `mentions_everyone(content)`
+  - 函数 `strip_mentions(content)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group)`, `correct(self, entry_id, new_content, source)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批与草稿审批的请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -25,19 +40,25 @@
 
 ### 需求文档（生成）
 
-- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（设计稿，未实现）
+- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（第 1 步已实现）
 
 ### 对应测试（生成）
 
-- （暂无直接测试，状态见上）
+- `tests/test_model.py`：`ModelClientTest`
+- `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 
 ### 最小完备上下文清单（生成）
 
 改本需求前只需读：
 
 - `docs/MODEL-DESIGN.md`
+- `src/open_ai_coworker/model.py`
+- `src/open_ai_coworker/safe_http.py`
+- `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
 - `src/open_ai_coworker/memory.py`
 - `src/open_ai_coworker/drafts.py`
 - `src/open_ai_coworker/approvals.py`
+- `tests/test_model.py`
+- `tests/test_mentions.py`
 <!-- kb:generated:end -->

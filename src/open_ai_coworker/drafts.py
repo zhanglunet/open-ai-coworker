@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .audit import AuditLog, utc_now_iso
+from .im import has_mentions, strip_mentions
 from .permissions import Decision
 from .storage import file_lock, write_json
 
@@ -47,7 +48,13 @@ class DraftQueue:
                 return draft
         raise KeyError(f"草稿不存在: {draft_id}")
 
-    def add(self, content: str, group_id: str, created_by: str) -> dict:
+    def add(
+        self, content: str, group_id: str, created_by: str, allow_mentions: bool = False
+    ) -> dict:
+        """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
+        allow_mentions 只供人工明确要求时使用。"""
+        if not allow_mentions:
+            content = strip_mentions(content)
         if not content.strip():
             raise ValueError("草稿内容不能为空")
         if not created_by.strip():
@@ -63,13 +70,15 @@ class DraftQueue:
             "decided_at": None,
             "sent_by": None,
             "sent_at": None,
+            "allow_mentions": allow_mentions and has_mentions(content),
         }
         with file_lock(self.path):
             drafts = self._load()
             drafts.append(draft)
             self._save(drafts)
         if self.audit is not None:
-            self.audit.append(created_by, "draft.add", draft["id"], f"group={group_id}")
+            detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "")
+            self.audit.append(created_by, "draft.add", draft["id"], detail)
         return draft
 
     def _decide(
@@ -165,8 +174,9 @@ def send_draft(
     进程同时发同一草稿也只发一次；网络请求期间不占用队列锁，不
     阻塞起草和裁决。
 
-    发送抛错时草稿保持 sendable，可重试（注意：若平台已收到但响应
-    丢失，或发送后进程崩溃未及标记，重试可能重复发送，属已知边界）。
+    发送抛错时草稿保持 sendable，可重试。每次重试用同一个去重编号，
+    平台已收到但响应丢失、或进程崩溃未及标记时不会重复发；去重有
+    时限（飞书为 1 小时），超时后重试须先人工确认群里没有收到。
     """
     if not actor.strip():
         raise ValueError("发送操作人不能为空")
@@ -179,7 +189,11 @@ def send_draft(
         decision = authorize(draft)
         if not decision.allowed:
             raise ValueError(decision.reason)
-        adapter.send_text(draft["group_id"], draft["content"])
+        if has_mentions(draft["content"]) and not draft.get("allow_mentions"):
+            raise ValueError("草稿含未经允许的 @ 标签，请重新录入")  # 旧数据
+        adapter.send_text(
+            draft["group_id"], draft["content"], dedup_key=f"draft-{draft['id']}"
+        )
         return queue.mark_sent(
             draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}", **identity
         )

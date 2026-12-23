@@ -101,16 +101,19 @@ REQUIREMENTS: list[dict] = [
     {
         "id": "model",
         "title": "模型接入与自动起草",
-        "status": "方案设计，未实现",
+        "status": "第 1 步已实现（客户端未接入流程）",
         "docs": ["docs/MODEL-DESIGN.md"],
         "files": [
+            "src/open_ai_coworker/model.py",
+            "src/open_ai_coworker/safe_http.py",
+            "src/open_ai_coworker/im.py",
             "src/open_ai_coworker/inbox.py",
             "src/open_ai_coworker/memory.py",
             "src/open_ai_coworker/drafts.py",
             "src/open_ai_coworker/approvals.py",
         ],
-        "tests": [],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。实现时在本页补代码与测试。",
+        "tests": ["tests/test_model.py", "tests/test_mentions.py"],
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。携带凭据的请求一律用 safe_http（禁止重定向）。",
     },
     {
         "id": "im-wechat",

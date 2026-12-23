@@ -42,7 +42,8 @@
 ## 非目标（第一期不做）
 
 - 钉钉/企微/Slack 真接入（第二期；个人微信不接入）。
-- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，未实现。
+- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，
+  目前只有未接入流程的客户端。
 - 多同事分工、技能市场、定制工作台、会中实时互动（技能层引用 Superpowers / livepowers 两个公开技能包，见 docs/SKILLS.md；本期只引用不装配工具）。
 - 用量计费与部门成本归集。
 - Web UI（CLI 先行）。

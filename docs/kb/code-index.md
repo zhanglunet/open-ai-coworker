@@ -19,11 +19,13 @@
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - `CardAction`, `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
-  - `InboundMessage`, `IMAdapter`
+  - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - `Inbox`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - `MemoryStore`
+- `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
+  - `ModelError`, `ModelConfigError`, `_Retryable`, `Completion`, `ModelClient`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - `InvalidTransition`, `Onboarding`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
@@ -32,6 +34,8 @@
   - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - `CoworkerProfile`
+- `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
+  - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - `file_lock(path, suffix)`, `write_json(path, data)`
 
@@ -39,7 +43,7 @@
 
 - [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～3 步已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
-- [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（设计稿，未实现）
+- [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（第 1 步已实现）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）
@@ -51,6 +55,8 @@
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
+- `tests/test_model.py`：`ModelClientTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`

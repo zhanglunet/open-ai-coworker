@@ -52,7 +52,7 @@ def _send(path, draft_id, log, barrier):
     class SlowAdapter:
         name = "fake"
 
-        def send_text(self, chat_id, content):
+        def send_text(self, chat_id, content, dedup_key=""):
             with open(log, "a", encoding="utf-8") as fh:
                 fh.write("sent\n")
             time.sleep(0.1)

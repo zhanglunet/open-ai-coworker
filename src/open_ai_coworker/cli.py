@@ -240,10 +240,14 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             print(f"起草被拒绝：{decision.reason}", file=sys.stderr)
             return 1
         try:
-            draft = store.drafts.add(args.content, args.group, args.by)
+            draft = store.drafts.add(
+                args.content, args.group, args.by, allow_mentions=args.allow_mentions
+            )
         except ValueError as exc:
             print(f"起草失败：{exc}", file=sys.stderr)
             return 1
+        if draft["content"] != args.content.strip():
+            print("注意：已去掉正文里的 @ 标签；确需 @ 人请加 --allow-mentions 重新录入")
         print(f"草稿已入队 [{draft['id']}] pending，等待人工确认（批准后才可发送）")
         return 0
     if args.draft_action == "list":
@@ -252,7 +256,8 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             print("（暂无草稿）")
         for draft in drafts:
             print(f"[{draft['id']}] {draft['status']} group={draft['group_id']} "
-                  f"by={draft['created_by']} {draft['content']}")
+                  f"by={draft['created_by']} "
+                  f"{'（会 @ 人）' if draft.get('allow_mentions') else ''}{draft['content']}")
         return 0
     try:
         with store.coworker.locked():  # 防止裁决期间切换认证模式
@@ -567,6 +572,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_draft_add.add_argument("--group", required=True)
     p_draft_add.add_argument("--content", required=True)
     p_draft_add.add_argument("--by", required=True, help="起草人（通常是 AI 同事名）")
+    p_draft_add.add_argument("--allow-mentions", action="store_true",
+                             help="保留正文里的 <at> 标签，发出后会真的 @ 人")
     p_draft_list = draft_sub.add_parser("list")
     p_draft_list.add_argument("--status", choices=["pending", "sendable", "rejected", "sent"], default=None)
     for verb in ("approve", "reject"):

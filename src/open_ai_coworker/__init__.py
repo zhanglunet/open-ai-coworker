@@ -8,6 +8,7 @@ from .feishu import FeishuAdapter, FeishuConfigError, FeishuError
 from .im import IMAdapter, InboundMessage
 from .inbox import Inbox
 from .memory import MemoryStore
+from .model import ModelClient, ModelConfigError, ModelError
 from .onboarding import InvalidTransition, Onboarding
 from .people import PeopleStore
 from .permissions import Decision, PermissionPolicy, authorize_group_action
@@ -30,6 +31,9 @@ __all__ = [
     "Inbox",
     "InvalidTransition",
     "MemoryStore",
+    "ModelClient",
+    "ModelConfigError",
+    "ModelError",
     "Onboarding",
     "PeopleStore",
     "PermissionPolicy",

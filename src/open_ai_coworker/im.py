@@ -6,8 +6,35 @@ IMAdapter 即可，上层（档案/权限/草稿门/审计）不感知平台差�
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
+
+
+# 文本消息里的 <at ...> 会真的 @ 人，user_id="all" 是 @所有人
+_AT_TAG = re.compile(r"<\s*(?:/\s*)?at(?![A-Za-z0-9_-])[^<>]*>", re.IGNORECASE)
+_AT_OPEN = re.compile(r"<(?=\s*(?:/\s*)?at(?![A-Za-z0-9_-]))", re.IGNORECASE)
+
+
+def has_mentions(content: str) -> bool:
+    return bool(_AT_OPEN.search(content))
+
+
+def mentions_everyone(content: str) -> bool:
+    return has_mentions(content) and bool(
+        re.search(r"""user_id\s*=\s*["']?\s*all\b""", content, re.IGNORECASE)
+    )
+
+
+def strip_mentions(content: str) -> str:
+    """去掉 @ 标签，只留标签里的文字。
+
+    反复处理，防止去掉内层后又拼出新标签；不完整的标签把 < 换成
+    全角字符，使其不再是标签。
+    """
+    while (stripped := _AT_TAG.sub("", content)) != content:
+        content = stripped
+    return _AT_OPEN.sub("＜", content)
 
 
 @dataclass(frozen=True)
@@ -30,8 +57,11 @@ class IMAdapter(Protocol):
 
     name: str
 
-    def send_text(self, chat_id: str, content: str) -> dict:
-        """向 chat_id 发送一条文本消息，返回平台响应中的 data。"""
+    def send_text(self, chat_id: str, content: str, dedup_key: str = "") -> dict:
+        """向 chat_id 发送一条文本消息，返回平台响应中的 data。
+
+        dedup_key 相同的重复请求，平台支持去重时应只发一次。
+        """
         ...
 
     def parse_event(self, payload: dict) -> InboundMessage | None:
