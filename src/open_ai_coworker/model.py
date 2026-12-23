@@ -158,7 +158,7 @@ class ModelClient:
                 return self._read(response, deadline)
         except urllib.error.HTTPError as exc:
             with exc:
-                self._raise_http_error(exc)
+                self._raise_http_error(exc, deadline)
         except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
             raise _Retryable(f"模型服务网络错误：{type(reason).__name__}") from None
@@ -176,22 +176,22 @@ class ModelClient:
                 raise TimeoutError
         return b"".join(chunks)
 
-    def _raise_http_error(self, exc: urllib.error.HTTPError) -> None:
+    def _raise_http_error(self, exc: urllib.error.HTTPError, deadline: float) -> None:
         if 300 <= exc.code < 400:
             raise ModelError(f"模型服务返回重定向 HTTP {exc.code}，已拒绝；请检查服务地址")
-        message = f"模型服务 HTTP {exc.code}{self._error_code(exc)}"
+        message = f"模型服务 HTTP {exc.code}{self._error_code(exc, deadline)}"
         if exc.code == 429 or exc.code >= 500:
             retry_after = exc.headers.get("Retry-After", "")
             wait = int(retry_after) if re.fullmatch(r"[0-9]{1,6}", retry_after) else 0
             raise _Retryable(message, wait)
         raise ModelError(message)
 
-    def _error_code(self, exc: urllib.error.HTTPError) -> str:
+    def _error_code(self, exc: urllib.error.HTTPError, deadline: float) -> str:
         """只取错误代码：错误说明可能回显密钥片段或消息内容。"""
         try:
-            error = json.loads(exc.read(65536))["error"]
+            error = json.loads(self._read(exc, deadline))["error"]
             code = error.get("code") or error.get("type")
-        except (OSError, http.client.HTTPException, ValueError, KeyError,
+        except (ModelError, OSError, http.client.HTTPException, ValueError, KeyError,
                 TypeError, AttributeError):
             return ""
         if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z_]{0,63}", code):

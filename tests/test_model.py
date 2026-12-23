@@ -2,6 +2,7 @@
 import json
 import sys
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -131,6 +132,33 @@ class ModelClientTest(unittest.TestCase):
 
         with self.assertRaises(TimeoutError):
             ModelClient._read(Drip(), deadline=0)
+
+    def test_slow_error_body_hits_total_timeout(self):
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(400)
+                self.end_headers()
+                try:
+                    for _ in range(300):  # 每次间隔都短于超时，总计约 3 秒
+                        self.wfile.write(b" ")
+                        time.sleep(0.01)
+                except OSError:
+                    pass  # 客户端已放弃
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        started = time.monotonic()
+        with self.assertRaisesRegex(ModelError, "400"):
+            self.client(f"http://127.0.0.1:{server.server_port}", timeout=0.2).complete(MESSAGES)
+        self.assertLess(time.monotonic() - started, 1.5)
 
     def test_unusable_output_rejected(self):
         for response in (
