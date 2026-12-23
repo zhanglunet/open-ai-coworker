@@ -76,3 +76,23 @@ def authorize_group_action(onboarding: Onboarding, group_id: str, scope: str) ->
     if not policy.has_scope(scope):
         return Decision(False, f"档案 scopes 未声明 {scope}")
     return policy.can_read_group(group_id)
+
+
+def authorize_model_use(
+    onboarding: Onboarding, group_id: str, host: str, model: str
+) -> Decision:
+    """能否把该群内容发给模型：须能读、能起草，且档案授权了该群外发。
+
+    host / model 是运行时实际要用的，与档案不一致就拒绝，防止只改
+    环境变量就把数据发到别处。
+    """
+    for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
+        decision = authorize_group_action(onboarding, group_id, scope)
+        if not decision.allowed:
+            return decision
+    profile = onboarding.profile
+    if group_id not in profile.model_groups:
+        return Decision(False, f"档案未授权把群 {group_id} 的消息发给模型")
+    if (host, model) != (profile.model_host, profile.model_name):
+        return Decision(False, "配置的模型服务与档案授权的不一致")
+    return Decision(True, "档案已授权外发")

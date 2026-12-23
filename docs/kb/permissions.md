@@ -14,8 +14,9 @@
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
+  - 函数 `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
-  - 类 `CoworkerProfile`：`to_dict(self)`, `from_dict(cls, data)`
+  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
 
 ### 需求文档（生成）
 

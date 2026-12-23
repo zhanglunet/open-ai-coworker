@@ -1,6 +1,8 @@
 """AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。"""
 from __future__ import annotations
 
+import ipaddress
+import re
 from dataclasses import dataclass, field
 
 
@@ -19,6 +21,17 @@ def _clean_list(values, field_name: str) -> list[str]:
     return cleaned
 
 
+def _clean_host(value: str) -> str:
+    """模型服务主机名：只要主机名或 IP，不带协议、端口和路径。"""
+    host = value.strip().lower()
+    if not host or re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", host):
+        return host
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        raise ValueError("model_host 只填主机名，不带协议、端口和路径") from None
+
+
 @dataclass
 class CoworkerProfile:
     """一个 AI 同事的组织档案。
@@ -30,6 +43,9 @@ class CoworkerProfile:
         须 allow_same_approver 显式放开。
     draft_approvers: 除直属上级外可批准草稿的人。
     approver_ids: 审批人姓名 -> 名册人员 ID，启用飞书认证时固定。
+    model_host / model_name: 允许调用的模型服务主机名和模型名。
+    model_groups: 允许把消息发给该模型的群；白名单只表示可以读。
+        含敏感群时须 allow_sensitive_model 显式放开。
     """
 
     name: str
@@ -43,6 +59,10 @@ class CoworkerProfile:
     draft_approvers: list[str] = field(default_factory=list)
     allow_same_approver: bool = False
     approver_ids: dict[str, str] = field(default_factory=dict)
+    model_host: str = ""
+    model_name: str = ""
+    model_groups: list[str] = field(default_factory=list)
+    allow_sensitive_model: bool = False
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -61,6 +81,27 @@ class CoworkerProfile:
         self.draft_approvers = _clean_list(self.draft_approvers, "draft_approvers")
         if self.department_approver == self.supervisor and not self.allow_same_approver:
             raise ValueError("部门审批人不能与直属上级是同一人；确需如此请显式放开")
+        self._check_model()
+
+    def _check_model(self) -> None:
+        self.model_host = _clean_host(self.model_host)
+        self.model_name = self.model_name.strip()
+        self.model_groups = _clean_list(self.model_groups, "model_groups")
+        if bool(self.model_host) != bool(self.model_name):
+            raise ValueError("模型主机名和模型名须同时填写")
+        if self.model_groups and not self.model_host:
+            raise ValueError("指定可外发的群时，须写明模型主机名和模型名")
+        unknown = [g for g in self.model_groups if g not in self.group_allowlist]
+        if unknown:
+            raise ValueError(f"可外发的群必须先在白名单内: {unknown}")
+        if self.sensitive_model_groups and not self.allow_sensitive_model:
+            raise ValueError(
+                f"敏感群默认不能外发给模型: {self.sensitive_model_groups}；确需如此请显式放开"
+            )
+
+    @property
+    def sensitive_model_groups(self) -> list[str]:
+        return [g for g in self.model_groups if g in self.sensitive_groups]
 
     def to_dict(self) -> dict:
         return {
@@ -75,6 +116,10 @@ class CoworkerProfile:
             "draft_approvers": list(self.draft_approvers),
             "allow_same_approver": self.allow_same_approver,
             "approver_ids": dict(self.approver_ids),
+            "model_host": self.model_host,
+            "model_name": self.model_name,
+            "model_groups": list(self.model_groups),
+            "allow_sensitive_model": self.allow_sensitive_model,
         }
 
     @classmethod
@@ -93,4 +138,8 @@ class CoworkerProfile:
             draft_approvers=data.get("draft_approvers", []),
             allow_same_approver=data.get("allow_same_approver", False),
             approver_ids=data.get("approver_ids", {}),
+            model_host=data.get("model_host", ""),
+            model_name=data.get("model_name", ""),
+            model_groups=data.get("model_groups", []),
+            allow_sensitive_model=data.get("allow_sensitive_model", False),
         )

@@ -1,7 +1,7 @@
 """模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
 
 只把消息变成一段文字：不传工具，不执行模型返回的任何调用。
-尚未接入起草流程，谁能调用、发什么内容见 docs/MODEL-DESIGN.md。
+谁能调用、发什么内容由 drafting 与 permissions 决定。
 
 - 密钥只从环境变量读取，报错不含密钥、请求内容和服务端返回的原文。
 - 只允许 HTTPS（本机地址例外），禁止重定向。
@@ -28,6 +28,7 @@ from .safe_http import build_opener
 
 BASE_URL_ENV = "COWORKER_MODEL_BASE_URL"
 API_KEY_ENV = "COWORKER_MODEL_API_KEY"
+OPTIONS_ENV = "COWORKER_MODEL_OPTIONS"
 
 TIMEOUT_SECONDS = 60
 TIMEOUT_GRACE_SECONDS = 0.5
@@ -129,17 +130,35 @@ class ModelClient:
     def from_env(
         cls, model: str, env: Mapping[str, str] | None = None, **kwargs
     ) -> "ModelClient":
-        """地址和密钥取自环境变量。密钥可为空（部分自建服务不需要）。"""
+        """地址、密钥和附加参数（JSON 对象）取自环境变量。
+
+        密钥可为空（部分自建服务不需要）。
+        """
         env = os.environ if env is None else env
         if not env.get(BASE_URL_ENV):
             raise ModelConfigError(f"缺少环境变量：{BASE_URL_ENV}")
-        return cls(env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), **kwargs)
+        try:
+            options = json.loads(env.get(OPTIONS_ENV) or "{}")
+        except ValueError:
+            options = None
+        if not isinstance(options, dict):
+            raise ModelConfigError(f"环境变量 {OPTIONS_ENV} 须是 JSON 对象")
+        return cls(
+            env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), options=options, **kwargs
+        )
 
-    def complete(self, messages: list[dict]) -> Completion:
-        """调用一次模型。429、5xx 和网络错误最多重试 2 次。"""
+    def complete(
+        self, messages: list[dict], before_send: Callable[[], None] | None = None
+    ) -> Completion:
+        """调用一次模型。429、5xx 和网络错误最多重试 2 次。
+
+        before_send 在每次发送（含重试）前调用，抛错即中止。
+        """
         body = {**self._options, "model": self.model, "messages": messages}
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         for attempt in range(MAX_RETRIES + 1):
+            if before_send is not None:
+                before_send()
             try:
                 return self._parse(self._post(data))
             except _Retryable as exc:

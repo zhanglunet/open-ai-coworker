@@ -1,10 +1,10 @@
 # 模型接入与自动起草
 
 - 需求 ID：`model`
-- 当前状态：第 1 步已实现（客户端未接入流程）
+- 当前状态：第 1、2 步已实现（可手动试用，自动起草未实现）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批。携带凭据的请求一律用 safe_http（禁止重定向）。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -15,10 +15,21 @@
   - 类 `ModelConfigError`
   - 类 `_Retryable`
   - 类 `Completion`
-  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages)`
+  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages, before_send)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - 类 `_NoRedirect`：`redirect_request(self, req, fp, code, msg, headers, newurl)`
   - 函数 `build_opener(use_proxy)`
+- `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
+  - 类 `Reply`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage)`
+- `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
+  - 类 `QuotaExceeded`
+  - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`
+- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+  - 类 `Decision`
+  - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
+  - 函数 `authorize_group_action(onboarding, group_id, scope)`
+  - 函数 `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - 类 `InboundMessage`
   - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key)`, `parse_event(self, payload)`
@@ -26,7 +37,7 @@
   - 函数 `mentions_everyone(content)`
   - 函数 `strip_mentions(content)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
-  - 类 `Inbox`：`append(self, message)`
+  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group)`, `correct(self, entry_id, new_content, source)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
@@ -40,12 +51,13 @@
 
 ### 需求文档（生成）
 
-- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（第 1 步已实现）
+- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（第 1、2 步已实现）
 
 ### 对应测试（生成）
 
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
+- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `UsageTest`, `ModelTryTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -54,6 +66,9 @@
 - `docs/MODEL-DESIGN.md`
 - `src/open_ai_coworker/model.py`
 - `src/open_ai_coworker/safe_http.py`
+- `src/open_ai_coworker/drafting.py`
+- `src/open_ai_coworker/usage.py`
+- `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
 - `src/open_ai_coworker/memory.py`
@@ -61,4 +76,5 @@
 - `src/open_ai_coworker/approvals.py`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
+- `tests/test_drafting.py`
 <!-- kb:generated:end -->

@@ -114,6 +114,15 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         f"可进入的群：{joined(profile.group_allowlist)}",
         f"其中敏感群：{joined(profile.sensitive_groups)}",
     ]
+    if profile.model_groups:
+        lines.append(
+            f"会把这些群的消息发给模型服务 {profile.model_host}（模型 {profile.model_name}）："
+            f"{joined(profile.model_groups)}"
+        )
+    else:
+        lines.append("不会把群消息发给模型服务")
+    if profile.sensitive_model_groups:
+        lines.append(f"注意：其中含敏感群 {joined(profile.sensitive_model_groups)}")
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

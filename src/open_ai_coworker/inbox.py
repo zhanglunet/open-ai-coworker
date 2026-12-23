@@ -6,11 +6,15 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .audit import utc_now_iso
 from .im import InboundMessage
 from .storage import file_lock
+
+# 取近期消息时最多回看的字节数，避免收件箱变大后整个读入
+TAIL_BYTES = 4 * 1024 * 1024
 
 
 class Inbox:
@@ -67,3 +71,30 @@ class Inbox:
             with self.path.open("ab") as fh:
                 fh.write(line.encode("utf-8"))
         return True
+
+    def recent(self, chat_id: str, limit: int, max_age_seconds: float) -> list[dict]:
+        """某个群最近的文字消息，按时间从早到晚。"""
+        if limit <= 0 or not self.path.exists():
+            return []
+        with file_lock(self.path), self.path.open("rb") as fh:
+            size = fh.seek(0, 2)
+            fh.seek(max(0, size - TAIL_BYTES))
+            lines = fh.read().splitlines()
+        if size > TAIL_BYTES:
+            lines = lines[1:]  # 第一行可能不完整
+        since = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+        found: list[dict] = []
+        for line in reversed(lines):
+            try:
+                record = json.loads(line)
+                received = datetime.fromisoformat(record["received_at"])
+                if received < since:
+                    break  # 按时间追加，再往前只会更早
+                wanted = record["chat_id"] == chat_id and record["message_type"] == "text"
+                if wanted and record["text"].strip():
+                    found.append(record)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue  # 半截或格式不符的记录
+            if len(found) == limit:
+                break
+        return found[::-1]
