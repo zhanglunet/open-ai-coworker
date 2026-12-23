@@ -70,7 +70,8 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 
 白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
 同一条消息按 `message_id` 去重；
-后续由运行时/模型消费（本期不自动回复，回复走草稿门）。
+加 `--auto-draft` 后，群里 @ 机器人的问题会自动起草并发审批卡片，批准后
+回复原消息；默认关闭，启用方法见 [MODEL-DESIGN.md](MODEL-DESIGN.md)。
 
 ## 5. 发送（过草稿门）
 
@@ -181,3 +182,12 @@ python3 -m open_ai_coworker onboard submit --actor admin
 - [ ] 断开服务时点击，恢复后再点一次能正常生效
 - [ ] verification token 改错后事件被 403 拒绝
 - [ ] 审计日志有 `draft.send` 记录
+
+启用自动起草时另加：
+
+- [ ] `--auto-draft` 能启动（取到机器人 `open_id`）
+- [ ] 群里 @ 机器人提问，审批人收到含原问题与草稿的卡片，批准前群里无消息
+- [ ] 批准后，回复挂在原消息下面
+- [ ] @ 其他人、@所有人、不带 @ 的消息都不触发起草
+- [ ] 同一条消息只产生一份草稿（`model jobs` 核对）
+- [ ] 未加入 `model_groups` 的群里 @ 机器人，不调用模型

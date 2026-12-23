@@ -37,6 +37,11 @@ def strip_mentions(content: str) -> str:
     return _AT_OPEN.sub("＜", content)
 
 
+def remove_mention(text: str, key: str) -> str:
+    """去掉正文里的一个 @ 占位符；@_user_1 不会误伤 @_user_10。"""
+    return re.sub(re.escape(key) + r"(?![0-9])", "", text) if key else text
+
+
 @dataclass(frozen=True)
 class InboundMessage:
     """一条从 IM 平台收到的消息（平台无关的统一形状）。"""
@@ -49,6 +54,9 @@ class InboundMessage:
     chat_type: str = ""  # 如 "group" / "p2p"，平台给什么存什么
     message_type: str = "text"
     mentions: tuple[str, ...] = field(default_factory=tuple)  # 被 @ 的用户 ID
+    mention_keys: tuple[str, ...] = field(default_factory=tuple)  # 正文占位符，与 mentions 对应
+    sender_type: str = ""  # 如 "user"；平台没给则为空
+    created_at: float = 0.0  # 消息发送时间（Unix 秒）；平台没给则为 0
 
 
 @runtime_checkable
@@ -57,10 +65,13 @@ class IMAdapter(Protocol):
 
     name: str
 
-    def send_text(self, chat_id: str, content: str, dedup_key: str = "") -> dict:
+    def send_text(
+        self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
+    ) -> dict:
         """向 chat_id 发送一条文本消息，返回平台响应中的 data。
 
         dedup_key 相同的重复请求，平台支持去重时应只发一次。
+        reply_to 为原消息 ID 时，以回复该消息的方式发送。
         """
         ...
 

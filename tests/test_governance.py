@@ -96,7 +96,7 @@ class TempDirCase(unittest.TestCase):
         self.assertEqual(self.cli("onboard", "approve-department", "--actor", "部门负责人"), 0)
 
     @contextlib.contextmanager
-    def running_server(self):
+    def running_server(self, *extra):
         """启动真实 HTTP 服务，产出 post(chat_id, text, ...) 函数。"""
         servers = []
         ready = threading.Event()
@@ -124,7 +124,7 @@ class TempDirCase(unittest.TestCase):
 
         with mock.patch.dict(os.environ, FAKE_ENV), \
                 mock.patch("http.server.ThreadingHTTPServer", CapturingServer):
-            thread = threading.Thread(target=self.cli, args=("feishu", "serve-webhook", "--port", "0"))
+            thread = threading.Thread(target=self.cli, args=("feishu", "serve-webhook", "--port", "0", *extra))
             thread.start()
             self.assertTrue(ready.wait(10))
             try:

@@ -49,10 +49,15 @@ class DraftQueue:
         raise KeyError(f"草稿不存在: {draft_id}")
 
     def add(
-        self, content: str, group_id: str, created_by: str, allow_mentions: bool = False
+        self, content: str, group_id: str, created_by: str, allow_mentions: bool = False,
+        reply_to: str = "", question: str = "",
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
-        allow_mentions 只供人工明确要求时使用。"""
+        allow_mentions 只供人工明确要求时使用。
+
+        reply_to / question 是所回复的消息 ID 和原文（自动起草用）；
+        同一条消息至多一份草稿，已有则原样返回。
+        """
         if not allow_mentions:
             content = strip_mentions(content)
         if not content.strip():
@@ -71,14 +76,21 @@ class DraftQueue:
             "sent_by": None,
             "sent_at": None,
             "allow_mentions": allow_mentions and has_mentions(content),
+            "reply_to": reply_to,
+            "question": question,
         }
         with file_lock(self.path):
             drafts = self._load()
+            if reply_to:
+                for old in drafts:
+                    if old.get("reply_to") == reply_to:
+                        return old
             drafts.append(draft)
             self._save(drafts)
         if self.audit is not None:
             detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "")
-            self.audit.append(created_by, "draft.add", draft["id"], detail)
+            self.audit.append(created_by, "draft.add", draft["id"], detail,
+                              via="auto" if reply_to else "cli")
         return draft
 
     def _decide(
@@ -131,6 +143,10 @@ class DraftQueue:
     def get(self, draft_id: str) -> dict:
         drafts = self._load()
         return dict(self._find(drafts, draft_id))
+
+    def find_reply(self, message_id: str) -> dict | None:
+        """回复某条消息的草稿。"""
+        return next((dict(d) for d in self._load() if d.get("reply_to") == message_id), None)
 
     def mark_sent(self, draft_id: str, actor: str, detail: str = "", **identity) -> dict:
         """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
@@ -191,8 +207,9 @@ def send_draft(
             raise ValueError(decision.reason)
         if has_mentions(draft["content"]) and not draft.get("allow_mentions"):
             raise ValueError("草稿含未经允许的 @ 标签，请重新录入")  # 旧数据
+        options = {"reply_to": draft["reply_to"]} if draft.get("reply_to") else {}
         adapter.send_text(
-            draft["group_id"], draft["content"], dedup_key=f"draft-{draft['id']}"
+            draft["group_id"], draft["content"], dedup_key=f"draft-{draft['id']}", **options
         )
         return queue.mark_sent(
             draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}", **identity
