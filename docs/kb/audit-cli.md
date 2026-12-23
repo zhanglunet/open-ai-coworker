@@ -11,7 +11,7 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
-  - 类 `AuditLog`：`append(self, actor, action, target, detail)`, `tail(self, n)`, `all(self)`
+  - 类 `AuditLog`：`append(self, actor, action, target, detail, via, auth, actor_id, request_id, event_id)`, `tail(self, n)`, `all(self)`
   - 函数 `utc_now_iso()`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
@@ -20,6 +20,7 @@
   - 函数 `cmd_memory(store, args)`
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_audit(store, args)`
+  - 函数 `cmd_people(store, args)`
   - 函数 `cmd_feishu(store, args)`
   - 函数 `build_parser()`
   - 函数 `main(argv)`

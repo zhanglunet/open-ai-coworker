@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import time
@@ -28,7 +29,7 @@ from .im import InboundMessage
 
 DEFAULT_BASE_URL = "https://open.feishu.cn"
 TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal"
-SEND_PATH = "/open-apis/im/v1/messages?receive_id_type=chat_id"
+SEND_PATH = "/open-apis/im/v1/messages?receive_id_type="
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -137,18 +138,25 @@ class FeishuAdapter:
 
     def send_text(self, chat_id: str, content: str) -> dict:
         """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。"""
-        if not chat_id or not content.strip():
-            raise ValueError("chat_id 与 content 不能为空")
+        return self._send_text("chat_id", chat_id, content)
+
+    def send_private_text(self, open_id: str, content: str) -> dict:
+        """私聊发文本。只用于固定的系统文案；AI 生成的内容须走草稿门。"""
+        return self._send_text("open_id", open_id, content)
+
+    def _send_text(self, id_type: str, receive_id: str, content: str) -> dict:
+        if not receive_id or not content.strip():
+            raise ValueError(f"{id_type} 与 content 不能为空")
         token = self.tenant_access_token()
         resp = self._transport(
             "POST",
-            self._base_url + SEND_PATH,
+            self._base_url + SEND_PATH + id_type,
             {
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json; charset=utf-8",
             },
             {
-                "receive_id": chat_id,
+                "receive_id": receive_id,
                 "msg_type": "text",
                 "content": json.dumps({"text": content}, ensure_ascii=False),
             },
@@ -168,7 +176,9 @@ class FeishuAdapter:
             )
         header = payload.get("header") or {}
         token = header.get("token") or payload.get("token")
-        if token != self._verification_token:
+        if not isinstance(token, str) or not hmac.compare_digest(
+            token.encode("utf-8"), self._verification_token.encode("utf-8")
+        ):
             raise FeishuVerificationError("verification token 校验失败，拒绝事件")
 
     def handle_event(self, payload: dict) -> tuple[int, dict, InboundMessage | None]:
@@ -229,18 +239,23 @@ def process_webhook(
     group_allowlist: list[str] | tuple[str, ...],
     sink: Callable[[InboundMessage], object],
     on_ignored: Callable[[InboundMessage], None] | None = None,
+    on_private: Callable[[InboundMessage], bool] | None = None,
 ) -> tuple[int, dict]:
     """webhook 处理核心（与 HTTP 层解耦，便于单测）。
 
     白名单外的群消息直接忽略（不落盘、不触发后续处理）；
     白名单为空表示不接收任何群消息（fail-close）。
     on_ignored 在消息被忽略时回调，供服务端提示 chat_id。
+    on_private 先处理私聊消息（身份绑定），返回 True 表示已处理，
+    不再走白名单与落盘。
     """
     try:
         status, body, message = adapter.handle_event(payload)
     except FeishuVerificationError:
         return 403, {"error": "verification failed"}
     if message is not None:
+        if message.chat_type == "p2p" and on_private is not None and on_private(message):
+            return status, body
         if message.chat_id not in group_allowlist:
             if on_ignored is not None:
                 on_ignored(message)

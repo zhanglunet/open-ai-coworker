@@ -11,6 +11,9 @@
 3. 权限管理里开通（至少）：
    - `im:message`（获取与发送单聊、群组消息）；
    - `im:message:send_as_bot`（以应用的身份发消息）；
+   - 收群消息：`im:message.group_at_msg:readonly`（只收 @ 机器人的）
+     或 `im:message.group_msg:readonly`（收群里全部用户消息），二选一；
+   - 收私聊（绑定审批人身份用）：`im:message.p2p_msg:readonly`；
    - 如需读群成员等信息，再按需开通对应只读权限，遵循最小权限。
 4. 凭证与基础信息页拿到 App ID / App Secret（只放环境变量，见下）。
 5. 创建版本并发布（企业自建应用需管理员审核通过后机器人才能进群）。
@@ -86,6 +89,26 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 注意若飞书已收到但响应丢失，重试可能重复发送（已知边界）。
 每次发送写审计 `draft.send`。
 
+## 6. 绑定审批人身份
+
+把审批人的姓名绑定到其飞书账号，为后续的卡片审批做准备。
+**本期只做绑定，审批仍走 CLI，操作人身份仍是自报的**
+（完整方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)）。
+
+须先启动 `serve-webhook`，且审批人在应用的可用范围内：
+
+```bash
+python3 -m open_ai_coworker people invite --name 王经理
+# 把显示的配对码当面交给本人，由本人私聊发给机器人（10 分钟内）
+# 机器人会私聊回一个 6 位核对码，向本人问到后：
+python3 -m open_ai_coworker people list
+python3 -m open_ai_coworker people confirm <人员ID> --check <核对码>
+```
+
+本人没收到核对码，或核对码不符，都不要确认：可能是别人截走配对码
+抢先绑定了。重新 `invite` 会作废旧配对码和旧绑定。
+离职或换账号用 `people disable <人员ID>`。
+
 ## 真机验收清单（未经真实租户验收，逐项打勾）
 
 - [ ] 自建应用发布成功，机器人能被拉进测试群
@@ -95,5 +118,7 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 - [ ] 群里发消息，`inbox.jsonl` 出现对应记录，chat_id/sender/text 正确
 - [ ] 白名单外群发消息不落盘
 - [ ] 停用（suspend）后不再收消息，已批准草稿也发不出去
+- [ ] 私聊发配对码后收到核对码，confirm 后 `people list` 显示 active
+- [ ] 群里发配对码不会绑定
 - [ ] verification token 改错后事件被 403 拒绝
 - [ ] 审计日志有 `draft.send` 记录

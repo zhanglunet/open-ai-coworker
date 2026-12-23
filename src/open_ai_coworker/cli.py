@@ -2,7 +2,7 @@
 
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态）、memory.json、drafts.json、audit.jsonl、
-inbox.jsonl（收到的群消息），以及各状态文件的 .lock 锁文件。
+inbox.jsonl（收到的群消息）、people.json（人员名册），以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
@@ -11,12 +11,13 @@ import json
 import sys
 from pathlib import Path
 
-from .audit import AuditLog
+from .audit import SELF_ASSERTED, AuditLog
 from .drafts import DraftQueue, send_draft
 from .feishu import FeishuAdapter, FeishuConfigError, FeishuError, process_webhook
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .onboarding import DRAFT, InvalidTransition, Onboarding
+from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
     DRAFT_REPLY_SCOPE,
     READ_GROUP_SCOPE,
@@ -45,6 +46,7 @@ class Store:
         self.audit = AuditLog(self.dir / "audit.jsonl")
         self.memory = MemoryStore(self.dir / "memory.json")
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
+        self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
 
     def load_onboarding(self) -> Onboarding:
         if not self.coworker_file.exists():
@@ -193,8 +195,37 @@ def cmd_audit(store: Store, args: argparse.Namespace) -> int:
     if not entries:
         print("（审计日志为空）")
     for entry in entries:
-        print(f"{entry['timestamp']} {entry['actor']} {entry['action']} "
+        unverified = entry.get("auth", SELF_ASSERTED) == SELF_ASSERTED
+        print(f"{entry['timestamp']} {entry['actor']}{'(未认证)' if unverified else ''} "
+              f"{entry['action']} "
               f"target={entry['target']} {entry['detail']}")
+    return 0
+
+
+def cmd_people(store: Store, args: argparse.Namespace) -> int:
+    try:
+        if args.people_action == "invite":
+            person, code = store.people.invite(args.name, args.actor)
+            print(f"[{person['id']}] {person['name']} 的配对码（{INVITE_TTL_SECONDS // 60} 分钟内有效，"
+                  f"只显示这一次）：{code}")
+            print("请当面交给本人，由本人私聊发给机器人；机器人会回一个核对码，"
+                  "向本人问到后运行 people confirm")
+        elif args.people_action == "confirm":
+            person = store.people.confirm(args.person_id, args.check, args.actor)
+            print(f"[{person['id']}] {person['name']} 绑定已生效")
+        elif args.people_action == "disable":
+            person = store.people.disable(args.person_id, args.actor)
+            print(f"[{person['id']}] {person['name']} 已停用")
+        else:
+            people = store.people.list()
+            if not people:
+                print("（名册为空）")
+            for person in people:
+                print(f"[{person['id']}] {person['name']} {person['status']} "
+                      f"open_id={person['open_id'] or '-'} 绑定时间={person['bound_at'] or '-'}")
+    except (ValueError, KeyError) as exc:
+        print(f"名册操作失败：{exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -252,6 +283,16 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     def on_ignored(message) -> None:
         print(f"[ignored] {message.chat_id}（不在白名单或同事未在职，未落盘）")
 
+    def send_check_codes(pending) -> None:
+        """回核对码。固定的系统文案，不含 AI 内容，因此不走草稿门。"""
+        for open_id, check in pending:
+            try:
+                adapter.send_private_text(
+                    open_id, f"已收到绑定请求。请把核对码 {check} 当面告诉管理员，确认后生效。"
+                )
+            except (FeishuError, OSError, ValueError) as exc:
+                print(f"[people] 核对码发送失败，请重新 invite：{exc}", file=sys.stderr)
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
@@ -263,10 +304,21 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (ValueError, UnicodeDecodeError):
                 self._reply(400, {"error": "invalid json"})
                 return
+            pending = []
+
+            def on_private(message) -> bool:
+                check = store.people.bind(message.text, message.sender_id)
+                if check is None:
+                    return False
+                pending.append((message.sender_id, check))
+                print("[people] 收到一个绑定请求，待核对（people list）")
+                return True
+
             status, body = process_webhook(
-                payload, adapter, store.readable_groups(only), sink, on_ignored
+                payload, adapter, store.readable_groups(only), sink, on_ignored, on_private
             )
             self._reply(status, body)
+            send_check_codes(pending)  # 飞书要求 3 秒内响应，先响应再发消息
 
         def _reply(self, status: int, body: dict) -> None:
             data = json.dumps(body).encode("utf-8")
@@ -350,6 +402,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_tail = audit_sub.add_parser("tail")
     p_tail.add_argument("-n", type=int, default=20)
     p_audit.set_defaults(func=cmd_audit)
+
+    p_people = sub.add_parser("people", help="人员名册：姓名绑定飞书账号")
+    people_sub = p_people.add_subparsers(dest="people_action", required=True)
+    p_invite = people_sub.add_parser("invite", help="新增人员或重发配对码")
+    p_invite.add_argument("--name", required=True)
+    people_sub.add_parser("list")
+    p_confirm = people_sub.add_parser("confirm", help="用本人报来的核对码确认绑定")
+    p_confirm.add_argument("person_id")
+    p_confirm.add_argument("--check", required=True, help="机器人私聊发给本人的 6 位核对码")
+    p_disable = people_sub.add_parser("disable", help="停用人员（离职/换账号）")
+    p_disable.add_argument("person_id")
+    for p in (p_invite, p_confirm, p_disable):
+        p.add_argument("--actor", default="admin", help="操作人")
+    p_people.set_defaults(func=cmd_people)
 
     p_feishu = sub.add_parser("feishu", help="飞书通道（凭据走环境变量，见 docs/FEISHU.md）")
     feishu_sub = p_feishu.add_subparsers(dest="feishu_action", required=True)

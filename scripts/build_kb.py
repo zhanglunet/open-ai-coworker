@@ -41,9 +41,10 @@ REQUIREMENTS: list[dict] = [
         "files": [
             "src/open_ai_coworker/profile.py",
             "src/open_ai_coworker/onboarding.py",
+            "src/open_ai_coworker/people.py",
         ],
-        "tests": ["tests/test_open_ai_coworker.py"],
-        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
+        "tests": ["tests/test_open_ai_coworker.py", "tests/test_people.py"],
+        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。people 名册把审批人绑定到飞书 open_id，审批尚未接入，方案见 docs/AUTH-DESIGN.md。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
     },
     {
         "id": "permissions",

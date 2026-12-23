@@ -7,6 +7,7 @@ from .im import IMAdapter, InboundMessage
 from .inbox import Inbox
 from .memory import MemoryStore
 from .onboarding import InvalidTransition, Onboarding
+from .people import PeopleStore
 from .permissions import Decision, PermissionPolicy, authorize_group_action
 from .profile import CoworkerProfile
 
@@ -26,6 +27,7 @@ __all__ = [
     "InvalidTransition",
     "MemoryStore",
     "Onboarding",
+    "PeopleStore",
     "PermissionPolicy",
     "authorize_group_action",
     "send_draft",
