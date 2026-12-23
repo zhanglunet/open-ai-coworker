@@ -176,6 +176,29 @@ class WorkerTest(ApprovalCase):
         self.assertEqual(len(self.store.drafts.list()), 1)
         self.assertEqual(len(self.delivered), 1)
 
+    def recover_late(self, approve):
+        self.queue.add(message(), "问题")
+        self.queue.claim()
+        draft = self.store.drafts.add("旧草稿", "g1", "小同", reply_to="om_1", question="问题")
+        if approve:
+            self.store.drafts.approve(draft["id"], "王经理")
+        self.now += 31 * 60
+        self.queue.recover()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.worker.process(self.queue.claim())
+        self.assertEqual((self.generated, self.delivered), ([], []))
+        return draft["id"], self.queue.list()[0]
+
+    def test_stale_recovered_draft_not_sent_for_approval(self):
+        draft_id, job = self.recover_late(approve=False)
+        self.assertEqual(job["status"], "skipped")
+        self.assertIn(draft_id, job["reason"])
+        self.assertEqual(self.status(draft_id), "pending")
+
+    def test_recovered_job_with_decided_draft_is_done(self):
+        _, job = self.recover_late(approve=True)
+        self.assertEqual(job["status"], "done")
+
     def test_gives_up_after_repeated_interruptions(self):
         self.queue.add(message(), "问题")
         for _ in range(2):

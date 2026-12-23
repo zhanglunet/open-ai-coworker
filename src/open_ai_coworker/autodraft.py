@@ -221,10 +221,13 @@ class AutoDrafter:
 
     def _draft(self, job: dict) -> dict:
         existing = self.drafts.find_reply(job["message_id"])
+        if existing is not None and existing["status"] != PENDING:
+            return existing  # 中断前已送审并有结论
+        if self.queue.is_stale(job):
+            raise ValueError("消息已过时，" + (
+                f"草稿 [{existing['id']}] 保留但不再自动送审" if existing else "不再起草"))
         if existing is not None:  # 上次存完草稿后中断
             return existing
-        if self.queue.is_stale(job):
-            raise ValueError("消息已过时，不再起草")
         content = self._generate(job)
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
