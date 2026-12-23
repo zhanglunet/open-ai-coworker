@@ -73,6 +73,8 @@ python3 -m open_ai_coworker draft approve <草稿ID> --by 王经理
 export FEISHU_APP_ID=cli_xxxxxxxxxxxx
 export FEISHU_APP_SECRET=<开放平台复制，勿提交进仓库>
 python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
+# 或让直属上级在飞书卡片上批准，批准后自动发送（须先绑定身份，见 docs/FEISHU.md）
+# python3 -m open_ai_coworker feishu request-approval <草稿ID>
 
 # 5. 接收飞书群消息（事件订阅 webhook，公网须 HTTPS 反代）
 export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 token>
@@ -84,7 +86,7 @@ python3 -m open_ai_coworker audit tail
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

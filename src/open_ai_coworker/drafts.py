@@ -72,7 +72,9 @@ class DraftQueue:
             self.audit.append(created_by, "draft.add", draft["id"], f"group={group_id}")
         return draft
 
-    def _decide(self, draft_id: str, actor: str, status: str, action: str) -> dict:
+    def _decide(
+        self, draft_id: str, actor: str, status: str, action: str, identity: dict
+    ) -> dict:
         if not actor.strip():
             raise ValueError("裁决人不能为空")
         with file_lock(self.path):
@@ -87,21 +89,24 @@ class DraftQueue:
             draft["decided_at"] = utc_now_iso()
             self._save(drafts)
         if self.audit is not None:
-            self.audit.append(actor, action, draft_id, f"group={draft['group_id']}")
+            self.audit.append(actor, action, draft_id, f"group={draft['group_id']}", **identity)
         return draft
 
-    def approve(self, draft_id: str, actor: str) -> dict:
-        """人工批准（不能是起草人）：草稿变为 sendable，才允许经 send_draft 发送。"""
-        return self._decide(draft_id, actor, SENDABLE, "draft.approve")
+    def approve(self, draft_id: str, actor: str, **identity) -> dict:
+        """人工批准（不能是起草人）：草稿变为 sendable，才允许经 send_draft 发送。
 
-    def reject(self, draft_id: str, actor: str) -> dict:
-        return self._decide(draft_id, actor, REJECTED, "draft.reject")
+        identity 原样写入审计（via / auth / actor_id 等），下同。
+        """
+        return self._decide(draft_id, actor, SENDABLE, "draft.approve", identity)
+
+    def reject(self, draft_id: str, actor: str, **identity) -> dict:
+        return self._decide(draft_id, actor, REJECTED, "draft.reject", identity)
 
     def get(self, draft_id: str) -> dict:
         drafts = self._load()
         return dict(self._find(drafts, draft_id))
 
-    def mark_sent(self, draft_id: str, actor: str, detail: str = "") -> dict:
+    def mark_sent(self, draft_id: str, actor: str, detail: str = "", **identity) -> dict:
         """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
         with file_lock(self.path):
             drafts = self._load()
@@ -117,7 +122,7 @@ class DraftQueue:
         if self.audit is not None:
             self.audit.append(
                 actor, "draft.send", draft_id,
-                detail or f"group={draft['group_id']}",
+                detail or f"group={draft['group_id']}", **identity,
             )
         return draft
 
@@ -134,6 +139,7 @@ def send_draft(
     adapter,
     authorize: Callable[[dict], Decision],
     actor: str = "coworker",
+    **identity,
 ) -> dict:
     """草稿门：把一条已批准草稿经 IM 适配器发出。
 
@@ -158,5 +164,5 @@ def send_draft(
             raise ValueError(decision.reason)
         adapter.send_text(draft["group_id"], draft["content"])
         return queue.mark_sent(
-            draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}"
+            draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}", **identity
         )

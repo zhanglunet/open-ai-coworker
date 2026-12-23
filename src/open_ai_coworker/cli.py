@@ -2,7 +2,8 @@
 
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态）、memory.json、drafts.json、audit.jsonl、
-inbox.jsonl（收到的群消息）、people.json（人员名册），以及各状态文件的 .lock 锁文件。
+inbox.jsonl（收到的群消息）、people.json（人员名册）、
+approvals.json（卡片审批请求），以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
@@ -11,9 +12,17 @@ import json
 import sys
 from pathlib import Path
 
-from .audit import SELF_ASSERTED, AuditLog
+from .approvals import DraftApprovals
+from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .drafts import DraftQueue, send_draft
-from .feishu import FeishuAdapter, FeishuConfigError, FeishuError, process_webhook
+from .feishu import (
+    FeishuAdapter,
+    FeishuConfigError,
+    FeishuError,
+    approval_card,
+    decision_response,
+    process_webhook,
+)
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .onboarding import DRAFT, InvalidTransition, Onboarding
@@ -47,6 +56,10 @@ class Store:
         self.memory = MemoryStore(self.dir / "memory.json")
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
+        self.approvals = DraftApprovals(
+            self.dir / "approvals.json", self.drafts, self.people,
+            self.load_onboarding, self.audit,
+        )
 
     def load_onboarding(self) -> Onboarding:
         if not self.coworker_file.exists():
@@ -250,7 +263,26 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
             return 1
         print(f"草稿 [{draft['id']}] 已发送到飞书群 {draft['group_id']} -> sent")
         return 0
+    if args.feishu_action == "request-approval":
+        return _request_approval(store, args)
     return _serve_webhook(store, args)
+
+
+def _request_approval(store: Store, args: argparse.Namespace) -> int:
+    try:
+        adapter = FeishuAdapter.from_env()
+        request, draft, approver = store.approvals.create(args.draft_id, args.by)
+        try:
+            adapter.send_private_card(approver["open_id"], approval_card(draft, request["id"]))
+        except Exception:
+            store.approvals.void(request["id"])
+            raise
+    except (FeishuError, OSError, ValueError, KeyError) as exc:
+        print(f"发起审批失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"审批卡片已私聊发给 {approver['name']}，24 小时内有效；"
+          "须运行 serve-webhook 才能接收点击结果")
+    return 0
 
 
 def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
@@ -293,6 +325,29 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (FeishuError, OSError, ValueError) as exc:
                 print(f"[people] 核对码发送失败，请重新 invite：{exc}", file=sys.stderr)
 
+    def send_approved(outcome) -> None:
+        """卡片批准后发送；失败则草稿保持 sendable 并私聊通知审批人。"""
+        draft, request = outcome.draft, outcome.request
+        try:
+            send_draft(
+                store.drafts, draft["id"], adapter,
+                authorize=lambda d: store.authorize_reply(d["group_id"]),
+                actor=draft["decided_by"], via="feishu_card", auth=VERIFIED,
+                actor_id=request["approver_id"], request_id=request["id"],
+            )
+            print(f"[approval] 草稿 [{draft['id']}] 已批准并发送")
+        except (FeishuError, OSError, ValueError, KeyError) as exc:
+            print(f"[approval] 草稿 [{draft['id']}] 已批准但发送失败：{exc}", file=sys.stderr)
+            approver = store.people.find_active(name=draft["decided_by"])
+            try:
+                adapter.send_private_text(
+                    approver["open_id"] if approver else "",
+                    f"草稿 {draft['id']} 已批准，但发送时出错。请先到群里确认是否已收到，"
+                    "没收到再让管理员运行 feishu send-draft 重试。",
+                )
+            except (FeishuError, OSError, ValueError) as notify_exc:
+                print(f"[approval] 失败通知也未送达：{notify_exc}", file=sys.stderr)
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
@@ -314,11 +369,28 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 print("[people] 收到一个绑定请求，待核对（people list）")
                 return True
 
+            approved = []
+
+            def on_card(action) -> dict:
+                outcome = store.approvals.decide(
+                    str(action.value.get("request_id", "")),
+                    str(action.value.get("decision", "")),
+                    action.open_id, action.event_id,
+                )
+                if outcome.approved:
+                    approved.append(outcome)
+                return decision_response(outcome.message, outcome.draft, outcome.approved)
+
             status, body = process_webhook(
-                payload, adapter, store.readable_groups(only), sink, on_ignored, on_private
+                payload, adapter, store.readable_groups(only), sink, on_ignored,
+                on_private, on_card,
             )
-            self._reply(status, body)
-            send_check_codes(pending)  # 飞书要求 3 秒内响应，先响应再发消息
+            try:
+                self._reply(status, body)  # 飞书要求 3 秒内响应，先响应再发消息
+            finally:  # 裁决已落盘，对方提前断开也要照常发送
+                send_check_codes(pending)
+                for outcome in approved:
+                    send_approved(outcome)
 
         def _reply(self, status: int, body: dict) -> None:
             data = json.dumps(body).encode("utf-8")
@@ -422,6 +494,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_send = feishu_sub.add_parser("send-draft", help="发送一条已批准（sendable）草稿到飞书群")
     p_send.add_argument("draft_id")
     p_send.add_argument("--by", default="coworker", help="发送操作人（记审计）")
+    p_request = feishu_sub.add_parser(
+        "request-approval", help="把待审草稿以卡片私聊发给直属上级审批（重复运行即重发）")
+    p_request.add_argument("draft_id")
+    p_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_serve = feishu_sub.add_parser("serve-webhook", help="接收飞书事件回调（公网须 HTTPS 反代）")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)

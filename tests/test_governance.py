@@ -95,6 +95,45 @@ class TempDirCase(unittest.TestCase):
         self.assertEqual(self.cli("onboard", "approve-supervisor", "--actor", "王经理"), 0)
         self.assertEqual(self.cli("onboard", "approve-department", "--actor", "部门负责人"), 0)
 
+    @contextlib.contextmanager
+    def running_server(self):
+        """启动真实 HTTP 服务，产出 post(chat_id, text, ...) 函数。"""
+        servers = []
+        ready = threading.Event()
+
+        class CapturingServer(ThreadingHTTPServer):
+            def __init__(self, *args):
+                super().__init__(*args)
+                servers.append(self)
+                ready.set()
+
+        def post(chat_id, text="hi", chat_type="group", sender="ou_1", payload=None):
+            payload = payload or {
+                "header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
+                "event": {
+                    "sender": {"sender_id": {"open_id": sender}},
+                    "message": {"chat_id": chat_id, "message_id": "om_" + chat_id,
+                                "chat_type": chat_type, "content": json.dumps({"text": text})},
+                },
+            }
+            url = f"http://127.0.0.1:{servers[0].server_address[1]}/"
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(url, json.dumps(payload).encode(), timeout=10) as resp:
+                post.body = json.loads(resp.read())
+                return resp.status
+
+        with mock.patch.dict(os.environ, FAKE_ENV), \
+                mock.patch("http.server.ThreadingHTTPServer", CapturingServer):
+            thread = threading.Thread(target=self.cli, args=("feishu", "serve-webhook", "--port", "0"))
+            thread.start()
+            self.assertTrue(ready.wait(10))
+            try:
+                yield post
+            finally:
+                servers[0].shutdown()
+                thread.join(10)
+                servers[0].server_close()  # 等待所有请求线程结束
+
 
 class SendGateTest(TempDirCase):
     def setUp(self):
@@ -256,44 +295,6 @@ class WebhookGateTest(TempDirCase):
         with mock.patch.dict(os.environ, FAKE_ENV):
             self.assertEqual(self.cli("feishu", "serve-webhook", "--port", "0", "--groups", "gX"), 1)
 
-    @contextlib.contextmanager
-    def running_server(self):
-        """启动真实 HTTP 服务，产出 post(chat_id, text, ...) 函数。"""
-        servers = []
-        ready = threading.Event()
-
-        class CapturingServer(ThreadingHTTPServer):
-            def __init__(self, *args):
-                super().__init__(*args)
-                servers.append(self)
-                ready.set()
-
-        def post(chat_id, text="hi", chat_type="group", sender="ou_1"):
-            payload = {
-                "header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
-                "event": {
-                    "sender": {"sender_id": {"open_id": sender}},
-                    "message": {"chat_id": chat_id, "message_id": "om_" + chat_id,
-                                "chat_type": chat_type, "content": json.dumps({"text": text})},
-                },
-            }
-            url = f"http://127.0.0.1:{servers[0].server_address[1]}/"
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(url, json.dumps(payload).encode(), timeout=10) as resp:
-                return resp.status
-
-        with mock.patch.dict(os.environ, FAKE_ENV), \
-                mock.patch("http.server.ThreadingHTTPServer", CapturingServer):
-            thread = threading.Thread(target=self.cli, args=("feishu", "serve-webhook", "--port", "0"))
-            thread.start()
-            self.assertTrue(ready.wait(10))
-            try:
-                yield post
-            finally:
-                servers[0].shutdown()
-                thread.join(10)
-                servers[0].server_close()  # 等待所有请求线程结束
-
     def test_http_end_to_end(self):
         self.init()
         with self.running_server() as post:
@@ -303,7 +304,6 @@ class WebhookGateTest(TempDirCase):
             self.assertEqual(post("g2"), 200)  # 停用后立即不再接收
         lines = (self.dir / "inbox.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertEqual([json.loads(line)["chat_id"] for line in lines], ["g1"])
-
 
     def test_pairing_over_private_chat(self):
         self.init(active=False)  # 入职审批前就要能绑定审批人
