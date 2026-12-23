@@ -31,6 +31,7 @@
 
 ## docs/ 文档标题
 
+- [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（设计稿，未实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers

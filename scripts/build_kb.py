@@ -37,7 +37,7 @@ REQUIREMENTS: list[dict] = [
         "id": "identity-onboarding",
         "title": "档案与入职审批",
         "status": "已实现",
-        "docs": ["docs/PRD.md"],
+        "docs": ["docs/PRD.md", "docs/AUTH-DESIGN.md"],
         "files": [
             "src/open_ai_coworker/profile.py",
             "src/open_ai_coworker/onboarding.py",
