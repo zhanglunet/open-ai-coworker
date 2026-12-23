@@ -22,6 +22,8 @@
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - `CardAction`, `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
+- `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
+  - `crypto_available()`, `sign(timestamp, nonce, encrypt_key, raw)`, `verify_signature(headers, raw, encrypt_key, now)`, `decrypt(encrypted, encrypt_key)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
@@ -47,7 +49,7 @@
 
 ## docs/ 文档标题
 
-- [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～3 步已实现）
+- [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～4 步已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
 - [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未经真机验收）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
@@ -62,6 +64,7 @@
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_model.py`：`ModelClientTest`

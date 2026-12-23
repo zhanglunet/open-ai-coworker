@@ -1,14 +1,13 @@
 """飞书真接入（公网开源版口径）：企业自建应用机器人。
 
 - 凭据只从环境变量 FEISHU_APP_ID / FEISHU_APP_SECRET /
-  FEISHU_VERIFICATION_TOKEN 读取（FeishuAdapter.from_env），
+  FEISHU_VERIFICATION_TOKEN / FEISHU_ENCRYPT_KEY 读取（FeishuAdapter.from_env），
   绝不写文件、日志或提交进仓库；报错只报变量名，不报值。
 - 发送：tenant_access_token（缓存 + 提前刷新）+
   POST /open-apis/im/v1/messages?receive_id_type=chat_id。
-- 接收：事件订阅 webhook（明文 + verification token 校验），
-  解析 im.message.receive_v1 为 InboundMessage。
-  加密模式（Encrypt Key / AES）本期不做：请在开放平台后台选
-  明文模式并配置 verification token，或等后续期支持加密。
+- 接收：事件订阅 webhook，解析 im.message.receive_v1 为 InboundMessage。
+  始终校验 verification token；配置了 Encrypt Key 时另外验签、解密，
+  且不再接受明文请求（见 decode_callback 与 feishu_crypto）。
 - HTTP 层可注入（transport callable），单测用 mock，不真连飞书；
   真实租户验收清单见 docs/FEISHU.md（本代码未经真实租户验收）。
 
@@ -27,6 +26,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Mapping
 
+from . import feishu_crypto
 from .im import InboundMessage
 from .safe_http import build_opener
 
@@ -112,7 +112,7 @@ class FeishuConfigError(FeishuError):
 
 
 class FeishuVerificationError(FeishuError):
-    """事件回调 verification token 校验失败或未配置。"""
+    """回调来源校验失败（token、签名、解密），或未配置校验凭据。"""
 
 
 def urllib_transport(method: str, url: str, headers: dict, body: dict | None) -> dict:
@@ -143,6 +143,8 @@ class FeishuAdapter:
         transport: Transport | None = None,
         base_url: str = DEFAULT_BASE_URL,
         clock: Callable[[], float] = time.monotonic,
+        encrypt_key: str | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ):
         if not app_id or not app_secret:
             raise FeishuConfigError("app_id / app_secret 不能为空")
@@ -152,6 +154,8 @@ class FeishuAdapter:
         self._transport = transport or urllib_transport
         self._base_url = base_url.rstrip("/")
         self._clock = clock
+        self._encrypt_key = encrypt_key or None
+        self._wall_clock = wall_clock
         self._token: str | None = None
         self._token_expires_at: float = 0.0
 
@@ -173,12 +177,25 @@ class FeishuAdapter:
                 "缺少环境变量：" + ", ".join(missing)
                 + "（在飞书开放平台建企业自建应用后配置，见 docs/FEISHU.md）"
             )
+        encrypt_key = env.get("FEISHU_ENCRYPT_KEY") or None
+        # 只有接收回调才要解密，发送不受影响
+        if require_verification_token and encrypt_key and not feishu_crypto.crypto_available():
+            raise FeishuConfigError(
+                "已配置 FEISHU_ENCRYPT_KEY，但没有安装 cryptography。"
+                "请运行 python3 -m pip install -r requirements-encrypt.txt"
+            )
         return cls(
             app_id=env["FEISHU_APP_ID"],
             app_secret=env["FEISHU_APP_SECRET"],
             verification_token=env.get("FEISHU_VERIFICATION_TOKEN") or None,
             transport=transport,
+            encrypt_key=encrypt_key,
         )
+
+    @property
+    def encrypted(self) -> bool:
+        """是否已启用加密回调。"""
+        return self._encrypt_key is not None
 
     # ---- 发送 ----
 
@@ -262,6 +279,42 @@ class FeishuAdapter:
         return resp.get("data") or {}
 
     # ---- 事件接收 ----
+
+    def decode_callback(self, raw: bytes, headers: Mapping[str, str]) -> object:
+        """原始请求体 -> 明文 payload。token 由后续解析步骤校验。
+
+        请求体不是 JSON 抛 ValueError（调用方回 400）；来源校验失败抛
+        FeishuVerificationError（调用方回 403）。启用加密后：
+        - 明文请求一律拒绝，防止降级；
+        - 必须带有效签名，唯一例外是请求地址验证（url_verification），
+          飞书文档说明它不签名。它只保留回应 challenge 所需的字段，
+          不能借这个例外触发消息或审批。
+        """
+        payload = json.loads(raw.decode("utf-8"))
+        encrypted = payload.get("encrypt") if isinstance(payload, dict) else None
+        if self._encrypt_key is None:
+            if encrypted is not None:
+                raise FeishuVerificationError("收到加密请求，但未配置 FEISHU_ENCRYPT_KEY")
+            return payload
+        if not isinstance(encrypted, str):
+            raise FeishuVerificationError("已启用加密，拒绝明文请求")
+        signed = headers.get(feishu_crypto.SIGNATURE_HEADER) is not None
+        if signed:  # 先验签再解密，不处理来源不明的密文
+            try:
+                feishu_crypto.verify_signature(
+                    headers, raw, self._encrypt_key, self._wall_clock()
+                )
+            except ValueError as exc:
+                raise FeishuVerificationError(f"签名校验失败：{exc}") from exc
+        try:
+            plain = json.loads(feishu_crypto.decrypt(encrypted, self._encrypt_key).decode("utf-8"))
+        except ValueError as exc:  # 含 base64、填充、UTF-8、JSON 错误
+            raise FeishuVerificationError("解密失败，请核对 Encrypt Key") from exc
+        if signed:
+            return plain
+        if not isinstance(plain, dict) or plain.get("type") != "url_verification":
+            raise FeishuVerificationError("缺少签名，拒绝请求")
+        return {key: plain.get(key) for key in ("type", "token", "challenge")}
 
     def _check_token(self, payload: dict) -> None:
         if not self._verification_token:

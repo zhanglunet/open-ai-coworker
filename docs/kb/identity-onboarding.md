@@ -29,7 +29,7 @@
 ### 需求文档（生成）
 
 - [`docs/PRD.md`](../../docs/PRD.md) — PRD · Open AI Coworker 第一期（MVP）
-- [`docs/AUTH-DESIGN.md`](../../docs/AUTH-DESIGN.md) — 操作人身份认证方案（第 1～3 步已实现）
+- [`docs/AUTH-DESIGN.md`](../../docs/AUTH-DESIGN.md) — 操作人身份认证方案（第 1～4 步已实现）
 
 ### 对应测试（生成）
 

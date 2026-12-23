@@ -107,7 +107,8 @@ class TempDirCase(unittest.TestCase):
                 servers.append(self)
                 ready.set()
 
-        def post(chat_id, text="hi", chat_type="group", sender="ou_1", payload=None):
+        def post(chat_id, text="hi", chat_type="group", sender="ou_1", payload=None,
+                 raw=None, headers=None):
             payload = payload or {
                 "header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
                 "event": {
@@ -118,7 +119,9 @@ class TempDirCase(unittest.TestCase):
             }
             url = f"http://127.0.0.1:{servers[0].server_address[1]}/"
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            with opener.open(url, json.dumps(payload).encode(), timeout=10) as resp:
+            data = json.dumps(payload).encode() if raw is None else raw
+            request = urllib.request.Request(url, data, headers or {})
+            with opener.open(request, timeout=10) as resp:
                 post.body = json.loads(resp.read())
                 return resp.status
 

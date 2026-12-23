@@ -1,0 +1,2 @@
+# 可选：只有启用飞书加密回调（FEISHU_ENCRYPT_KEY）才需要
+cryptography>=42

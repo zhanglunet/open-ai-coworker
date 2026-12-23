@@ -1,6 +1,6 @@
 # Open AI Coworker · 开源 AI 同事
 
-给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库）。
+给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`）。
 
 ## 与豆包「AI 同事」的差异
 
@@ -81,6 +81,7 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 
 # 5. 接收飞书群消息（事件订阅 webhook，公网须 HTTPS 反代）
 export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 token>
+# 正式使用前请启用加密回调（FEISHU_ENCRYPT_KEY），见 docs/FEISHU.md 第 9 节
 python3 -m open_ai_coworker feishu serve-webhook --port 8765
 
 # 6. 审计留痕

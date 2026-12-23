@@ -26,6 +26,7 @@
 export FEISHU_APP_ID=cli_xxxxxxxxxxxx        # 你的 App ID
 export FEISHU_APP_SECRET=<在后台复制，不要提交进任何仓库>
 export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 Verification Token>
+export FEISHU_ENCRYPT_KEY=<事件订阅页的 Encrypt Key，启用加密回调时才设>
 ```
 
 ## 3. 把机器人拉进群，拿到 chat_id
@@ -51,10 +52,9 @@ export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 Verification Token>
    **飞书要求公网 HTTPS**：本机服务只监听 HTTP 端口，
    公网部署须在前面加 HTTPS 反向代理（如 Caddy / Nginx +
    Let's Encrypt 证书），把路径转发到本机端口。
-3. 加密策略选**明文模式**并配置 Verification Token
-   （与 `FEISHU_VERIFICATION_TOKEN` 一致）。加密模式
-   （Encrypt Key / AES）本期不支持，后续期再加；
-   未配置 token 时服务拒绝一切事件（fail-close）。
+3. 配置 Verification Token（与 `FEISHU_VERIFICATION_TOKEN` 一致），
+   未配置时服务拒绝一切事件（fail-close）。先不设 Encrypt Key，
+   用明文模式跑通验收；正式使用前再启用加密，见第 9 节。
 4. 保存时飞书会发 `url_verification` challenge，服务会自动回应。
 
 启动接收服务：
@@ -162,6 +162,23 @@ python3 -m open_ai_coworker onboard submit --actor admin
 - 服务器管理员可以改数据文件，也可以切回 `local`（会写审计），
   所以服务须用独立账号运行，数据目录权限设为 `0700`。
 
+## 9. 启用加密回调（正式使用前）
+
+明文模式下 Verification Token 随每个请求传输，泄露后别人就能伪造审批。
+启用加密后，请求带签名，密钥本身不传输。
+
+1. 安装可选依赖（标准库没有 AES，不启用加密则不用装）：
+   `python3 -m pip install -r requirements-encrypt.txt`
+2. 在开放平台「事件与回调」的加密策略里设置 Encrypt Key，并把同一个值
+   放进环境变量 `FEISHU_ENCRYPT_KEY`。`FEISHU_VERIFICATION_TOKEN` 仍要保留。
+3. 重启 `serve-webhook`，启动信息应显示「加密回调已启用」，然后在后台
+   重新保存一次请求地址，确认验证通过。
+
+启用后服务拒绝一切明文请求，也拒绝签名不符或时间戳相差超过 5 分钟的
+请求，所以服务器时钟须准确。后台和服务的设置须一致：只改一边时回调会被
+403 拒绝，原因见服务日志的 `[rejected]` 行。反向代理须原样转发请求体和
+`X-Lark-` 开头的请求头。
+
 ## 真机验收清单（未经真实租户验收，逐项打勾）
 
 - [ ] 自建应用发布成功，机器人能被拉进测试群
@@ -182,6 +199,14 @@ python3 -m open_ai_coworker onboard submit --actor admin
 - [ ] 断开服务时点击，恢复后再点一次能正常生效
 - [ ] verification token 改错后事件被 403 拒绝
 - [ ] 审计日志有 `draft.send` 记录
+
+启用加密回调时另加：
+
+- [ ] 设置 Encrypt Key 后，后台保存请求地址仍能通过验证
+- [ ] 群消息照常落盘
+- [ ] 点击审批卡片照常生效（确认卡片回调也加密并带签名）
+- [ ] 去掉服务端的 `FEISHU_ENCRYPT_KEY` 后，加密请求被 403 拒绝
+- [ ] 后台清空 Encrypt Key、服务端保留时，明文请求被 403 拒绝
 
 启用自动起草时另加：
 
