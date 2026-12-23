@@ -22,7 +22,7 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`

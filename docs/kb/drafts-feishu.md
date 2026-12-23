@@ -4,7 +4,7 @@
 - 当前状态：已实现（未经真实租户验收）
 
 <!-- kb:manual:start -->
-需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
+需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -30,12 +30,17 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
   - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
+- `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
+  - 函数 `crypto_available()`
+  - 函数 `sign(timestamp, nonce, encrypt_key, raw)`
+  - 函数 `verify_signature(headers, raw, encrypt_key, now)`
+  - 函数 `decrypt(encrypted, encrypt_key)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - 类 `Store`：`load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
@@ -59,6 +64,7 @@
 
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 
@@ -74,9 +80,11 @@
 - `src/open_ai_coworker/inbox.py`
 - `src/open_ai_coworker/storage.py`
 - `src/open_ai_coworker/feishu.py`
+- `src/open_ai_coworker/feishu_crypto.py`
 - `src/open_ai_coworker/cli.py`
 - `tests/test_approvals.py`
 - `tests/test_feishu.py`
+- `tests/test_feishu_crypto.py`
 - `tests/test_governance.py`
 - `tests/test_open_ai_coworker.py`
 <!-- kb:generated:end -->

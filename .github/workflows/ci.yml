@@ -15,6 +15,10 @@ jobs:
           python-version: "3.12"
       - name: Unit tests
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+      - name: Encrypted callback tests (optional dependency)
+        run: |
+          python3 -m pip install -r requirements-encrypt.txt
+          PYTHONPATH=src python3 -m unittest tests/test_feishu_crypto.py -v
       - name: Public-safe (desensitization) check
         run: python3 scripts/check_public_safe.py
       - name: Knowledge base up to date

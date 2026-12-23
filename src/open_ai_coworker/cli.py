@@ -30,6 +30,7 @@ from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
     FeishuError,
+    FeishuVerificationError,
     approval_card,
     decision_response,
     process_webhook,
@@ -553,8 +554,13 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 self._reply(413, {"error": "bad content length"})
                 return
             try:
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
+                payload = adapter.decode_callback(self.rfile.read(length), self.headers)
+            except FeishuVerificationError as exc:
+                # 原因只写本地日志；对外统一 403，不透露是哪一步没过
+                print(f"[rejected] {exc}", file=sys.stderr)
+                self._reply(403, {"error": "verification failed"})
+                return
+            except ValueError:
                 self._reply(400, {"error": "invalid json"})
                 return
             pending = []
@@ -614,6 +620,11 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
           f"（可接收群 {len(store.readable_groups(only))} 个；公网须经 HTTPS 反代暴露）")
+    if adapter.encrypted:
+        print("加密回调已启用：校验签名，拒绝明文请求")
+    else:
+        print("注意：回调未加密，只靠 Verification Token 校验来源；"
+              "正式使用前请配置 FEISHU_ENCRYPT_KEY，见 docs/FEISHU.md")
     if onboarding.auth_mode == AUTH_LOCAL:
         print("注意：认证模式 local，操作人身份自报、未认证；正式使用请先 auth set feishu")
     if not onboarding.is_active:
