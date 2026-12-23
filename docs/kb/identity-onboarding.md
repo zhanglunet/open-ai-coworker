@@ -24,7 +24,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
 
 ### 需求文档（生成）
 

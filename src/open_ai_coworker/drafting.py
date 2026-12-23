@@ -76,10 +76,14 @@ def _memories(profile: CoworkerProfile, group_id: str, memory: MemoryStore) -> l
     return chosen[::-1]
 
 
-def _recent(inbox: Inbox, group_id: str) -> list[dict]:
+def _recent(inbox: Inbox, group_id: str, exclude_id: str) -> list[dict]:
     speakers: dict[str, str] = {}
     messages = []
-    for record in inbox.recent(group_id, MAX_MESSAGES, MAX_MESSAGE_AGE_SECONDS):
+    records = [
+        record for record in inbox.recent(group_id, MAX_MESSAGES + 1, MAX_MESSAGE_AGE_SECONDS)
+        if not exclude_id or record.get("message_id") != exclude_id
+    ]
+    for record in records[-MAX_MESSAGES:]:
         speaker = speakers.setdefault(record.get("sender_id", ""), f"成员{len(speakers) + 1}")
         messages.append({"发言人": speaker, "内容": _clip(record["text"], MAX_MESSAGE_CHARS)})
     return messages
@@ -93,9 +97,11 @@ def generate_reply(
     inbox: Inbox,
     memory: MemoryStore,
     usage: UsageLog,
+    message_id: str = "",
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
-    调用失败抛 ModelError。
+    调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
+    近期消息里重复出现。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
     不在请求期间持有档案锁：调用可能持续数分钟，会挡住紧急停用。
@@ -111,7 +117,7 @@ def generate_reply(
         raise ValueError(f"问题超过 {MAX_QUESTION_CHARS} 字")
     profile = onboarding.profile
     memories = _memories(profile, group_id, memory)
-    recent = _recent(inbox, group_id)
+    recent = _recent(inbox, group_id, message_id)
     messages = [
         {"role": "system", "content": _INSTRUCTIONS.format(
             name=profile.name, department=profile.department,

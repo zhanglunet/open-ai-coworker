@@ -1,10 +1,10 @@
 # 模型接入与自动起草
 
 - 需求 ID：`model`
-- 当前状态：第 1、2 步已实现（可手动试用，自动起草未实现）
+- 当前状态：已实现、默认关闭（未经真实模型与飞书租户验收）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -21,10 +21,14 @@
   - 函数 `build_opener(use_proxy)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
   - 类 `Reply`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`
+- `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question)`, `recover(self)`, `claim(self)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
+  - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
+  - 函数 `question_for(message, bot_id)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -32,32 +36,34 @@
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - 类 `InboundMessage`
-  - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key)`, `parse_event(self, payload)`
+  - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key, reply_to)`, `parse_event(self, payload)`
   - 函数 `has_mentions(content)`
   - 函数 `mentions_everyone(content)`
   - 函数 `strip_mentions(content)`
+  - 函数 `remove_mention(text, key)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group)`, `correct(self, entry_id, new_content, source)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, message_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批与草稿审批的请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
 
 ### 需求文档（生成）
 
-- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（第 1、2 步已实现）
+- [`docs/MODEL-DESIGN.md`](../../docs/MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未经真机验收）
 
 ### 对应测试（生成）
 
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -68,6 +74,7 @@
 - `src/open_ai_coworker/safe_http.py`
 - `src/open_ai_coworker/drafting.py`
 - `src/open_ai_coworker/usage.py`
+- `src/open_ai_coworker/autodraft.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -77,4 +84,5 @@
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
+- `tests/test_autodraft.py`
 <!-- kb:generated:end -->

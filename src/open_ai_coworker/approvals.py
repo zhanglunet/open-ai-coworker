@@ -83,7 +83,10 @@ def _digest(value) -> str:
 
 
 def _draft_digest(draft: dict) -> str:
-    return _digest([draft["group_id"], draft["content"], draft["created_by"]])
+    parts = [draft["group_id"], draft["content"], draft["created_by"]]
+    if draft.get("reply_to"):
+        parts += [draft["reply_to"], draft["question"]]
+    return _digest(parts)
 
 
 def _onboarding_digest(onboarding: Onboarding) -> str:
@@ -92,7 +95,10 @@ def _onboarding_digest(onboarding: Onboarding) -> str:
 
 
 def _draft_lines(draft: dict) -> list[str]:
-    lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}", draft["content"]]
+    lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
+    if draft.get("reply_to"):
+        lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
+    lines.append(draft["content"])
     if has_mentions(draft["content"]):
         who = "所有人" if mentions_everyone(draft["content"]) else "正文标签中的成员"
         lines.insert(0, f"注意：这条消息发出后会 @{who}")
@@ -204,6 +210,10 @@ class Approvals:
         return self._create(
             KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft), approvers, actor
         )
+
+    def supervisor(self) -> dict:
+        """当前直属上级的名册人员；未绑定时抛 ValueError。"""
+        return self._approvers(KIND_SUPERVISOR, self.coworker.load(), None)[0]
 
     def create_onboarding(self, actor: str) -> Ticket:
         """为当前所处的入职审批环节创建请求，可用来重发。"""

@@ -89,7 +89,7 @@ python3 -m open_ai_coworker audit tail
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 
@@ -103,7 +103,7 @@ python3 scripts/build_kb.py --check
 
 **第一期（本仓库现状）**：单同事试点——档案+上级+两道审批、群白名单与敏感群隔离、团队记忆 v1、审计日志、**飞书真接入**（自建应用机器人，发送过草稿门、webhook 收消息落盘；未经真实租户验收）。详见 [docs/PRD.md](docs/PRD.md)。
 
-- **第二期**：模型接入（被 @ 后自动起草，优先，方案见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入，见研究文档）、任务网领单客户端（出站轮询+回执）与 1 个业务系统 MCP 连接器、例行主动工作（晨报/催办/巡检）、用量计量与部门成本归集、技能装配清单与档案联动（引用 Superpowers / livepowers，不自研技能格式）。
+- **第二期**：模型接入（被 @ 后自动起草，代码已实现、默认关闭、未经真机验收，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入，见研究文档）、任务网领单客户端（出站轮询+回执）与 1 个业务系统 MCP 连接器、例行主动工作（晨报/催办/巡检）、用量计量与部门成本归集、技能装配清单与档案联动（引用 Superpowers / livepowers，不自研技能格式）。
 - **第三期**：多同事分工（协调员+专业智能体）、技能市场/共享（沿用 Superpowers / livepowers 技能格式）、定制工作台、会中实时互动（视全双工模型成熟度）。
 
 ## 许可证

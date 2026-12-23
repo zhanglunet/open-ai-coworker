@@ -101,13 +101,14 @@ REQUIREMENTS: list[dict] = [
     {
         "id": "model",
         "title": "模型接入与自动起草",
-        "status": "第 1、2 步已实现（可手动试用，自动起草未实现）",
+        "status": "已实现、默认关闭（未经真实模型与飞书租户验收）",
         "docs": ["docs/MODEL-DESIGN.md"],
         "files": [
             "src/open_ai_coworker/model.py",
             "src/open_ai_coworker/safe_http.py",
             "src/open_ai_coworker/drafting.py",
             "src/open_ai_coworker/usage.py",
+            "src/open_ai_coworker/autodraft.py",
             "src/open_ai_coworker/permissions.py",
             "src/open_ai_coworker/im.py",
             "src/open_ai_coworker/inbox.py",
@@ -119,8 +120,9 @@ REQUIREMENTS: list[dict] = [
             "tests/test_model.py",
             "tests/test_mentions.py",
             "tests/test_drafting.py",
+            "tests/test_autodraft.py",
         ],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。",
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。",
     },
     {
         "id": "im-wechat",

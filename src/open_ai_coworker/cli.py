@@ -3,13 +3,15 @@
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
-approvals.json（卡片审批请求）、usage.jsonl（模型用量），以及各状态文件的 .lock 锁文件。
+approvals.json（卡片审批请求）、usage.jsonl（模型用量）、
+jobs.json（自动起草任务），以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 from .approvals import (
@@ -20,6 +22,7 @@ from .approvals import (
     Ticket,
 )
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
+from .autodraft import AutoDrafter, JobQueue, question_for
 from .coworker import CoworkerStore, pin_approvers
 from .drafting import generate_reply
 from .drafts import DraftQueue, send_draft
@@ -301,6 +304,17 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                   f"输入 {today['input_tokens']}、输出 {today['output_tokens']} token"
                   + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
                      if today["unknown_tokens"] else ""))
+            counts = Counter(d["status"] for d in store.drafts.list() if d.get("reply_to"))
+            print(f"自动起草累计 {sum(counts.values())} 条：批准 {counts['sendable'] + counts['sent']}、"
+                  f"拒绝 {counts['rejected']}、待审批 {counts['pending']}")
+            return 0
+        if args.model_action == "jobs":
+            jobs = JobQueue(store.dir / "jobs.json").list()
+            if not jobs:
+                print("（没有自动起草任务）")
+            for job in jobs[-args.n:]:
+                print(f"{job['message_id']} {job['status']} group={job['group_id']} "
+                      f"draft={job['draft_id'] or '-'} {job['reason']}")
             return 0
         profile = store.load_onboarding().profile
         if not profile.model_host:
@@ -401,6 +415,39 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _auto_drafter(store: Store, adapter: FeishuAdapter, inbox: Inbox, notify) -> AutoDrafter:
+    """建自动起草线程。配置不全时抛错，不带病启动。"""
+    profile = store.load_onboarding().profile
+    if not profile.model_groups:
+        raise ValueError("档案未授权把任何群的消息发给模型，见 docs/MODEL-DESIGN.md")
+    if ModelClient.from_env(profile.model_name).host != profile.model_host:
+        raise ValueError("配置的模型服务与档案授权的不一致")
+    usage = UsageLog.from_env(store.dir / "usage.jsonl")
+
+    def generate(job: dict) -> str:
+        current = store.coworker.load().profile  # 档案可能已改，每次重新读取
+        if not current.model_host:
+            raise ValueError("档案未授权使用模型")
+        return generate_reply(
+            store.coworker.load, job["group_id"], job["question"],
+            ModelClient.from_env(current.model_name), inbox, store.memory, usage,
+            message_id=job["message_id"],
+        ).completion.text
+
+    def alert(text: str) -> None:
+        try:
+            notify(store.approvals.supervisor(), text)
+        except ValueError as exc:
+            print(f"[auto] 无法通知直属上级：{exc}", file=sys.stderr)
+
+    return AutoDrafter(
+        JobQueue(store.dir / "jobs.json"), store.coworker, store.drafts, store.audit, generate,
+        lambda draft_id, actor: _deliver(
+            store, adapter, store.approvals.create_draft(draft_id, actor)),
+        alert,
+    )
+
+
 def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     """标准库 http.server 接收飞书事件回调。
 
@@ -427,6 +474,10 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     def sink(message) -> None:
         if inbox.append(message):
             print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+        # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
+        if drafter is not None and (question := question_for(message, bot_id)):
+            if drafter.queue.add(message, question):
+                drafter.wake()
 
     def on_ignored(message) -> None:
         print(f"[ignored] {message.chat_id}（不在白名单或同事未在职，未落盘）")
@@ -446,6 +497,15 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             adapter.send_private_text(person["open_id"], text)
         except (FeishuError, OSError, ValueError) as exc:
             print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
+
+    drafter, bot_id = None, ""
+    if args.auto_draft:
+        try:
+            drafter = _auto_drafter(store, adapter, inbox, notify)
+            bot_id = adapter.bot_open_id()
+        except (ValueError, ModelError, FeishuError, OSError) as exc:
+            print(f"无法启用自动起草：{exc}", file=sys.stderr)
+            return 1
 
     def send_approved(outcome) -> None:
         """卡片批准后发送；失败则草稿保持 sendable 并私聊通知审批人。"""
@@ -558,10 +618,18 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         print("注意：认证模式 local，操作人身份自报、未认证；正式使用请先 auth set feishu")
     if not onboarding.is_active:
         print(f"注意：同事当前状态 {onboarding.status}，入职审批通过前不接收群消息")
+    if drafter is not None:
+        profile = onboarding.profile
+        print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
+              f"会发给 {profile.model_host}（{profile.model_name}）")
+        drafter.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if drafter is not None:
+            drafter.stop()
     return 0
 
 
@@ -642,6 +710,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_try.add_argument("--content", required=True, help="要回复的问题")
     p_try.add_argument("--actor", default="admin", help="操作人（记审计）")
     model_sub.add_parser("usage", help="今天的调用次数与 token")
+    p_jobs = model_sub.add_parser("jobs", help="最近的自动起草任务及失败、跳过原因")
+    p_jobs.add_argument("-n", type=int, default=20)
     p_model.set_defaults(func=cmd_model)
 
     p_audit = sub.add_parser("audit", help="审计日志")
@@ -686,6 +756,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--groups", default="",
                          help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
+    p_serve.add_argument("--auto-draft", action="store_true",
+                         help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
     p_feishu.set_defaults(func=cmd_feishu)
 
     return parser

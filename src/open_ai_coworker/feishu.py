@@ -22,6 +22,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Mapping
@@ -32,6 +33,8 @@ from .safe_http import build_opener
 DEFAULT_BASE_URL = "https://open.feishu.cn"
 TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal"
 SEND_PATH = "/open-apis/im/v1/messages?receive_id_type="
+REPLY_PATH = "/open-apis/im/v1/messages/{}/reply"
+BOT_INFO_PATH = "/open-apis/bot/v3/info"
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -199,12 +202,26 @@ class FeishuAdapter:
         self._token_expires_at = now + float(expire)
         return self._token
 
-    def send_text(self, chat_id: str, content: str, dedup_key: str = "") -> dict:
+    def bot_open_id(self) -> str:
+        """本机器人的 open_id，用来判断消息是否 @ 了自己。"""
+        resp = self._transport(
+            "GET", self._base_url + BOT_INFO_PATH,
+            {"Authorization": f"Bearer {self.tenant_access_token()}"}, None,
+        )
+        open_id = (resp.get("bot") or {}).get("open_id")
+        if resp.get("code") != 0 or not open_id:
+            raise FeishuError(f"获取机器人信息失败：code={resp.get('code')} msg={resp.get('msg')}")
+        return open_id
+
+    def send_text(
+        self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
+    ) -> dict:
         """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。
 
         dedup_key 作为飞书的 uuid：相同值 1 小时内至多成功发送一次。
+        reply_to 给定时回复该消息，发到原消息所在的群。
         """
-        return self._send("chat_id", chat_id, "text", {"text": content}, dedup_key)
+        return self._send("chat_id", chat_id, "text", {"text": content}, dedup_key, reply_to)
 
     def send_private_text(self, open_id: str, content: str) -> dict:
         """私聊发文本。只用于固定的系统文案；AI 生成的内容须走草稿门。"""
@@ -215,21 +232,23 @@ class FeishuAdapter:
         return self._send("open_id", open_id, "interactive", card)
 
     def _send(
-        self, id_type: str, receive_id: str, msg_type: str, content: dict, dedup_key: str = ""
+        self, id_type: str, receive_id: str, msg_type: str, content: dict,
+        dedup_key: str = "", reply_to: str = "",
     ) -> dict:
         if not receive_id or not str(content.get("text", "card")).strip():
             raise ValueError(f"{id_type} 与 content 不能为空")
-        body = {
-            "receive_id": receive_id,
-            "msg_type": msg_type,
-            "content": json.dumps(content, ensure_ascii=False),
-        }
+        body = {"msg_type": msg_type, "content": json.dumps(content, ensure_ascii=False)}
+        if reply_to:
+            path = REPLY_PATH.format(urllib.parse.quote(reply_to, safe=""))
+        else:
+            path = SEND_PATH + id_type
+            body["receive_id"] = receive_id
         if dedup_key:
             body["uuid"] = dedup_key
         token = self.tenant_access_token()
         resp = self._transport(
             "POST",
-            self._base_url + SEND_PATH + id_type,
+            self._base_url + path,
             {
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json; charset=utf-8",
@@ -309,11 +328,16 @@ class FeishuAdapter:
                 text = json.loads(message.get("content") or "{}").get("text", "")
             except (ValueError, AttributeError):
                 text = ""
-        mentions = []
+        mentions, keys = [], []
         for mention in message.get("mentions") or []:
             mention_id = (mention.get("id") or {}).get("open_id") or mention.get("name")
             if mention_id:
                 mentions.append(mention_id)
+                keys.append(mention.get("key") or "")
+        try:
+            created_at = int(message.get("create_time") or 0) / 1000  # 毫秒
+        except (TypeError, ValueError):
+            created_at = 0.0
         return InboundMessage(
             platform=self.name,
             chat_id=message.get("chat_id", ""),
@@ -323,6 +347,9 @@ class FeishuAdapter:
             chat_type=message.get("chat_type", ""),
             message_type=message_type,
             mentions=tuple(mentions),
+            mention_keys=tuple(keys),
+            sender_type=(event.get("sender") or {}).get("sender_type") or "",
+            created_at=created_at,
         )
 
 

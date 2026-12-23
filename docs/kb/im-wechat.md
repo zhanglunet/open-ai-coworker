@@ -12,16 +12,17 @@
 
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - 类 `InboundMessage`
-  - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key)`, `parse_event(self, payload)`
+  - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key, reply_to)`, `parse_event(self, payload)`
   - 函数 `has_mentions(content)`
   - 函数 `mentions_everyone(content)`
   - 函数 `strip_mentions(content)`
+  - 函数 `remove_mention(text, key)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - 类 `CardAction`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content, dedup_key)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
