@@ -147,11 +147,18 @@ class ModelClient:
             env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), options=options, **kwargs
         )
 
-    def complete(self, messages: list[dict]) -> Completion:
-        """调用一次模型。429、5xx 和网络错误最多重试 2 次。"""
+    def complete(
+        self, messages: list[dict], before_send: Callable[[], None] | None = None
+    ) -> Completion:
+        """调用一次模型。429、5xx 和网络错误最多重试 2 次。
+
+        before_send 在每次发送（含重试）前调用，抛错即中止。
+        """
         body = {**self._options, "model": self.model, "messages": messages}
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         for attempt in range(MAX_RETRIES + 1):
+            if before_send is not None:
+                before_send()
             try:
                 return self._parse(self._post(data))
             except _Retryable as exc:

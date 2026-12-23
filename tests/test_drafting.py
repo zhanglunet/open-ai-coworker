@@ -13,9 +13,16 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from open_ai_coworker import CoworkerProfile, Inbox, InboundMessage, inbox as inbox_module  # noqa: E402
+from open_ai_coworker import (  # noqa: E402
+    CoworkerProfile,
+    Inbox,
+    InboundMessage,
+    ModelClient,
+    inbox as inbox_module,
+)
 from open_ai_coworker.approvals import _profile_lines  # noqa: E402
 from open_ai_coworker.cli import Store  # noqa: E402
+from open_ai_coworker.drafting import generate_reply  # noqa: E402
 from open_ai_coworker.usage import QuotaExceeded, UsageLog  # noqa: E402
 from test_governance import TempDirCase  # noqa: E402
 from test_model import FakeServerCase, reply  # noqa: E402
@@ -218,6 +225,45 @@ class ModelTryTest(TempDirCase, FakeServerCase):
         self.assertFalse((self.dir / "usage.jsonl").exists())  # 被拒绝的不占限额
         self.assertEqual(self.cli("onboard", "suspend", "--actor", "admin"), 0)
         self.refused("suspended")
+
+    def revoke_while(self, method, *revoke):
+        """在 method 执行时由另一个命令改动档案。"""
+        original = getattr(Inbox, method)
+
+        def wrapper(inbox, *args):
+            result = original(inbox, *args)
+            self.assertEqual(self.cli(*revoke), 0)
+            return result
+
+        return mock.patch.object(Inbox, method, wrapper)
+
+    def test_revoked_while_building_context(self):
+        self.init(*MODEL, "--model-groups", "g1,g2")
+        with self.revoke_while("recent", "onboard", "suspend", "--actor", "admin"):
+            self.refused("已变化")
+
+    def test_narrowed_while_building_context(self):
+        # g1 仍获准，但已取出的 g2 记忆不再获准，整次作废
+        self.init(*MODEL, "--model-groups", "g1,g2")
+
+        def narrow(inbox, *args):
+            self.init(*MODEL, "--model-groups", "g1", "--force")
+            return []
+
+        with mock.patch.object(Inbox, "recent", narrow):
+            self.refused("已变化")
+
+    def test_revoked_before_retry(self):
+        self.init(*MODEL, "--model-groups", "g1")
+        url, calls = self.serve((503, {}, {}), reply())
+        store = Store(str(self.dir))
+        client = ModelClient(url, "m", sleep=lambda _: self.cli(
+            "onboard", "suspend", "--actor", "admin"))
+        with self.assertRaisesRegex(ValueError, "已变化"):
+            generate_reply(store.load_onboarding, "g1", "问题", client,
+                           Inbox(self.dir / "inbox.jsonl"), store.memory,
+                           UsageLog(self.dir / "u.jsonl"))
+        self.assertEqual(len(calls), 1)
 
     def test_not_authorised_by_default(self):
         self.init()

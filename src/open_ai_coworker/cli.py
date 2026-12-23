@@ -302,15 +302,14 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                   + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
                      if today["unknown_tokens"] else ""))
             return 0
-        onboarding = store.load_onboarding()
-        profile = onboarding.profile
+        profile = store.load_onboarding().profile
         if not profile.model_host:
             raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
         client = ModelClient.from_env(profile.model_name)
         result = "error"
         try:
             reply = generate_reply(
-                onboarding, args.group, args.content, client,
+                store.load_onboarding, args.group, args.content, client,
                 Inbox(store.dir / "inbox.jsonl"), store.memory, usage,
             )
             result = f"ok messages={reply.message_count} memories={reply.memory_count}"

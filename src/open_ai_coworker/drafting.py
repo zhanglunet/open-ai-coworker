@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 from .inbox import Inbox
 from .memory import MemoryStore
@@ -85,7 +86,7 @@ def _recent(inbox: Inbox, group_id: str) -> list[dict]:
 
 
 def generate_reply(
-    onboarding: Onboarding,
+    load_onboarding: Callable[[], Onboarding],
     group_id: str,
     question: str,
     client: ModelClient,
@@ -94,7 +95,12 @@ def generate_reply(
     usage: UsageLog,
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
-    调用失败抛 ModelError。"""
+    调用失败抛 ModelError。
+
+    组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
+    不在请求期间持有档案锁：调用可能持续数分钟，会挡住紧急停用。
+    """
+    onboarding = load_onboarding()
     decision = authorize_model_use(onboarding, group_id, client.host, client.model)
     if not decision.allowed:
         raise ValueError(decision.reason)
@@ -116,10 +122,17 @@ def generate_reply(
             {"近期消息": recent, "要回复的问题": question}, ensure_ascii=False,
         )},
     ]
+
+    def check_unchanged() -> None:
+        # 档案有任何改动都作废：已组装的记忆可能不再获准外发
+        current = load_onboarding()
+        if (current.status, current.profile) != (onboarding.status, onboarding.profile):
+            raise ValueError("档案或在职状态已变化，已停止发送")
+
     call_id = usage.start(group_id, client.host, client.model)
     started = time.monotonic()
     try:
-        completion = client.complete(messages)
+        completion = client.complete(messages, before_send=check_unchanged)
     except Exception:
         usage.end(call_id, "error", time.monotonic() - started)
         raise

@@ -15,7 +15,7 @@
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写与认证模式切换。
   - `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `generate_reply(onboarding, group_id, question, client, inbox, memory, usage)`
+  - `Reply`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。

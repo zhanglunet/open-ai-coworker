@@ -15,13 +15,13 @@
   - 类 `ModelConfigError`
   - 类 `_Retryable`
   - 类 `Completion`
-  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages)`
+  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages, before_send)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - 类 `_NoRedirect`：`redirect_request(self, req, fp, code, msg, headers, newurl)`
   - 函数 `build_opener(use_proxy)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
   - 类 `Reply`
-  - 函数 `generate_reply(onboarding, group_id, question, client, inbox, memory, usage)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`
