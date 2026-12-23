@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -133,32 +133,49 @@ class ModelClientTest(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             ModelClient._read(Drip(), deadline=0)
 
-    def test_slow_error_body_hits_total_timeout(self):
+    def slow_failure(self, prefix):
+        """服务端先发 prefix，再每 10 毫秒发一个字节；返回 (报错, 耗时)。"""
+        stop = threading.Event()
+
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 self.rfile.read(int(self.headers["Content-Length"]))
-                self.send_response(400)
-                self.end_headers()
                 try:
-                    for _ in range(300):  # 每次间隔都短于超时，总计约 3 秒
-                        self.wfile.write(b" ")
-                        time.sleep(0.01)
+                    self.wfile.write(prefix)
+                    for _ in range(300):  # 间隔远短于超时，总计约 3 秒
+                        if stop.wait(0.01):
+                            break
+                        self.wfile.write(b"x")
                 except OSError:
                     pass  # 客户端已放弃
 
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer(("127.0.0.1", 0), Handler)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         self.addCleanup(server.server_close)
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
+        self.addCleanup(stop.set)
         started = time.monotonic()
-        with self.assertRaisesRegex(ModelError, "400"):
-            self.client(f"http://127.0.0.1:{server.server_port}", timeout=0.2).complete(MESSAGES)
-        self.assertLess(time.monotonic() - started, 1.5)
+        with mock.patch("open_ai_coworker.model.MAX_RETRIES", 0):
+            with self.assertRaises(ModelError) as ctx:
+                self.client(f"http://127.0.0.1:{server.server_port}", timeout=0.2).complete(MESSAGES)
+        return str(ctx.exception), time.monotonic() - started
+
+    def test_total_timeout_covers_every_phase(self):
+        for phase, prefix, expected in (
+            ("状态行", b"", "TimeoutError"),
+            ("响应头", b"HTTP/1.0 200 OK\r\nX-Slow: ", "TimeoutError"),
+            ("正文", b"HTTP/1.0 200 OK\r\n\r\n", "TimeoutError"),
+            ("错误正文", b"HTTP/1.0 400 Bad\r\n\r\n", "HTTP 400"),
+        ):
+            with self.subTest(phase=phase):
+                message, elapsed = self.slow_failure(prefix)
+                self.assertIn(expected, message)
+                self.assertLess(elapsed, 1.5)
 
     def test_unusable_output_rejected(self):
         for response in (

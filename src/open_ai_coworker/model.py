@@ -13,7 +13,9 @@ import http.client
 import ipaddress
 import json
 import os
+import queue
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -28,6 +30,7 @@ BASE_URL_ENV = "COWORKER_MODEL_BASE_URL"
 API_KEY_ENV = "COWORKER_MODEL_API_KEY"
 
 TIMEOUT_SECONDS = 60
+TIMEOUT_GRACE_SECONDS = 0.5
 MAX_RETRIES = 2
 MAX_RETRY_WAIT_SECONDS = 30
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -146,6 +149,29 @@ class ModelClient:
         raise AssertionError("unreachable")
 
     def _post(self, data: bytes) -> bytes:
+        """在独立线程里请求，到时间就放弃。
+
+        socket 超时只管单次读写，服务端持续慢速返回时不会触发。被放弃的
+        线程是守护线程，结果丢弃；稍留余量，让正常报错先返回。
+        """
+        results: queue.SimpleQueue = queue.SimpleQueue()
+
+        def run() -> None:
+            try:
+                results.put((self._request(data), None))
+            except Exception as exc:
+                results.put((b"", exc))
+
+        threading.Thread(target=run, name="model-request", daemon=True).start()
+        try:
+            raw, error = results.get(timeout=self._timeout + TIMEOUT_GRACE_SECONDS)
+        except queue.Empty:
+            raise _Retryable("模型服务网络错误：TimeoutError") from None
+        if error is not None:
+            raise error
+        return raw
+
+    def _request(self, data: bytes) -> bytes:
         headers = {"Content-Type": "application/json; charset=utf-8"}
         if self._api_key:
             headers["Authorization"] = f"Bearer {self._api_key}"
@@ -165,7 +191,7 @@ class ModelClient:
 
     @staticmethod
     def _read(response, deadline: float) -> bytes:
-        """限制总时长和大小：socket 超时只管单次读取，防不住慢速返回。"""
+        """限制正文大小；超过时限就停，让被放弃的线程也能退出。"""
         chunks, size = [], 0
         while chunk := response.read1(65536):
             chunks.append(chunk)
