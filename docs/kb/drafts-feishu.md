@@ -44,7 +44,7 @@
 ### 对应测试（生成）
 
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
-- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 
 ### 最小完备上下文清单（生成）

@@ -27,7 +27,7 @@ class DraftQueue:
     def __init__(self, path: str | Path, audit: AuditLog | None = None):
         self.path = Path(path)
         self.audit = audit
-        self._drafts: list[dict] = self._load()
+        self._load()  # 尽早发现文件格式错误；不缓存，读写都用局部快照
 
     def _load(self) -> list[dict]:
         if not self.path.exists():
@@ -37,11 +37,12 @@ class DraftQueue:
             raise ValueError("草稿文件格式错误：应为列表")
         return data
 
-    def _save(self) -> None:
-        write_json(self.path, self._drafts)
+    def _save(self, drafts: list[dict]) -> None:
+        write_json(self.path, drafts)
 
-    def _find(self, draft_id: str) -> dict:
-        for draft in self._drafts:
+    @staticmethod
+    def _find(drafts: list[dict], draft_id: str) -> dict:
+        for draft in drafts:
             if draft["id"] == draft_id:
                 return draft
         raise KeyError(f"草稿不存在: {draft_id}")
@@ -64,9 +65,9 @@ class DraftQueue:
             "sent_at": None,
         }
         with file_lock(self.path):
-            self._drafts = self._load()
-            self._drafts.append(draft)
-            self._save()
+            drafts = self._load()
+            drafts.append(draft)
+            self._save(drafts)
         if self.audit is not None:
             self.audit.append(created_by, "draft.add", draft["id"], f"group={group_id}")
         return draft
@@ -75,8 +76,8 @@ class DraftQueue:
         if not actor.strip():
             raise ValueError("裁决人不能为空")
         with file_lock(self.path):
-            self._drafts = self._load()
-            draft = self._find(draft_id)
+            drafts = self._load()
+            draft = self._find(drafts, draft_id)
             if draft["status"] != PENDING:
                 raise ValueError(f"草稿 {draft_id} 已是 {draft['status']}，不能再次裁决")
             if status == SENDABLE and actor.strip() == draft["created_by"].strip():
@@ -84,7 +85,7 @@ class DraftQueue:
             draft["status"] = status
             draft["decided_by"] = actor
             draft["decided_at"] = utc_now_iso()
-            self._save()
+            self._save(drafts)
         if self.audit is not None:
             self.audit.append(actor, action, draft_id, f"group={draft['group_id']}")
         return draft
@@ -97,14 +98,14 @@ class DraftQueue:
         return self._decide(draft_id, actor, REJECTED, "draft.reject")
 
     def get(self, draft_id: str) -> dict:
-        self._drafts = self._load()
-        return dict(self._find(draft_id))
+        drafts = self._load()
+        return dict(self._find(drafts, draft_id))
 
     def mark_sent(self, draft_id: str, actor: str, detail: str = "") -> dict:
         """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
         with file_lock(self.path):
-            self._drafts = self._load()
-            draft = self._find(draft_id)
+            drafts = self._load()
+            draft = self._find(drafts, draft_id)
             if draft["status"] != SENDABLE:
                 raise ValueError(
                     f"草稿 {draft_id} 状态为 {draft['status']}，只有 sendable 可发送"
@@ -112,7 +113,7 @@ class DraftQueue:
             draft["status"] = SENT
             draft["sent_by"] = actor
             draft["sent_at"] = utc_now_iso()
-            self._save()
+            self._save(drafts)
         if self.audit is not None:
             self.audit.append(
                 actor, "draft.send", draft_id,
@@ -121,9 +122,9 @@ class DraftQueue:
         return draft
 
     def list(self, status: str | None = None) -> list[dict]:
-        self._drafts = self._load()
+        drafts = self._load()
         return [
-            dict(d) for d in self._drafts if status is None or d["status"] == status
+            dict(d) for d in drafts if status is None or d["status"] == status
         ]
 
 

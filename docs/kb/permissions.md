@@ -24,7 +24,7 @@
 ### 对应测试（生成）
 
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
-- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 
 ### 最小完备上下文清单（生成）
 

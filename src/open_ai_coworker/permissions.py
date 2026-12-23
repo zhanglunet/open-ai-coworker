@@ -41,6 +41,9 @@ class PermissionPolicy:
         """source_group 沉淀的记忆能否在 target_group 使用。"""
         if source_group == target_group:
             return Decision(True, "同群使用")
+        if source_group not in self.profile.group_allowlist:
+            # 移出白名单的群无从判断是否敏感，一律不外用
+            return Decision(False, f"来源群 {source_group} 已不在白名单内，其记忆不外用")
         if self.is_sensitive_group(source_group):
             return Decision(False, f"敏感群 {source_group} 的记忆不跨群使用")
         if self.is_sensitive_group(target_group):

@@ -182,6 +182,33 @@ class ConcurrencyTest(TempDirCase):
         self.assertEqual(queue.get(draft_id)["status"], "sent")
 
 
+class SharedInstanceTest(TempDirCase):
+    """同一实例被多线程共用时，读操作不能冲掉写操作尚未落盘的修改。"""
+
+    def read_before_save(self, store, read):
+        original = store._save
+
+        def save(*args):
+            read()
+            original(*args)
+
+        return mock.patch.object(store, "_save", save)
+
+    def test_draft_read_during_mark_sent(self):
+        queue = DraftQueue(self.dir / "drafts.json")
+        draft_id = queue.add("收到", "g1", "小同")["id"]
+        queue.approve(draft_id, "王经理")
+        with self.read_before_save(queue, lambda: (queue.get(draft_id), queue.list())):
+            queue.mark_sent(draft_id, "王经理")
+        self.assertEqual(DraftQueue(queue.path).get(draft_id)["status"], "sent")
+
+    def test_memory_read_during_add(self):
+        store = MemoryStore(self.dir / "memory.json")
+        with self.read_before_save(store, store.list):
+            store.add("fact", "x", "公告")
+        self.assertEqual(len(MemoryStore(store.path).list()), 1)
+
+
 class InboxTest(TempDirCase):
     def message(self, message_id="om_1"):
         return InboundMessage("feishu", "g1", "ou_1", "你好", message_id=message_id)
@@ -284,6 +311,13 @@ class MemoryIsolationTest(TempDirCase):
         self.store.add("fact", "机密", "公告", source_group="g-secret")
         self.assertEqual(self.usable("g2"), {"通用", "普通群"})
         self.assertEqual(self.usable("g-secret"), {"通用", "机密"})
+
+    def test_group_removed_from_allowlist_stays_isolated(self):
+        self.store.add("fact", "机密", "公告", source_group="g-secret")
+        # 敏感群须在白名单内，移出白名单必然同时丢掉敏感标记
+        self.policy = PermissionPolicy(CoworkerProfile(
+            name="小同", department="产品部", supervisor="王经理", group_allowlist=["g1"]))
+        self.assertEqual(self.usable("g1"), set())
 
     def test_correction_keeps_source_group(self):
         old = self.store.add("fact", "机密", "公告", source_group="g-secret")

@@ -41,7 +41,7 @@
 
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
-- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 

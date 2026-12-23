@@ -20,7 +20,7 @@ KINDS = ("rule", "skill", "fact")
 class MemoryStore:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        self._entries: list[dict] = self._load()
+        self._load()  # 尽早发现文件格式错误；不缓存，读写都用局部快照
 
     def _load(self) -> list[dict]:
         if not self.path.exists():
@@ -30,8 +30,8 @@ class MemoryStore:
             raise ValueError("记忆文件格式错误：应为条目列表")
         return data
 
-    def _save(self) -> None:
-        write_json(self.path, self._entries)
+    def _save(self, entries: list[dict]) -> None:
+        write_json(self.path, entries)
 
     def add(
         self,
@@ -50,11 +50,11 @@ class MemoryStore:
             raise ValueError("source（谁纠正/来源）不能为空")
         source_group = (source_group or "").strip() or None
         with file_lock(self.path):
-            self._entries = self._load()
+            entries = self._load()
             version = 1
             old = None
             if supersedes is not None:
-                old = self._find(supersedes)
+                old = self._find(entries, supersedes)
                 if old["status"] != "active":
                     raise ValueError(f"条目 {supersedes} 已是 {old['status']}，不能再次被替代")
                 version = old["version"] + 1
@@ -78,26 +78,27 @@ class MemoryStore:
             if old is not None:
                 old["status"] = "superseded"
                 old["superseded_by"] = entry["id"]
-            self._entries.append(entry)
-            self._save()
+            entries.append(entry)
+            self._save(entries)
             return entry
 
     def correct(self, entry_id: str, new_content: str, source: str) -> dict:
         """纠正一条记忆：新增新版本，旧条目标记 superseded。"""
-        self._entries = self._load()
-        old = self._find(entry_id)
+        entries = self._load()
+        old = self._find(entries, entry_id)
         return self.add(old["kind"], new_content, source, supersedes=entry_id)
 
-    def _find(self, entry_id: str) -> dict:
-        for entry in self._entries:
+    @staticmethod
+    def _find(entries: list[dict], entry_id: str) -> dict:
+        for entry in entries:
             if entry["id"] == entry_id:
                 return entry
         raise KeyError(f"记忆条目不存在: {entry_id}")
 
     def list(self, kind: str | None = None, include_superseded: bool = False) -> list[dict]:
-        self._entries = self._load()
+        entries = self._load()
         result = []
-        for entry in self._entries:
+        for entry in entries:
             if kind is not None and entry["kind"] != kind:
                 continue
             if not include_superseded and entry["status"] != "active":
