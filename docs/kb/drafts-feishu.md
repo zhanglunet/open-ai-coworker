@@ -11,14 +11,15 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
-- `src/open_ai_coworker/approvals.py` — 草稿的卡片审批：审批请求的创建、投递与裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批与草稿审批的请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+  - 类 `_Stale`
+  - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `DraftApprovals`：`list(self)`, `create(self, draft_id, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
-  - 函数 `draft_digest(draft)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
-  - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
+  - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
@@ -30,14 +31,16 @@
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
   - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
-  - 函数 `approval_card(draft, request_id)`
-  - 函数 `decision_response(message, draft, approved)`
+  - 函数 `approval_card(title, lines, request_id, approve_label)`
+  - 函数 `toast_response(message)`
+  - 函数 `decision_response(message, lines, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
   - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
+  - 类 `Store`：`load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
   - 函数 `cmd_onboard(store, args)`
+  - 函数 `cmd_auth(store, args)`
   - 函数 `cmd_memory(store, args)`
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_audit(store, args)`
@@ -53,7 +56,7 @@
 
 ### 对应测试（生成）
 
-- `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `CallbackEndToEndTest`
+- `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`

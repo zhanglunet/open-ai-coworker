@@ -92,8 +92,8 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 ## 6. 绑定审批人身份
 
 把审批人的姓名绑定到其飞书账号，为后续的卡片审批做准备。
-绑定后可用卡片审批草稿（见下一节）；入职审批仍走 CLI，操作人身份
-仍是自报的（完整方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)）。
+绑定后可用卡片审批草稿（第 7 节），并启用飞书认证模式（第 8 节）。
+完整方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)。
 
 须先启动 `serve-webhook`，且审批人在应用的可用范围内：
 
@@ -129,7 +129,33 @@ python3 -m open_ai_coworker feishu request-approval <草稿ID>
 `feishu send-draft` 重试。若服务恰好在批准后、发送前退出，不会有通知，
 草稿同样停在 `sendable`。
 
-CLI 的 `draft approve` 目前仍可用，身份是自报的，审计里标为「未认证」。
+`local` 模式下 CLI 的 `draft approve` 仍可用，身份是自报的，审计里标为
+「未认证」。
+
+## 8. 启用飞书认证模式
+
+启用后，入职和草稿审批都只接受审批人本人点击卡片，CLI 的批准命令
+一律拒绝。**先用第 7 节的草稿审批确认卡片在你的租户里能正常工作，
+再启用**，否则会没有可用的审批方式。
+
+```bash
+# 档案须写明部门审批人；默认不能与直属上级是同一人
+python3 -m open_ai_coworker init --force --name 小同 --department 产品部 \
+  --supervisor 王经理 --department-approver 李小明 --groups oc_xxx
+# 直属上级、部门审批人都须先完成第 6 节的绑定
+python3 -m open_ai_coworker auth set feishu
+# 卡片先发给直属上级，批准后自动发给部门审批人
+python3 -m open_ai_coworker onboard submit --actor admin
+```
+
+- 切换模式会作废以前的批准：同事退回 `draft`，已批准未发送的草稿退回
+  待审批。
+- 卡片没送达时运行 `onboard request-approval --actor admin` 重发。
+- 审批人换账号后，重新运行 `auth set feishu` 并重新入职。
+- `--draft-approvers` 可增加批准草稿的人，`--allow-same-approver` 允许
+  两道审批由同一人执行。
+- 服务器管理员可以改数据文件，也可以切回 `local`（会写审计），
+  所以服务须用独立账号运行，数据目录权限设为 `0700`。
 
 ## 真机验收清单（未经真实租户验收，逐项打勾）
 
@@ -144,6 +170,7 @@ CLI 的 `draft approve` 目前仍可用，身份是自报的，审计里标为�
 - [ ] 群里发配对码不会绑定
 - [ ] 审批卡片送达直属上级，全文与换行显示正确
 - [ ] 点「批准并发送」后群里收到消息，卡片变为无按钮的结果
+- [ ] 启用飞书认证后，两道入职审批都能用卡片完成
 - [ ] 重复点击、旧卡片点击不会重复发送
 - [ ] 断开服务时点击，恢复后再点一次能正常生效
 - [ ] verification token 改错后事件被 403 拒绝

@@ -9,7 +9,7 @@
 1. **档案与入职审批**
    - 档案字段：姓名、部门、直属上级、可协作同事、scopes（能力范围）、群白名单、敏感群。
    - 状态机：`draft → pending_supervisor → pending_department → active`；可 `suspended`；停用恢复回到 `draft` 重新审批。
-   - 直属上级审批只能由档案中的直属上级本人执行；非法迁移抛错；每次迁移写审计。
+   - 直属上级审批只能由档案中的直属上级本人执行；部门审批人可在档案中指定，默认不能与上级是同一人；审批被拒回到 `draft`；非法迁移抛错；每次迁移写审计。
 2. **权限边界**
    - 群白名单：不在白名单的群不可读，也不可起草/发送。
    - 统一闸门：收消息、起草、发送都按当前档案检查在职状态、scope 与群白名单；停用后立即失效。
@@ -31,13 +31,13 @@
    - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）本期不做，须后台选明文+token。
    - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
 7. **与任务网/AgentNet 结合**：本期只出架构设计与能力卡片示例（docs/TASKNET-AGENTNET.md、docs/agent-card.example.json），**未接通**；二期实现出站领单客户端。
-8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
+8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/request-approval/suspend/reinstate`、`auth set/status`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
 9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
 10. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
 
 技术约束：纯 Python 3.11+ 标准库，零第三方依赖；状态存 JSON/JSONL 文件，跨进程文件锁防并发写丢失与重复发送。
 
-已知限制：操作人身份（`--by` / `--actor`）由调用方自报，未做认证，部门审批人也未校验；禁止自批只防误操作，不防冒名。能执行 CLI 的人须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（名册绑定与草稿的卡片审批已实现；入职审批尚未接入，CLI 审批仍未关闭）。
+已知限制：默认的 `local` 模式下，操作人身份（`--by` / `--actor`）由调用方自报，未做认证，禁止自批只防误操作，不防冒名。`feishu` 模式下审批只接受本人点击飞书卡片。两种模式下，能登录服务器改数据文件的人都须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（已实现，未经真实租户验收；加密回调未做）。
 
 ## 非目标（第一期不做）
 

@@ -59,6 +59,9 @@ python3 -m open_ai_coworker onboard submit --actor admin
 python3 -m open_ai_coworker onboard approve-supervisor --actor 王经理
 python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 
+# 以上身份是自报的，仅供试用；正式使用请改为审批人在飞书卡片上批准，
+# 见 docs/FEISHU.md「启用飞书认证模式」
+
 # 3. 团队记忆：被纠正的规则沉淀下来，全组受益
 python3 -m open_ai_coworker memory add --kind rule \
   --content "周报周四 17 点前交" --source 王经理纠正
