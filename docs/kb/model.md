@@ -4,7 +4,7 @@
 - 当前状态：已实现、默认关闭（未经真实模型与飞书租户验收）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -53,6 +53,13 @@
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
   - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+- `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client)`
+  - 函数 `hints(case, text)`
+  - 函数 `render(case, reply, notes)`
+  - 函数 `main(argv)`
+- `tests/cases/typical_questions.json`
 
 ### 需求文档（生成）
 
@@ -64,6 +71,7 @@
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
+- `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -81,8 +89,11 @@
 - `src/open_ai_coworker/memory.py`
 - `src/open_ai_coworker/drafts.py`
 - `src/open_ai_coworker/approvals.py`
+- `scripts/try_cases.py`
+- `tests/cases/typical_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
 - `tests/test_autodraft.py`
+- `tests/test_typical_cases.py`
 <!-- kb:generated:end -->

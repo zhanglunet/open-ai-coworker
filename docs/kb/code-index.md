@@ -68,5 +68,6 @@
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+- `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 
 开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。
