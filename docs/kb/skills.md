@@ -11,7 +11,7 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
-  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes)`, `correct(self, entry_id, new_content, source)`, `list(self, kind, include_superseded)`
+  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group)`, `correct(self, entry_id, new_content, source)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - 类 `CoworkerProfile`：`to_dict(self)`, `from_dict(cls, data)`
 

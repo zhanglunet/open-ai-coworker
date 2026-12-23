@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .onboarding import Onboarding
 from .profile import CoworkerProfile
 
 WRITE_AUTO_SCOPE = "write:auto"
+READ_GROUP_SCOPE = "read:group"
+DRAFT_REPLY_SCOPE = "draft:reply"
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,9 @@ class PermissionPolicy:
         """source_group 沉淀的记忆能否在 target_group 使用。"""
         if source_group == target_group:
             return Decision(True, "同群使用")
+        if source_group not in self.profile.group_allowlist:
+            # 移出白名单的群无从判断是否敏感，一律不外用
+            return Decision(False, f"来源群 {source_group} 已不在白名单内，其记忆不外用")
         if self.is_sensitive_group(source_group):
             return Decision(False, f"敏感群 {source_group} 的记忆不跨群使用")
         if self.is_sensitive_group(target_group):
@@ -55,3 +61,18 @@ class PermissionPolicy:
             f"写操作 {action} 允许起草，发送/执行前需人工审批",
             requires_approval=True,
         )
+
+
+def authorize_group_action(onboarding: Onboarding, group_id: str, scope: str) -> Decision:
+    """群内动作（收消息/起草/发送）的统一闸门：在职 + scope + 群白名单。
+
+    按调用时的档案判定：停用或移出白名单后，已批准的草稿也发不出去。
+    """
+    if not onboarding.is_active:
+        return Decision(
+            False, f"{onboarding.profile.name} 当前状态 {onboarding.status}，入职审批通过后才能工作"
+        )
+    policy = PermissionPolicy(onboarding.profile)
+    if not policy.has_scope(scope):
+        return Decision(False, f"档案 scopes 未声明 {scope}")
+    return policy.can_read_group(group_id)

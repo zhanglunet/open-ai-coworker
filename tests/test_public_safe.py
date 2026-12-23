@@ -36,6 +36,17 @@ class ScanTextTest(unittest.TestCase):
         self.assertEqual(self.rules("从环境变量 FEISHU_APP_SECRET 读取"), [])
         self.assertEqual(self.rules('app_secret = os.environ["FEISHU_APP_SECRET"]'), [])
 
+    def test_secret_literal_with_quoted_key_blocked(self):
+        key, value = "app_" + "secret", "a" * 24
+        for bad in (
+            f'{{"{key}": "{value}"}}',
+            f"{{'{key}': '{value}'}}",
+            f'"{key}" : "{value}"',
+            f'env["{key}"] = "{value}"',
+        ):
+            self.assertIn("secret-literal", self.rules(bad), bad)
+        self.assertEqual(self.rules(f'{{"{key}": "short"}}'), [])
+
     def test_token_shape_blocked(self):
         self.assertIn("token-shape", self.rules("ghp_" + "A" * 24))
 

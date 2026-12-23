@@ -12,8 +12,8 @@
 - HTTP 层可注入（transport callable），单测用 mock，不真连飞书；
   真实租户验收清单见 docs/FEISHU.md（本代码未经真实租户验收）。
 
-发送必须过草稿门：用 drafts.send_draft(queue, draft_id, adapter)，
-只发 sendable 草稿，发完标记 sent 并写审计。
+发送必须过草稿门：用 drafts.send_draft(queue, draft_id, adapter, authorize)，
+只发 sendable 且通过授权检查的草稿，发完标记 sent 并写审计。
 """
 from __future__ import annotations
 
@@ -227,12 +227,14 @@ def process_webhook(
     payload: dict,
     adapter: FeishuAdapter,
     group_allowlist: list[str] | tuple[str, ...],
-    sink: Callable[[InboundMessage], None],
+    sink: Callable[[InboundMessage], object],
+    on_ignored: Callable[[InboundMessage], None] | None = None,
 ) -> tuple[int, dict]:
     """webhook 处理核心（与 HTTP 层解耦，便于单测）。
 
     白名单外的群消息直接忽略（不落盘、不触发后续处理）；
     白名单为空表示不接收任何群消息（fail-close）。
+    on_ignored 在消息被忽略时回调，供服务端提示 chat_id。
     """
     try:
         status, body, message = adapter.handle_event(payload)
@@ -240,6 +242,8 @@ def process_webhook(
         return 403, {"error": "verification failed"}
     if message is not None:
         if message.chat_id not in group_allowlist:
+            if on_ignored is not None:
+                on_ignored(message)
             return 200, {"ignored": "chat not in allowlist"}
         sink(message)
     return status, body

@@ -1,7 +1,8 @@
 """命令行入口。
 
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
-coworker.json（档案+入职状态）、memory.json、drafts.json、audit.jsonl。
+coworker.json（档案+入职状态）、memory.json、drafts.json、audit.jsonl、
+inbox.jsonl（收到的群消息），以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
@@ -10,12 +11,21 @@ import json
 import sys
 from pathlib import Path
 
-from .audit import AuditLog, utc_now_iso
+from .audit import AuditLog
 from .drafts import DraftQueue, send_draft
 from .feishu import FeishuAdapter, FeishuConfigError, FeishuError, process_webhook
+from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .onboarding import DRAFT, InvalidTransition, Onboarding
+from .permissions import (
+    DRAFT_REPLY_SCOPE,
+    READ_GROUP_SCOPE,
+    Decision,
+    PermissionPolicy,
+    authorize_group_action,
+)
 from .profile import CoworkerProfile
+from .storage import file_lock, write_json
 
 DEFAULT_DATA_DIR = "./.coworker"
 
@@ -44,14 +54,31 @@ class Store:
         return Onboarding(profile, audit=self.audit, status=data.get("status", DRAFT))
 
     def save_onboarding(self, onboarding: Onboarding) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
+        """调用方须持有 coworker_file 的锁（读-改-写一起锁）。"""
         payload = {"profile": onboarding.profile.to_dict(), "status": onboarding.status}
-        self.coworker_file.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        write_json(self.coworker_file, payload)
+
+    def authorize_reply(self, group_id: str) -> Decision:
+        """按当前档案判定能否在该群起草/发送。"""
+        return authorize_group_action(self.load_onboarding(), group_id, DRAFT_REPLY_SCOPE)
+
+    def readable_groups(self, only: list[str] | None = None) -> list[str]:
+        """按当前档案返回可接收消息的群；only 只能缩小范围，不能扩大。"""
+        onboarding = self.load_onboarding()
+        return [
+            group
+            for group in onboarding.profile.group_allowlist
+            if (not only or group in only)
+            and authorize_group_action(onboarding, group, READ_GROUP_SCOPE).allowed
+        ]
 
 
 def cmd_init(store: Store, args: argparse.Namespace) -> int:
+    with file_lock(store.coworker_file):
+        return _init(store, args)
+
+
+def _init(store: Store, args: argparse.Namespace) -> int:
     if store.coworker_file.exists() and not args.force:
         print("档案已存在；确要覆盖请加 --force", file=sys.stderr)
         return 1
@@ -73,42 +100,68 @@ def cmd_init(store: Store, args: argparse.Namespace) -> int:
 
 
 def cmd_onboard(store: Store, args: argparse.Namespace) -> int:
-    onboarding = store.load_onboarding()
     action = args.onboard_action.replace("-", "_")
-    try:
-        status = getattr(onboarding, action)(args.actor)
-    except (InvalidTransition, ValueError) as exc:
-        print(f"迁移失败：{exc}", file=sys.stderr)
-        return 1
-    store.save_onboarding(onboarding)
+    with file_lock(store.coworker_file):
+        onboarding = store.load_onboarding()
+        try:
+            status = getattr(onboarding, action)(args.actor)
+        except (InvalidTransition, ValueError) as exc:
+            print(f"迁移失败：{exc}", file=sys.stderr)
+            return 1
+        store.save_onboarding(onboarding)
     print(f"{onboarding.profile.name} 状态 -> {status}")
     return 0
 
 
 def cmd_memory(store: Store, args: argparse.Namespace) -> int:
+    policy = None
+    if args.group:
+        policy = PermissionPolicy(store.load_onboarding().profile)
+        decision = policy.can_read_group(args.group)
+        if not decision.allowed:
+            print(f"记忆操作被拒绝：{decision.reason}", file=sys.stderr)
+            return 1
     if args.memory_action == "add":
         try:
             entry = store.memory.add(args.kind, args.content, args.source,
-                                     supersedes=args.supersedes)
+                                     supersedes=args.supersedes,
+                                     source_group=args.group)
         except (ValueError, KeyError) as exc:
             print(f"记忆写入失败：{exc}", file=sys.stderr)
             return 1
         store.audit.append(args.source, "memory.add", entry["id"],
-                           f"kind={entry['kind']} version={entry['version']}")
+                           f"kind={entry['kind']} version={entry['version']} "
+                           f"group={entry['source_group'] or '-'}")
         print(f"已记入团队记忆 [{entry['id']}] {entry['kind']} v{entry['version']}：{entry['content']}")
+        if entry["source_group"] is None:
+            print("未标注来源群，视为全组通用；若来自某个群（尤其敏感群）请用 --group 标注")
         return 0
-    entries = store.memory.list(kind=args.kind, include_superseded=args.all)
+    if policy is not None:
+        if args.all:
+            print("--group 只列可用的有效记忆，不能与 --all 同用", file=sys.stderr)
+            return 1
+        entries = store.memory.list_for_group(args.group, policy, kind=args.kind)
+    else:
+        entries = store.memory.list(kind=args.kind, include_superseded=args.all)
     if not entries:
         print("（暂无团队记忆）")
     for entry in entries:
         print(f"[{entry['id']}] {entry['kind']} v{entry['version']} "
-              f"({entry['status']}, 来源 {entry['source']}) {entry['content']}")
+              f"({entry['status']}, 来源 {entry['source']}, 群 {entry.get('source_group') or '-'}) {entry['content']}")
     return 0
 
 
 def cmd_draft(store: Store, args: argparse.Namespace) -> int:
     if args.draft_action == "add":
-        draft = store.drafts.add(args.content, args.group, args.by)
+        decision = store.authorize_reply(args.group)
+        if not decision.allowed:
+            print(f"起草被拒绝：{decision.reason}", file=sys.stderr)
+            return 1
+        try:
+            draft = store.drafts.add(args.content, args.group, args.by)
+        except ValueError as exc:
+            print(f"起草失败：{exc}", file=sys.stderr)
+            return 1
         print(f"草稿已入队 [{draft['id']}] pending，等待人工确认（批准后才可发送）")
         return 0
     if args.draft_action == "list":
@@ -121,6 +174,9 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
         return 0
     try:
         if args.draft_action == "approve":
+            name = store.load_onboarding().profile.name
+            if args.by.strip() == name:
+                raise ValueError(f"AI 同事 {name} 不能批准草稿，须由人工批准")
             draft = store.drafts.approve(args.draft_id, args.by)
             print(f"草稿 [{draft['id']}] 已批准 -> sendable（用 feishu send-draft 发送）")
         else:
@@ -150,7 +206,11 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
             print(f"飞书未配置：{exc}", file=sys.stderr)
             return 1
         try:
-            draft = send_draft(store.drafts, args.draft_id, adapter, actor=args.by)
+            draft = send_draft(
+                store.drafts, args.draft_id, adapter,
+                authorize=lambda d: store.authorize_reply(d["group_id"]),
+                actor=args.by,
+            )
         except (ValueError, KeyError) as exc:
             print(f"发送被草稿门拒绝：{exc}", file=sys.stderr)
             return 1
@@ -166,8 +226,9 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     """标准库 http.server 接收飞书事件回调。
 
     公网部署须放在 HTTPS 反向代理之后（飞书回调要求公网 HTTPS），
-    本进程只监听本机/内侧端口。白名单群消息追加落盘 inbox.jsonl，
-    白名单外忽略。详见 docs/FEISHU.md。
+    本进程只监听本机/内侧端口。白名单群消息追加落盘 inbox.jsonl
+    （按 message_id 去重），白名单外忽略。每次回调都按当前档案判定，
+    未在职或已停用时不接收任何消息。详见 docs/FEISHU.md。
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -176,27 +237,20 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     except FeishuConfigError as exc:
         print(f"飞书未配置：{exc}", file=sys.stderr)
         return 1
-    allowlist = _split(args.groups)
-    if not allowlist and store.coworker_file.exists():
-        allowlist = store.load_onboarding().profile.group_allowlist
-    inbox = store.dir / "inbox.jsonl"
+    only = _split(args.groups)
+    onboarding = store.load_onboarding()
+    outside = [g for g in only if g not in onboarding.profile.group_allowlist]
+    if outside:
+        print(f"--groups 只能缩小档案白名单，以下群不在白名单内：{outside}", file=sys.stderr)
+        return 1
+    inbox = Inbox(store.dir / "inbox.jsonl")
 
     def sink(message) -> None:
-        store.dir.mkdir(parents=True, exist_ok=True)
-        record = {
-            "received_at": utc_now_iso(),
-            "platform": message.platform,
-            "chat_id": message.chat_id,
-            "sender_id": message.sender_id,
-            "text": message.text,
-            "message_id": message.message_id,
-            "chat_type": message.chat_type,
-            "message_type": message.message_type,
-            "mentions": list(message.mentions),
-        }
-        with inbox.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-        print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+        if inbox.append(message):
+            print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+
+    def on_ignored(message) -> None:
+        print(f"[ignored] {message.chat_id}（不在白名单或同事未在职，未落盘）")
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
@@ -209,7 +263,9 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (ValueError, UnicodeDecodeError):
                 self._reply(400, {"error": "invalid json"})
                 return
-            status, body = process_webhook(payload, adapter, allowlist, sink)
+            status, body = process_webhook(
+                payload, adapter, store.readable_groups(only), sink, on_ignored
+            )
             self._reply(status, body)
 
         def _reply(self, status: int, body: dict) -> None:
@@ -225,7 +281,9 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
-          f"（白名单群 {len(allowlist)} 个；公网须经 HTTPS 反代暴露）")
+          f"（可接收群 {len(store.readable_groups(only))} 个；公网须经 HTTPS 反代暴露）")
+    if not onboarding.is_active:
+        print(f"注意：同事当前状态 {onboarding.status}，入职审批通过前不接收群消息")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -265,9 +323,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--content", required=True)
     p_mem_add.add_argument("--source", required=True, help="谁纠正/来源")
     p_mem_add.add_argument("--supersedes", default=None, help="被替代的旧条目 ID")
+    p_mem_add.add_argument("--group", default=None,
+                           help="来源群 ID（敏感群的记忆不跨群使用）；不填视为全组通用")
     p_mem_list = mem_sub.add_parser("list")
     p_mem_list.add_argument("--kind", choices=list(KINDS), default=None)
     p_mem_list.add_argument("--all", action="store_true", help="含已被替代条目")
+    p_mem_list.add_argument("--group", default=None, help="只列可在该群使用的记忆")
     p_memory.set_defaults(func=cmd_memory)
 
     p_draft = sub.add_parser("draft", help="回复草稿队列（人工确认后才 sendable）")
@@ -281,7 +342,7 @@ def build_parser() -> argparse.ArgumentParser:
     for verb in ("approve", "reject"):
         p = draft_sub.add_parser(verb)
         p.add_argument("draft_id")
-        p.add_argument("--by", required=True, help="裁决人")
+        p.add_argument("--by", required=True, help="裁决人（不能是起草人或 AI 同事自己）")
     p_draft.set_defaults(func=cmd_draft)
 
     p_audit = sub.add_parser("audit", help="审计日志")
@@ -299,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--groups", default="",
-                         help="群白名单 ID，逗号分隔；缺省用档案 group_allowlist")
+                         help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
     p_feishu.set_defaults(func=cmd_feishu)
 
     return parser

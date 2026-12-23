@@ -5,7 +5,8 @@
 - 内部文档链接：企业文档域名下的 file/docx/wiki 等路径
   （开放平台 API 域名 open.feishu.cn / open.larksuite.com 放行）；
 - 内网 IP：10.* / 172.16-31.* / 192.168.*；
-- 疑似密钥字面量：secret/token/password/api_key 后跟长串引号字面量，
+- 疑似密钥字面量：secret/token/password/api_key 后跟长串引号字面量
+  （键名带引号的 JSON / YAML / 字典写法同样拦截），
   以及常见令牌形态（ghp_、github_pat_、xoxb-、AKIA、私钥头）；
 - 指向其他仓库的 GitHub URL（本仓自身链接放行）。
 
@@ -56,7 +57,7 @@ RULES: list[tuple[str, re.Pattern]] = [
         "secret-literal",
         re.compile(
             r"(?i)(?:app_secret|secret|token|password|api[_-]?key|passwd)"
-            r"\s*[:=]\s*[\"'][A-Za-z0-9_\-]{16,}[\"']"
+            r"[\"']?\]?\s*[:=]\s*[\"'][A-Za-z0-9_\-]{16,}[\"']"
         ),
     ),
     (
