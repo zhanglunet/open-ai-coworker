@@ -23,6 +23,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from .im import InboundMessage
@@ -35,6 +36,68 @@ TOKEN_REFRESH_MARGIN_SECONDS = 60
 
 # transport(method, url, headers, body) -> 解析后的 JSON dict
 Transport = Callable[[str, str, dict, "dict | None"], dict]
+
+
+# 飞书卡片上限 30 KB，留出余量
+MAX_CARD_BYTES = 28 * 1024
+
+
+@dataclass(frozen=True)
+class CardAction:
+    """一次卡片按钮点击。open_id 是飞书认证过的点击人。"""
+
+    open_id: str
+    value: dict
+    event_id: str = ""
+
+
+def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> dict:
+    """卡片 JSON 2.0。正文只用 plain_text：草稿内容不按 Markdown 解释，
+    审批人看到的就是原文，不会被伪装成链接或排版。"""
+    return {
+        "schema": "2.0",
+        "config": {"enable_forward": False, "enable_forward_interaction": False},
+        "header": {"title": {"tag": "plain_text", "content": title}, "template": template},
+        "body": {
+            "elements": [
+                {"tag": "div", "text": {"tag": "plain_text", "content": line}} for line in lines
+            ] + buttons
+        },
+    }
+
+
+def _draft_lines(draft: dict) -> list[str]:
+    return [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}", draft["content"]]
+
+
+def approval_card(draft: dict, request_id: str) -> dict:
+    """待审批卡片。按钮只带请求 ID 和动作，不带任何身份或权限信息。"""
+    def button(label: str, style: str, decision: str) -> dict:
+        value = {"request_id": request_id, "decision": decision}
+        return {
+            "tag": "button", "type": style,
+            "text": {"tag": "plain_text", "content": label},
+            "behaviors": [{"type": "callback", "value": value}],
+        }
+
+    card = _card("待审批：AI 同事回复草稿", "orange", _draft_lines(draft), [
+        button("批准并发送", "primary", "approve"),
+        button("拒绝", "danger", "reject"),
+    ])
+    if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > MAX_CARD_BYTES:
+        raise ValueError("草稿过长，卡片放不下全文；请缩短后重新起草")
+    return card
+
+
+def decision_response(message: str, draft: dict | None, approved: bool) -> dict:
+    """卡片回调的响应体。draft 非空表示裁决已生效，原卡片换成无按钮的结果。"""
+    toast = {"type": "success" if draft else "warning", "content": message}
+    if draft is None:
+        return {"toast": toast}
+    title = f"{message}（{draft['decided_by']}）"
+    note = "发送失败时会另行通知。" if approved else "这条草稿不会发送。"
+    card = _card(title, "green" if approved else "grey", _draft_lines(draft) + [note], [])
+    return {"toast": toast, "card": {"type": "raw", "data": card}}
 
 
 class FeishuError(RuntimeError):
@@ -138,14 +201,18 @@ class FeishuAdapter:
 
     def send_text(self, chat_id: str, content: str) -> dict:
         """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。"""
-        return self._send_text("chat_id", chat_id, content)
+        return self._send("chat_id", chat_id, "text", {"text": content})
 
     def send_private_text(self, open_id: str, content: str) -> dict:
         """私聊发文本。只用于固定的系统文案；AI 生成的内容须走草稿门。"""
-        return self._send_text("open_id", open_id, content)
+        return self._send("open_id", open_id, "text", {"text": content})
 
-    def _send_text(self, id_type: str, receive_id: str, content: str) -> dict:
-        if not receive_id or not content.strip():
+    def send_private_card(self, open_id: str, card: dict) -> dict:
+        """私聊发审批卡片。"""
+        return self._send("open_id", open_id, "interactive", card)
+
+    def _send(self, id_type: str, receive_id: str, msg_type: str, content: dict) -> dict:
+        if not receive_id or not str(content.get("text", "card")).strip():
             raise ValueError(f"{id_type} 与 content 不能为空")
         token = self.tenant_access_token()
         resp = self._transport(
@@ -157,8 +224,8 @@ class FeishuAdapter:
             },
             {
                 "receive_id": receive_id,
-                "msg_type": "text",
-                "content": json.dumps({"text": content}, ensure_ascii=False),
+                "msg_type": msg_type,
+                "content": json.dumps(content, ensure_ascii=False),
             },
         )
         if resp.get("code") != 0:
@@ -201,6 +268,24 @@ class FeishuAdapter:
         _, _, message = self.handle_event(payload)
         return message
 
+    def parse_card_action(self, payload: dict) -> CardAction | None:
+        """解析 card.action.trigger；其他回调返回 None，校验失败抛错。"""
+        if not isinstance(payload, dict):
+            raise FeishuVerificationError("事件 payload 不是 JSON 对象")
+        self._check_token(payload)
+        header = payload.get("header") or {}
+        if header.get("event_type") != "card.action.trigger":
+            return None
+        if header.get("app_id") != self._app_id:
+            raise FeishuVerificationError("回调不属于本应用")
+        event = payload.get("event") or {}
+        value = (event.get("action") or {}).get("value")
+        return CardAction(
+            open_id=(event.get("operator") or {}).get("open_id") or "",
+            value=value if isinstance(value, dict) else {},
+            event_id=header.get("event_id") or "",
+        )
+
     def _parse_message_event(self, payload: dict) -> InboundMessage | None:
         header = payload.get("header") or {}
         event_type = header.get("event_type") or payload.get("event_type")
@@ -240,6 +325,7 @@ def process_webhook(
     sink: Callable[[InboundMessage], object],
     on_ignored: Callable[[InboundMessage], None] | None = None,
     on_private: Callable[[InboundMessage], bool] | None = None,
+    on_card: Callable[[CardAction], dict] | None = None,
 ) -> tuple[int, dict]:
     """webhook 处理核心（与 HTTP 层解耦，便于单测）。
 
@@ -247,9 +333,12 @@ def process_webhook(
     白名单为空表示不接收任何群消息（fail-close）。
     on_ignored 在消息被忽略时回调，供服务端提示 chat_id。
     on_private 先处理私聊消息（身份绑定），返回 True 表示已处理，
-    不再走白名单与落盘。
+    不再走白名单与落盘。on_card 处理卡片点击并返回响应体。
     """
     try:
+        action = adapter.parse_card_action(payload)
+        if action is not None:
+            return 200, on_card(action) if on_card is not None else {}
         status, body, message = adapter.handle_event(payload)
     except FeishuVerificationError:
         return 403, {"error": "verification failed"}

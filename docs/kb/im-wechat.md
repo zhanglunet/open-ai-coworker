@@ -14,12 +14,15 @@
   - 类 `InboundMessage`
   - 类 `IMAdapter`：`send_text(self, chat_id, content)`, `parse_event(self, payload)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
+  - 类 `CardAction`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 函数 `approval_card(draft, request_id)`
+  - 函数 `decision_response(message, draft, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
-  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 
 ### 需求文档（生成）
 

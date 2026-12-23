@@ -1,5 +1,6 @@
 """Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。"""
 
+from .approvals import DraftApprovals
 from .audit import AuditLog
 from .drafts import DraftQueue, send_draft
 from .feishu import FeishuAdapter, FeishuConfigError, FeishuError
@@ -17,6 +18,7 @@ __all__ = [
     "AuditLog",
     "CoworkerProfile",
     "Decision",
+    "DraftApprovals",
     "DraftQueue",
     "FeishuAdapter",
     "FeishuConfigError",

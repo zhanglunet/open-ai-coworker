@@ -92,8 +92,8 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 ## 6. 绑定审批人身份
 
 把审批人的姓名绑定到其飞书账号，为后续的卡片审批做准备。
-**本期只做绑定，审批仍走 CLI，操作人身份仍是自报的**
-（完整方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)）。
+绑定后可用卡片审批草稿（见下一节）；入职审批仍走 CLI，操作人身份
+仍是自报的（完整方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)）。
 
 须先启动 `serve-webhook`，且审批人在应用的可用范围内：
 
@@ -109,6 +109,28 @@ python3 -m open_ai_coworker people confirm <人员ID> --check <核对码>
 抢先绑定了。重新 `invite` 会作废旧配对码和旧绑定。
 离职或换账号用 `people disable <人员ID>`。
 
+## 7. 用卡片审批草稿
+
+直属上级完成身份绑定后，可以在飞书里直接审批，不用登录服务器：
+
+1. 开放平台「事件与回调」→ 回调配置，请求地址填与事件订阅相同的
+   地址，订阅**卡片回传交互**（`card.action.trigger`）。
+2. 保持 `serve-webhook` 运行，对待审草稿发起审批：
+
+```bash
+python3 -m open_ai_coworker feishu request-approval <草稿ID>
+```
+
+机器人把草稿全文私聊发给直属上级。点「批准并发送」后草稿自动发到
+目标群；点「拒绝」则关闭。只有直属上级本人点击有效，24 小时内有效，
+每张卡片只能处理一次；重复运行该命令会重发卡片，旧卡片随之作废。
+
+发送失败时草稿保持 `sendable`，审批人会收到私聊通知，可用
+`feishu send-draft` 重试。若服务恰好在批准后、发送前退出，不会有通知，
+草稿同样停在 `sendable`。
+
+CLI 的 `draft approve` 目前仍可用，身份是自报的，审计里标为「未认证」。
+
 ## 真机验收清单（未经真实租户验收，逐项打勾）
 
 - [ ] 自建应用发布成功，机器人能被拉进测试群
@@ -120,5 +142,9 @@ python3 -m open_ai_coworker people confirm <人员ID> --check <核对码>
 - [ ] 停用（suspend）后不再收消息，已批准草稿也发不出去
 - [ ] 私聊发配对码后收到核对码，confirm 后 `people list` 显示 active
 - [ ] 群里发配对码不会绑定
+- [ ] 审批卡片送达直属上级，全文与换行显示正确
+- [ ] 点「批准并发送」后群里收到消息，卡片变为无按钮的结果
+- [ ] 重复点击、旧卡片点击不会重复发送
+- [ ] 断开服务时点击，恢复后再点一次能正常生效
 - [ ] verification token 改错后事件被 403 拒绝
 - [ ] 审计日志有 `draft.send` 记录

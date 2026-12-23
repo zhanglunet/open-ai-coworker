@@ -4,27 +4,36 @@
 - 当前状态：已实现（未经真实租户验收）
 
 <!-- kb:manual:start -->
-需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
+需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 明文+verification token，加密模式未做。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor)`, `reject(self, draft_id, actor)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail)`, `list(self, status)`
-  - 函数 `send_draft(queue, draft_id, adapter, authorize, actor)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `get(self, draft_id)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
+- `src/open_ai_coworker/approvals.py` — 草稿的卡片审批：审批请求的创建、投递与裁决（方案见 docs/AUTH-DESIGN.md）。
+  - 类 `Outcome`：`approved(self)`
+  - 类 `DraftApprovals`：`list(self)`, `create(self, draft_id, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 函数 `draft_digest(draft)`
+- `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
+  - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
+  - 类 `CardAction`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `handle_event(self, payload)`, `parse_event(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `tenant_access_token(self)`, `send_text(self, chat_id, content)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 函数 `approval_card(draft, request_id)`
+  - 函数 `decision_response(message, draft, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
-  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - 类 `Store`：`load_onboarding(self)`, `save_onboarding(self, onboarding)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
@@ -44,6 +53,7 @@
 
 ### 对应测试（生成）
 
+- `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `CallbackEndToEndTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
@@ -55,10 +65,13 @@
 - `docs/PRD.md`
 - `docs/FEISHU.md`
 - `src/open_ai_coworker/drafts.py`
+- `src/open_ai_coworker/approvals.py`
+- `src/open_ai_coworker/people.py`
 - `src/open_ai_coworker/inbox.py`
 - `src/open_ai_coworker/storage.py`
 - `src/open_ai_coworker/feishu.py`
 - `src/open_ai_coworker/cli.py`
+- `tests/test_approvals.py`
 - `tests/test_feishu.py`
 - `tests/test_governance.py`
 - `tests/test_open_ai_coworker.py`

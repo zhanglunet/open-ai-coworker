@@ -31,13 +31,13 @@
    - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）本期不做，须后台选明文+token。
    - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
 7. **与任务网/AgentNet 结合**：本期只出架构设计与能力卡片示例（docs/TASKNET-AGENTNET.md、docs/agent-card.example.json），**未接通**；二期实现出站领单客户端。
-8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
+8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/suspend/reinstate`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
 9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
 10. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
 
 技术约束：纯 Python 3.11+ 标准库，零第三方依赖；状态存 JSON/JSONL 文件，跨进程文件锁防并发写丢失与重复发送。
 
-已知限制：操作人身份（`--by` / `--actor`）由调用方自报，未做认证，部门审批人也未校验；禁止自批只防误操作，不防冒名。能执行 CLI 的人须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（第 1 步名册绑定已实现，审批尚未接入）。
+已知限制：操作人身份（`--by` / `--actor`）由调用方自报，未做认证，部门审批人也未校验；禁止自批只防误操作，不防冒名。能执行 CLI 的人须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（名册绑定与草稿的卡片审批已实现；入职审批尚未接入，CLI 审批仍未关闭）。
 
 ## 非目标（第一期不做）
 
