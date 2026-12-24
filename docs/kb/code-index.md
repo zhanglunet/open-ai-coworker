@@ -72,8 +72,8 @@
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_model.py`：`ModelClientTest`
-- `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_ontology_memory.py`：`OntologyMemoryTest`
+- `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
