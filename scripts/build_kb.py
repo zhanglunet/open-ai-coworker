@@ -144,19 +144,21 @@ REQUIREMENTS: list[dict] = [
     {
         "id": "tasknet-agentnet",
         "title": "与任务网/AgentNet 结合",
-        "status": "架构设计，未接通",
+        "status": "领单客户端+模拟服务端已实现，未联调",
         "docs": [
             "docs/TASKNET-AGENTNET.md",
             "docs/DEPLOYMENT-MODES.md",
             "docs/agent-card.example.json",
         ],
         "files": [
+            "src/open_ai_coworker/tasknet.py",
+            "scripts/mock_tasknet_server.py",
             "src/open_ai_coworker/permissions.py",
             "src/open_ai_coworker/drafts.py",
             "src/open_ai_coworker/audit.py",
         ],
-        "tests": [],
-        "manual": "需求出处：docs/TASKNET-AGENTNET.md。三层分工（目录/派单验收/执行）、公网实例出站领单桥、L1/L2 与草稿门复用、数据分级。本期只有架构与能力卡片示例，未实现领单客户端；二期实现时在本页补代码与测试。",
+        "tests": ["tests/test_tasknet.py"],
+        "manual": "需求出处：docs/TASKNET-AGENTNET.md 与 docs/DEPLOYMENT-MODES.md。三层分工（目录/派单验收/执行）、一套代码双部署模式、公网出站轮询与内网直连同一 HTTP 协议、L1 自动起草/L2 草稿门、数据分级 fail-close、幂等去重落盘。领单客户端与模拟服务端已实现，未与真实任务网/AgentNet 联调；默认执行器只起草不外发。",
     },
     {
         "id": "skills",
