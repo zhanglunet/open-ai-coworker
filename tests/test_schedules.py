@@ -301,6 +301,17 @@ class ScheduledWorkerTest(ScheduleCase):
         self.run_due("2026-01-05T09:01")
         self.assertEqual(self.generated[1:], ["om_1"])
 
+    def test_queued_jobs_of_excluded_groups_stay_in_queue(self):
+        self.now = at("2026-01-05T09:00")
+        self.collect()  # 重启前已排队
+        self.queue.add(InboundMessage("feishu", "g1", "ou_a", "", "om_1"), "问题")
+        self.worker._groups = ["g2"]
+        self.run_due()
+        self.assertEqual(self.generated, [])
+        self.worker._groups = ["g1"]
+        self.run_due()
+        self.assertEqual(self.generated, [self.run_id("2026-01-05"), "om_1"])
+
     def test_broken_schedule_file_printed_once(self):
         self.schedules.path.write_text("{", encoding="utf-8")
         err = io.StringIO()

@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from .audit import AuditLog
 from .coworker import CoworkerStore
@@ -180,6 +180,7 @@ class AutoDrafter:
 
     questions 为真才处理被 @ 的问题；collect 给定时才处理定时任务，它把
     到点的任务排入队列并返回要告诉上级的话。usage 给定时检查用量预警。
+    groups 非空时只处理这些群的任务。
     """
 
     def __init__(
@@ -194,6 +195,7 @@ class AutoDrafter:
         questions: bool = True,
         collect: Callable[[], list[str]] | None = None,
         usage: UsageLog | None = None,
+        groups: Collection[str] = (),
     ):
         self.queue = queue
         self.coworker = coworker
@@ -205,6 +207,7 @@ class AutoDrafter:
         self._questions = questions
         self._collect = collect
         self._usage = usage
+        self._groups = groups
         self._collect_error = ""
         self._failures = 0
         self._wake = threading.Event()
@@ -244,7 +247,9 @@ class AutoDrafter:
                 self._wake.wait(POLL_SECONDS)
 
     def _wanted(self, job: dict) -> bool:
-        """关掉某个开关后，队列里剩下的同类任务不再处理。"""
+        """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
+        if self._groups and job["group_id"] not in self._groups:
+            return False
         return self._collect is not None if is_scheduled(job) else self._questions
 
     def _collect_due(self) -> None:

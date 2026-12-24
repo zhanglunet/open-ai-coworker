@@ -648,7 +648,7 @@ def _auto_drafter(
         queue, store.coworker, store.drafts, store.audit, generate,
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
-        alert, questions, collect if schedule else None, usage,
+        alert, questions, collect if schedule else None, usage, only,
     )
 
 
