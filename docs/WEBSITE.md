@@ -33,6 +33,8 @@ Cloudflare 的密钥。自定义域名在项目设置里添加。
 
 - 页面是 `site/index.html`，样式是 `site/style.css`；`site/_headers`
   设置安全响应头，其中的内容安全策略禁止内联脚本、内联样式和外部资源。
+- 架构图是 `site/architecture.svg`，README 和网站共用；手机上显示竖排的
+  `site/architecture-narrow.svg`。功能状态变化时，两张图要一起改。
 - 能力状态以 README 为准，两边一起改；未验证的功能要写明未验证。
 - 发新版本时，同步更新页面里的版本号。`tests/test_site.py` 会检查版本号、
   站内引用和指向本仓库文件的链接。

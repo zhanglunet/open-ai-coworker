@@ -41,6 +41,7 @@ figcaption{margin-top:30px;font-size:14px;text-align:right}
 .flow li:not(.human)+li:not(.human){border-left:1px solid var(--line)}
 .flow p{margin-top:8px;color:var(--soft);font-size:16px}
 .flow .human{background:#c81e26;color:#fff;border-color:#c81e26}.flow .human p{color:#fff}
+.arch{margin-top:28px}.arch a,.arch img{display:block}.arch img{width:100%;height:auto;background:#fff}.arch figcaption{margin-top:12px;text-align:left}
 .split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(28px,5vw,72px);align-items:start}
 .log{list-style:none;padding:0;border-top:1px solid #ffffff59}
 .log li{display:grid;grid-template-columns:6em minmax(0,1fr) auto;gap:4px 16px;align-items:baseline;padding-block:12px;border-bottom:1px solid #ffffff59}
@@ -57,5 +58,6 @@ footer.band{padding-block:36px}
 .foot{display:flex;flex-wrap:wrap;gap:20px 48px;justify-content:space-between}
 .foot ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:4px 24px}.foot a{display:inline-block;padding-block:8px}
 .lost{min-height:100vh}.lost p{margin-top:16px}
+@media(max-width:700px){.arch img{max-width:460px;margin-inline:auto}}
 @media(max-width:860px){.hero,.split,.status{grid-template-columns:minmax(0,1fr)}.flow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 @media(max-width:560px){body{font-size:16px}.brand{flex-basis:100%}nav{gap:0 20px}.flow{grid-template-columns:minmax(0,1fr)}.flow li{border-top:0!important;border-left:0!important}.flow li:first-child{border-top:2px solid var(--ink)!important}.log li{grid-template-columns:6em minmax(0,1fr)}.log code{grid-column:2}.form{box-shadow:8px 9px 0 #0c3767}dt,dd{padding:6px 7px;font-size:14px}dl div{grid-template-columns:4.9em minmax(0,1fr)}}

@@ -17,6 +17,7 @@
   <nav aria-label="主导航">
     <a class="brand" href="/">Open AI Coworker</a>
     <a href="#flow">怎么工作</a>
+    <a href="#architecture">架构</a>
     <a href="#status">完成情况</a>
     <a href="#start">试用</a>
     <a href="https://github.com/zhanglunet/open-ai-coworker">GitHub</a>
@@ -87,6 +88,20 @@
       <li><b>小同</b><span>起草回复，等待批准</span><code>draft.add</code></li>
     </ul>
   </div>
+</section>
+
+<section class="band pale" id="architecture">
+  <h2>系统架构</h2>
+  <p class="lead">它跑在你自己的服务器上。飞书、模型服务和任务网都在外面，写好的回复要过人工批准这一关才能发回群里。</p>
+  <figure class="arch">
+    <a href="/architecture.svg">
+      <picture>
+        <source media="(max-width: 700px)" srcset="/architecture-narrow.svg" width="400" height="1306">
+        <img src="/architecture.svg" width="1120" height="850" alt="系统架构图：群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里；任务网的写操作任务也先进草稿队列；档案、权限、团队记忆、审计与用量为各步共用。">
+      </picture>
+    </a>
+    <figcaption>红色虚线的部分还没有在真实环境里验证过，飞书卡片审批也一样。</figcaption>
+  </figure>
 </section>
 
 <section class="band" id="status">
