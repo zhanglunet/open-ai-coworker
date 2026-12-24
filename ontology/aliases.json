@@ -1,1 +1,17 @@
-{"aliases":{"Example Person (old spelling)":"urn:onto:core:Person:example-001"},"code_tables":{"memory_kind":{"fact":"fact","rule":"rule","skill":"skill"}},"notes":"Fictional example only. Real alias/identity tables live in the private overlay."}
+{
+  "aliases": {
+    "Example Person": "urn:onto:core:Person:example-001",
+    "Example Person (old spelling)": "urn:onto:core:Person:example-001",
+    "E. Person": "urn:onto:core:Person:example-001",
+    "example.person@example.com": "urn:onto:core:Person:example-001",
+    "Example Project": "urn:onto:core:Project:example-001"
+  },
+  "code_tables": {
+    "memory_kind": {
+      "fact": "fact",
+      "rule": "rule",
+      "skill": "skill"
+    }
+  },
+  "notes": "Fictional examples only: multiple spellings (full name, abbreviation, email) resolve to one stable ID. Real alias/identity tables live in the private overlay; unresolved references keep their raw text and are flagged, never guessed."
+}

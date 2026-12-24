@@ -3,10 +3,19 @@
 条目 kind: rule（被纠正的规则）/ skill（验证过的方法）/ fact（事实）。
 纠正时旧条目标记 superseded 并保留，不删除——记忆要可追溯、可回滚。
 source_group 记录来源群；未标注的条目视为全组通用，不受敏感群隔离。
+
+本体关联（联邦本体试点，见 docs/ontology-pilot.md 与 ontology/model.json）：
+条目可带 about_person / about_project，存稳定编号
+（urn:onto:<namespace>:Person:<id> / urn:onto:<namespace>:Project:<id>），
+不存人名/项目名。写入时可给原文引用（about_person_ref /
+about_project_ref，如全名、缩写、邮箱），经别名表解析为编号；
+解析不了保留原文并标记 *_unresolved=True，绝不静默猜测、绝不丢弃。
+旧条目没有这些字段视为未关联，向后兼容。
 """
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -16,10 +25,82 @@ from .storage import file_lock, write_json
 
 KINDS = ("rule", "skill", "fact")
 
+_URN_RE = re.compile(r"^urn:onto:[a-z0-9][a-z0-9-]*:(Person|Project):[A-Za-z0-9][A-Za-z0-9._-]*$")
+_MEMORY_URN_PREFIX = "urn:onto:coworker:MemoryEntry:"
+
+# 本体关联字段的缺省值：旧条目缺字段 = 未关联
+_LINK_DEFAULTS = {
+    "about_person": None,
+    "about_project": None,
+    "about_person_ref": None,
+    "about_project_ref": None,
+    "about_person_unresolved": False,
+    "about_project_unresolved": False,
+}
+
+
+def validate_link_urn(urn: str, entity: str) -> str:
+    """校验 about_person/about_project 编号格式，entity 为 Person/Project。"""
+    urn = (urn or "").strip()
+    match = _URN_RE.match(urn)
+    if match is None or match.group(1) != entity:
+        raise ValueError(
+            f"about_{entity.lower()} 必须是稳定编号 "
+            f"urn:onto:<namespace>:{entity}:<id>，收到 {urn!r}"
+        )
+    return urn
+
+
+def entry_urn(entry: dict) -> str:
+    """条目的本体编号。"""
+    return f"{_MEMORY_URN_PREFIX}{entry['id']}"
+
+
+class AliasResolver:
+    """别名表：把全名/缩写/邮箱等写法解析到规范编号。
+
+    格式与 ontology/aliases.json 一致：{"aliases": {写法: 编号}}。
+    匹配做 trim + 大小写不敏感；解析不了返回 None，由调用方保留原文
+    并标记未解析——这里绝不猜测。真实别名表在部署的私有覆盖层，
+    仓内只有虚构示例。
+    """
+
+    def __init__(self, aliases: dict | None = None):
+        self._aliases: dict[str, str] = {}
+        for alias, urn in (aliases or {}).items():
+            entity = "Person" if ":Person:" in urn else "Project"
+            self._aliases[self._key(alias)] = validate_link_urn(urn, entity)
+
+    @staticmethod
+    def _key(text: str) -> str:
+        return " ".join((text or "").strip().lower().split())
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> "AliasResolver":
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return cls(data.get("aliases", {}))
+
+    def resolve(self, ref: str | None, entity: str) -> str | None:
+        if not ref or not ref.strip():
+            return None
+        urn = self._aliases.get(self._key(ref))
+        if urn is None or f":{entity}:" not in urn:
+            return None
+        return urn
+
 
 class MemoryStore:
-    def __init__(self, path: str | Path):
+    def __init__(
+        self,
+        path: str | Path,
+        aliases: dict | None = None,
+        alias_file: str | Path | None = None,
+    ):
         self.path = Path(path)
+        if alias_file is not None and Path(alias_file).exists():
+            self.resolver = AliasResolver.from_file(alias_file)
+        else:
+            self.resolver = AliasResolver(aliases)
         self._load()  # 尽早发现文件格式错误；不缓存，读写都用局部快照
 
     def _load(self) -> list[dict]:
@@ -33,6 +114,40 @@ class MemoryStore:
     def _save(self, entries: list[dict]) -> None:
         write_json(self.path, entries)
 
+    @staticmethod
+    def _with_defaults(entry: dict) -> dict:
+        """补齐本体关联字段缺省值（旧条目兼容），不改动原 dict。"""
+        result = dict(_LINK_DEFAULTS)
+        result.update(entry)
+        return result
+
+    def _resolve_link(
+        self,
+        entity: str,
+        urn: str | None,
+        ref: str | None,
+        old: dict | None,
+    ) -> tuple[str | None, str | None, bool]:
+        """定版一条关联：显式编号 > 原文引用经别名表解析 > 继承旧条目。
+
+        返回 (编号, 原文引用, 是否未解析)。给了原文但解析不了时
+        编号为 None、原文保留、未解析标记 True。
+        """
+        field = f"about_{entity.lower()}"
+        ref = (ref or "").strip() or None
+        if urn is not None:
+            return validate_link_urn(urn, entity), ref, False
+        if ref is not None:
+            resolved = self.resolver.resolve(ref, entity)
+            return resolved, ref, resolved is None
+        if old is not None:
+            return (
+                old.get(field),
+                old.get(f"{field}_ref"),
+                bool(old.get(f"{field}_unresolved", False)),
+            )
+        return None, None, False
+
     def add(
         self,
         kind: str,
@@ -40,8 +155,13 @@ class MemoryStore:
         source: str,
         supersedes: str | None = None,
         source_group: str | None = None,
+        about_person: str | None = None,
+        about_project: str | None = None,
+        about_person_ref: str | None = None,
+        about_project_ref: str | None = None,
     ) -> dict:
-        """新增条目。替代旧条目时沿用其来源群，不允许改挂到别的群。"""
+        """新增条目。替代旧条目时沿用其来源群，不允许改挂到别的群；
+        本体关联未显式给出时继承旧条目，给了则改挂。"""
         if kind not in KINDS:
             raise ValueError(f"kind 必须是 {KINDS} 之一，收到 {kind}")
         if not content.strip():
@@ -63,6 +183,12 @@ class MemoryStore:
                     if source_group not in (None, old_group):
                         raise ValueError(f"条目 {supersedes} 来自群 {old_group}，纠正时不能改来源群")
                     source_group = old_group
+            person_urn, person_ref, person_unresolved = self._resolve_link(
+                "Person", about_person, about_person_ref, old
+            )
+            project_urn, project_ref, project_unresolved = self._resolve_link(
+                "Project", about_project, about_project_ref, old
+            )
             entry = {
                 "id": uuid.uuid4().hex[:12],
                 "kind": kind,
@@ -74,6 +200,12 @@ class MemoryStore:
                 "status": "active",
                 "supersedes": supersedes,
                 "superseded_by": None,
+                "about_person": person_urn,
+                "about_project": project_urn,
+                "about_person_ref": person_ref,
+                "about_project_ref": project_ref,
+                "about_person_unresolved": person_unresolved,
+                "about_project_unresolved": project_unresolved,
             }
             if old is not None:
                 old["status"] = "superseded"
@@ -82,11 +214,30 @@ class MemoryStore:
             self._save(entries)
             return entry
 
-    def correct(self, entry_id: str, new_content: str, source: str) -> dict:
-        """纠正一条记忆：新增新版本，旧条目标记 superseded。"""
+    def correct(
+        self,
+        entry_id: str,
+        new_content: str,
+        source: str,
+        about_person: str | None = None,
+        about_project: str | None = None,
+        about_person_ref: str | None = None,
+        about_project_ref: str | None = None,
+    ) -> dict:
+        """纠正一条记忆：新增新版本，旧条目标记 superseded。
+        本体关联不传则继承旧条目，传了则改挂。"""
         entries = self._load()
         old = self._find(entries, entry_id)
-        return self.add(old["kind"], new_content, source, supersedes=entry_id)
+        return self.add(
+            old["kind"],
+            new_content,
+            source,
+            supersedes=entry_id,
+            about_person=about_person,
+            about_project=about_project,
+            about_person_ref=about_person_ref,
+            about_project_ref=about_project_ref,
+        )
 
     @staticmethod
     def _find(entries: list[dict], entry_id: str) -> dict:
@@ -103,7 +254,7 @@ class MemoryStore:
                 continue
             if not include_superseded and entry["status"] != "active":
                 continue
-            result.append(dict(entry))
+            result.append(self._with_defaults(entry))
         return result
 
     def list_for_group(
@@ -119,3 +270,84 @@ class MemoryStore:
             if entry.get("source_group") is None
             or policy.can_use_memory_across_groups(entry["source_group"], group_id).allowed
         ]
+
+    def recall(
+        self,
+        about_person: str | None = None,
+        about_project: str | None = None,
+        kind: str | None = None,
+        include_superseded: bool = False,
+        for_group: str | None = None,
+        policy: PermissionPolicy | None = None,
+    ) -> dict:
+        """按人/按项目查记忆（本体探针的真实代码路径）。
+
+        默认只报 active；include_superseded=True 才含历史。
+        给了 for_group+policy 时，敏感群来源、不能跨群使用的条目
+        只计 withheld_count、不露内容（与 list_for_group 同一隔离规则）。
+        返回 {"entries": [...], "withheld_count": int}。
+        """
+        if about_person is not None:
+            about_person = validate_link_urn(about_person, "Person")
+        if about_project is not None:
+            about_project = validate_link_urn(about_project, "Project")
+        if about_person is None and about_project is None:
+            raise ValueError("recall 至少要给 about_person 或 about_project 之一")
+        entries: list[dict] = []
+        withheld = 0
+        for entry in self.list(kind=kind, include_superseded=include_superseded):
+            if about_person is not None and entry["about_person"] != about_person:
+                continue
+            if about_project is not None and entry["about_project"] != about_project:
+                continue
+            source_group = entry.get("source_group")
+            if (
+                for_group is not None
+                and policy is not None
+                and source_group is not None
+                and not policy.can_use_memory_across_groups(source_group, for_group).allowed
+            ):
+                withheld += 1
+                continue
+            entries.append(entry)
+        return {"entries": entries, "withheld_count": withheld}
+
+    def history(self, entry_id: str) -> list[dict]:
+        """纠正链：从最旧到最新，含全部版本，什么都不删。
+
+        entry_id 可为条目 id 或本体编号 urn:onto:coworker:MemoryEntry:<id>。
+        """
+        if entry_id.startswith(_MEMORY_URN_PREFIX):
+            entry_id = entry_id[len(_MEMORY_URN_PREFIX):]
+        entries = self._load()
+        by_id = {entry["id"]: entry for entry in entries}
+        current = self._find(entries, entry_id)
+        while current.get("supersedes") in by_id:
+            current = by_id[current["supersedes"]]
+        chain = []
+        seen = set()
+        while current is not None and current["id"] not in seen:
+            seen.add(current["id"])
+            chain.append(self._with_defaults(current))
+            nxt = current.get("superseded_by")
+            current = by_id.get(nxt) if nxt else None
+        return chain
+
+    def link_rate(self) -> dict:
+        """关联率（验收线 1）：按关系报 linked/should_link 与分母。
+
+        should_link = active 条目中给了编号或原文引用的条数；
+        linked = 其中已解析到编号的条数。未解析的不算 linked，
+        但留在分母里，不藏。
+        """
+        result = {}
+        active = self.list()
+        for field in ("about_person", "about_project"):
+            should = [e for e in active if e[field] or e[f"{field}_ref"]]
+            linked = [e for e in should if e[field]]
+            result[field] = {
+                "linked": len(linked),
+                "should_link": len(should),
+                "rate": (len(linked) / len(should)) if should else None,
+            }
+        return result

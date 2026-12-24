@@ -82,7 +82,8 @@ class Store:
         self.dir = Path(data_dir)
         self.audit = AuditLog(self.dir / "audit.jsonl")
         self.coworker = CoworkerStore(self.dir / "coworker.json", self.audit)
-        self.memory = MemoryStore(self.dir / "memory.json")
+        self.memory = MemoryStore(self.dir / "memory.json",
+                                  alias_file=Path("ontology/aliases.json"))
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
         self.task_state = TaskStateStore(self.dir / "tasknet.json")
@@ -231,9 +232,14 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
             return 1
     if args.memory_action == "add":
         try:
-            entry = store.memory.add(args.kind, args.content, args.source,
-                                     supersedes=args.supersedes,
-                                     source_group=args.group)
+            entry = store.memory.add(
+                args.kind, args.content, args.source,
+                supersedes=args.supersedes, source_group=args.group,
+                about_person=args.about_person if (args.about_person or "").startswith("urn:") else None,
+                about_project=args.about_project if (args.about_project or "").startswith("urn:") else None,
+                about_person_ref=None if (args.about_person or "").startswith("urn:") else args.about_person,
+                about_project_ref=None if (args.about_project or "").startswith("urn:") else args.about_project,
+            )
         except (ValueError, KeyError) as exc:
             print(f"记忆写入失败：{exc}", file=sys.stderr)
             return 1
@@ -241,10 +247,34 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
                            f"kind={entry['kind']} version={entry['version']} "
                            f"group={entry['source_group'] or '-'}")
         print(f"已记入团队记忆 [{entry['id']}] {entry['kind']} v{entry['version']}：{entry['content']}")
+        for field in ("about_person", "about_project"):
+            if entry[field]:
+                print(f"  {field} -> {entry[field]}")
+            elif entry[f"{field}_unresolved"]:
+                print(f"  {field} 原文引用「{entry[field + '_ref']}」未解析到编号，已保留原文待补别名表")
         if entry["source_group"] is None:
             print("未标注来源群，视为全组通用，启用模型后也可能发给模型服务；若来自某个群（尤其敏感群）请用 --group 标注")
         return 0
-    if policy is not None:
+    if args.history:
+        try:
+            entries = store.memory.history(args.history)
+        except KeyError as exc:
+            print(f"记忆查询失败：{exc}", file=sys.stderr)
+            return 1
+    elif args.about_person or args.about_project:
+        try:
+            result = store.memory.recall(
+                about_person=args.about_person, about_project=args.about_project,
+                kind=args.kind, include_superseded=args.all,
+                for_group=args.group, policy=policy,
+            )
+        except ValueError as exc:
+            print(f"记忆查询失败：{exc}", file=sys.stderr)
+            return 1
+        entries = result["entries"]
+        if result["withheld_count"]:
+            print(f"（另有 {result['withheld_count']} 条敏感群来源记忆不能跨群使用，只报数量不露内容）")
+    elif policy is not None:
         if args.all:
             print("--group 只列可用的有效记忆，不能与 --all 同用", file=sys.stderr)
             return 1
@@ -755,10 +785,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--supersedes", default=None, help="被替代的旧条目 ID")
     p_mem_add.add_argument("--group", default=None,
                            help="来源群 ID（敏感群的记忆不跨群使用）；不填视为全组通用")
+    p_mem_add.add_argument("--about-person", default=None,
+                           help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经 ontology/aliases.json 解析，解析不了保留原文并标记未解析）")
+    p_mem_add.add_argument("--about-project", default=None,
+                           help="关联的项目：稳定编号 urn:onto:<ns>:Project:<id>，或原文写法（同 --about-person）")
     p_mem_list = mem_sub.add_parser("list")
     p_mem_list.add_argument("--kind", choices=list(KINDS), default=None)
     p_mem_list.add_argument("--all", action="store_true", help="含已被替代条目")
     p_mem_list.add_argument("--group", default=None, help="只列可在该群使用的记忆")
+    p_mem_list.add_argument("--about-person", default=None, help="只列关联到该人的记忆（稳定编号）")
+    p_mem_list.add_argument("--about-project", default=None, help="只列关联到该项目的记忆（稳定编号）")
+    p_mem_list.add_argument("--history", default=None, help="看某条记忆的纠正链（条目 ID 或 urn:onto:coworker:MemoryEntry:<id>）")
     p_memory.set_defaults(func=cmd_memory)
 
     p_draft = sub.add_parser("draft", help="回复草稿队列（人工确认后才 sendable）")

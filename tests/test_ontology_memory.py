@@ -1,0 +1,181 @@
+"""unittest：记忆本体字段真接入（about_person/about_project、别名归一、
+recall 敏感群只报数量、纠正链、三条探针真实代码路径）。
+
+示例全部虚构：Example Person / Example Project，编号 example-001。
+"""
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from open_ai_coworker import CoworkerProfile, MemoryStore, PermissionPolicy, entry_urn  # noqa: E402
+from open_ai_coworker.memory import AliasResolver  # noqa: E402
+
+PERSON = "urn:onto:core:Person:example-001"
+PROJECT = "urn:onto:core:Project:example-001"
+ALIASES = {
+    "Example Person": PERSON,
+    "E. Person": PERSON,
+    "example.person@example.com": PERSON,
+    "Example Project": PROJECT,
+}
+
+
+def make_policy() -> PermissionPolicy:
+    return PermissionPolicy(
+        CoworkerProfile(
+            name="小同",
+            department="产品部",
+            supervisor="王经理",
+            collaborators=["李小明"],
+            scopes=["read:group", "draft:reply"],
+            group_allowlist=["g1", "g-secret"],
+            sensitive_groups=["g-secret"],
+        )
+    )
+
+
+class OntologyMemoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "memory.json"
+        self.store = MemoryStore(self.path, aliases=ALIASES)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_link_fields_roundtrip(self):
+        entry = self.store.add(
+            "fact", "负责示例项目排期", source="群公告",
+            about_person=PERSON, about_project=PROJECT,
+        )
+        reloaded = MemoryStore(self.path).list()
+        self.assertEqual(reloaded[0]["about_person"], PERSON)
+        self.assertEqual(reloaded[0]["about_project"], PROJECT)
+        self.assertEqual(entry_urn(entry), f"urn:onto:coworker:MemoryEntry:{entry['id']}")
+
+    def test_invalid_urn_rejected(self):
+        with self.assertRaises(ValueError):
+            self.store.add("fact", "x", source="s", about_person="Example Person")
+        with self.assertRaises(ValueError):
+            self.store.add("fact", "x", source="s", about_person=PROJECT)
+
+    def test_old_entries_without_link_fields_compatible(self):
+        old = [{
+            "id": "abc123", "kind": "rule", "content": "旧规则", "source": "王经理",
+            "source_group": None, "created_at": "2026-01-01T00:00:00Z",
+            "version": 1, "status": "active", "supersedes": None, "superseded_by": None,
+        }]
+        self.path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        entries = MemoryStore(self.path).list()
+        self.assertEqual(len(entries), 1)
+        self.assertIsNone(entries[0]["about_person"])
+        self.assertFalse(entries[0]["about_person_unresolved"])
+        # 旧条目可被纠正并补挂关联，不丢数据
+        store = MemoryStore(self.path, aliases=ALIASES)
+        new = store.correct("abc123", "新规则", source="王经理", about_person_ref="Example Person")
+        self.assertEqual(new["about_person"], PERSON)
+        self.assertEqual(len(store.list(include_superseded=True)), 2)
+
+    def test_alias_spellings_resolve_to_same_urn(self):
+        for ref in ("Example Person", "e. person", "EXAMPLE.PERSON@example.com"):
+            entry = self.store.add("fact", f"写法 {ref}", source="s", about_person_ref=ref)
+            self.assertEqual(entry["about_person"], PERSON)
+            self.assertEqual(entry["about_person_ref"], ref)
+            self.assertFalse(entry["about_person_unresolved"])
+
+    def test_unresolved_ref_kept_and_flagged_not_dropped(self):
+        entry = self.store.add("fact", "某位同事的偏好", source="s",
+                               about_person_ref="Unknown Colleague")
+        self.assertIsNone(entry["about_person"])
+        self.assertEqual(entry["about_person_ref"], "Unknown Colleague")
+        self.assertTrue(entry["about_person_unresolved"])
+        rate = self.store.link_rate()["about_person"]
+        self.assertEqual(rate, {"linked": 0, "should_link": 1, "rate": 0.0})
+
+    def test_alias_resolver_entity_mismatch(self):
+        resolver = AliasResolver(ALIASES)
+        self.assertEqual(resolver.resolve("Example Project", "Project"), PROJECT)
+        self.assertIsNone(resolver.resolve("Example Project", "Person"))
+
+    def test_correct_inherits_or_relinks(self):
+        old = self.store.add("rule", "周报周五交", source="s", about_person=PERSON)
+        inherited = self.store.correct(old["id"], "周报周四交", source="s")
+        self.assertEqual(inherited["about_person"], PERSON)
+        relinked = self.store.correct(inherited["id"], "周报周四 17 点交", source="s",
+                                      about_project_ref="Example Project")
+        self.assertEqual(relinked["about_person"], PERSON)
+        self.assertEqual(relinked["about_project"], PROJECT)
+
+    def test_recall_by_person_and_project_active_only(self):
+        self.store.add("fact", "关于人的事实", source="s", about_person=PERSON)
+        old = self.store.add("rule", "旧规则", source="s", about_person=PERSON)
+        self.store.correct(old["id"], "新规则", source="s")
+        self.store.add("fact", "关于项目的事实", source="s", about_project=PROJECT)
+        by_person = self.store.recall(about_person=PERSON)
+        self.assertEqual(
+            sorted(e["content"] for e in by_person["entries"]),
+            ["关于人的事实", "新规则"],
+        )
+        self.assertEqual(by_person["withheld_count"], 0)
+        with_history = self.store.recall(about_person=PERSON, include_superseded=True)
+        self.assertEqual(len(with_history["entries"]), 3)
+        by_project = self.store.recall(about_project=PROJECT)
+        self.assertEqual([e["content"] for e in by_project["entries"]], ["关于项目的事实"])
+
+    def test_recall_sensitive_group_withheld_count_only(self):
+        self.store.add("fact", "敏感群里的项目事实", source="s",
+                       about_project=PROJECT, source_group="g-secret")
+        self.store.add("fact", "普通群的项目事实", source="s",
+                       about_project=PROJECT, source_group="g1")
+        result = self.store.recall(about_project=PROJECT,
+                                   for_group="g1", policy=make_policy())
+        self.assertEqual([e["content"] for e in result["entries"]], ["普通群的项目事实"])
+        self.assertEqual(result["withheld_count"], 1)
+        # 同群查询不扣留
+        same = self.store.recall(about_project=PROJECT,
+                                 for_group="g-secret", policy=make_policy())
+        self.assertEqual(same["withheld_count"], 1)  # g1 来源也不能进敏感群
+        self.assertEqual([e["content"] for e in same["entries"]], ["敏感群里的项目事实"])
+
+    def test_history_chain_oldest_to_newest(self):
+        v1 = self.store.add("rule", "v1", source="s", about_person=PERSON)
+        v2 = self.store.correct(v1["id"], "v2", source="s")
+        v3 = self.store.correct(v2["id"], "v3", source="s")
+        chain = self.store.history(entry_urn(v2))
+        self.assertEqual([e["id"] for e in chain], [v1["id"], v2["id"], v3["id"]])
+        self.assertEqual([e["version"] for e in chain], [1, 2, 3])
+        self.assertEqual(chain[0]["status"], "superseded")
+        self.assertEqual(chain[-1]["status"], "active")
+
+    def test_three_probes_real_code_path(self):
+        """ontology/probes.json 三问，全部走真实代码路径。"""
+        # 探针 1：某人 active 记忆，superseded 除非要历史否则不出现
+        self.store.add("fact", "探针事实", source="群公告", about_person=PERSON)
+        old = self.store.add("rule", "探针旧规则", source="王经理", about_person=PERSON)
+        new = self.store.correct(old["id"], "探针新规则", source="王经理纠正")
+        probe1 = self.store.recall(about_person=PERSON)
+        contents = [e["content"] for e in probe1["entries"]]
+        self.assertIn("探针事实", contents)
+        self.assertIn("探针新规则", contents)
+        self.assertNotIn("探针旧规则", contents)
+        self.assertTrue(all(e["status"] == "active" for e in probe1["entries"]))
+
+        # 探针 2：项目记忆中敏感群来源对其他群只报数量不露内容
+        self.store.add("fact", "敏感来源", source="s",
+                       about_project=PROJECT, source_group="g-secret")
+        probe2 = self.store.recall(about_project=PROJECT,
+                                   for_group="g1", policy=make_policy())
+        self.assertEqual(probe2["withheld_count"], 1)
+        self.assertNotIn("敏感来源", [e["content"] for e in probe2["entries"]])
+
+        # 探针 3：纠正链完整、版本齐、什么都不删
+        probe3 = self.store.history(f"urn:onto:coworker:MemoryEntry:{new['id']}")
+        self.assertEqual([e["content"] for e in probe3], ["探针旧规则", "探针新规则"])
+
+
+if __name__ == "__main__":
+    unittest.main()

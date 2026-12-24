@@ -7,7 +7,7 @@ from .drafts import DraftQueue, send_draft
 from .feishu import FeishuAdapter, FeishuConfigError, FeishuError
 from .im import IMAdapter, InboundMessage
 from .inbox import Inbox
-from .memory import MemoryStore
+from .memory import AliasResolver, MemoryStore, entry_urn
 from .model import ModelClient, ModelConfigError, ModelError
 from .onboarding import InvalidTransition, Onboarding
 from .people import PeopleStore
@@ -30,6 +30,7 @@ from .tasknet import (
 __version__ = "0.3.0"
 
 __all__ = [
+    "AliasResolver",
     "Approvals",
     "AuditLog",
     "CoworkerProfile",
@@ -61,6 +62,7 @@ __all__ = [
     "TasknetConfigError",
     "TasknetError",
     "authorize_group_action",
+    "entry_urn",
     "send_draft",
     "transport_from_config",
     "__version__",
