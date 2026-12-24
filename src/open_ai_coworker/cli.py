@@ -261,6 +261,15 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
         except KeyError as exc:
             print(f"记忆查询失败：{exc}", file=sys.stderr)
             return 1
+        if policy is not None:
+            visible = [
+                e for e in entries
+                if e.get("source_group") is None
+                or policy.can_use_memory_across_groups(e["source_group"], args.group).allowed
+            ]
+            if len(visible) < len(entries):
+                print(f"（另有 {len(entries) - len(visible)} 条敏感群来源记忆不能跨群使用，只报数量不露内容）")
+            entries = visible
     elif args.about_person or args.about_project:
         try:
             result = store.memory.recall(
