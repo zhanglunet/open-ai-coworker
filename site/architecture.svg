@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 850" width="1120" height="850" role="img" aria-labelledby="t d" font-family="'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei','Noto Sans CJK SC','Noto Sans SC',sans-serif" font-size="15" fill="#10233b">
   <title id="t">Open AI Coworker 系统架构图</title>
-  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书、模型和任务网相关部分未经真实环境验证；其他 IM、业务系统连接器、主动工作和成本归集还没有做。</desc>
+  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书、模型和任务网相关部分未经真实环境验证；其他 IM、业务系统连接器、催办与巡检、成本归集还没有做。</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#10233b"/></marker>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c81e26"/></marker>
@@ -46,8 +46,8 @@
   <text x="370.0" y="193" font-size="14" fill="#46586d" text-anchor="middle">加密回调可选</text>
   <rect x="635" y="115" width="210" height="100" rx="4" fill="#fff" stroke="#c81e26" stroke-width="2" stroke-dasharray="7 5"/>
   <text x="740.0" y="150" font-size="18" font-weight="700" text-anchor="middle">自动起草</text>
-  <text x="740.0" y="173" font-size="14" fill="#46586d" text-anchor="middle">默认关闭，须先授权</text>
-  <text x="740.0" y="193" font-size="14" fill="#46586d" text-anchor="middle">每日与每群限额</text>
+  <text x="740.0" y="173" font-size="14" fill="#46586d" text-anchor="middle">被 @ 或定时触发</text>
+  <text x="740.0" y="193" font-size="14" fill="#46586d" text-anchor="middle">默认关闭，须授权，有限额</text>
   <rect x="635" y="300" width="210" height="100" rx="4" fill="#eaf3fc" stroke="#1c64b4" stroke-width="2"/>
   <text x="740.0" y="345.5" font-size="18" font-weight="700" text-anchor="middle">草稿队列</text>
   <text x="740.0" y="368.5" font-size="14" fill="#46586d" text-anchor="middle">AI 只能写草稿</text>
@@ -111,8 +111,8 @@
   <text x="561.5" y="782.5" font-size="18" font-weight="700" text-anchor="middle">业务系统连接器</text>
   <text x="561.5" y="805.5" font-size="14" fill="#46586d" text-anchor="middle">MCP</text>
   <rect x="674" y="752" width="209" height="70" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
-  <text x="778.5" y="782.5" font-size="18" font-weight="700" text-anchor="middle">主动工作</text>
-  <text x="778.5" y="805.5" font-size="14" fill="#46586d" text-anchor="middle">晨报、催办、巡检</text>
+  <text x="778.5" y="782.5" font-size="18" font-weight="700" text-anchor="middle">催办与巡检</text>
+  <text x="778.5" y="805.5" font-size="14" fill="#46586d" text-anchor="middle">主动跟进进度、发现问题</text>
   <rect x="891" y="752" width="209" height="70" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
   <text x="995.5" y="782.5" font-size="18" font-weight="700" text-anchor="middle">成本归集</text>
   <text x="995.5" y="805.5" font-size="14" fill="#46586d" text-anchor="middle">点数额度、部门成本</text>
