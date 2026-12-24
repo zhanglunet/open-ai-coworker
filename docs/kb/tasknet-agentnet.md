@@ -25,6 +25,7 @@
 ### 需求文档（生成）
 
 - [`docs/TASKNET-AGENTNET.md`](../../docs/TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）
+- [`docs/DEPLOYMENT-MODES.md`](../../docs/DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（设计，未实现）
 - [`docs/agent-card.example.json`](../../docs/agent-card.example.json) — docs/agent-card.example.json
 
 ### 对应测试（生成）
@@ -36,6 +37,7 @@
 改本需求前只需读：
 
 - `docs/TASKNET-AGENTNET.md`
+- `docs/DEPLOYMENT-MODES.md`
 - `docs/agent-card.example.json`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/drafts.py`

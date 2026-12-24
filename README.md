@@ -43,7 +43,7 @@
 
 草稿队列贯穿各层：AI 只起草回复，人工 approve 后标记 `sendable`，再经 `feishu send-draft` 发出并标记 `sent`（在飞书卡片上批准则自动发送）；未批准的一律发不出去。
 
-与任务派单/验收系统（任务网）及智能体目录（AgentNet）的结合是架构设计、**尚未接通**：公网实例以出站领单方式接任务，内网不开放入站，见 [docs/TASKNET-AGENTNET.md](docs/TASKNET-AGENTNET.md)。
+与任务派单/验收系统（任务网）及智能体目录（AgentNet）的结合是架构设计、**尚未接通**：公网实例以出站领单方式接任务，内网不开放入站，见 [docs/TASKNET-AGENTNET.md](docs/TASKNET-AGENTNET.md)。公网与组织内网用同一套代码、两种部署模式（不 fork 内网版），设计见 [docs/DEPLOYMENT-MODES.md](docs/DEPLOYMENT-MODES.md)。
 
 ## 技能层：引用 Superpowers 与 livepowers
 
