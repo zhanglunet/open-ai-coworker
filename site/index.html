@@ -26,7 +26,7 @@
     <div>
       <h1>开源 AI 同事，先入职再干活</h1>
       <p class="lead">给团队里的智能体建一份档案：叫什么、归哪个部门、谁是上级、能进哪些群。两道审批通过后它才能工作，它写的回复由人批准后才会发出。</p>
-      <p class="actions"><a class="btn" href="#start">在本机试用</a><a href="https://github.com/zhanglunet/open-ai-coworker/releases/tag/v0.5.0">查看 v0.5.0 发布说明</a></p>
+      <p class="actions"><a class="btn" href="#start">在本机试用</a><a href="https://github.com/zhanglunet/open-ai-coworker/releases/tag/v0.6.0">查看 v0.6.0 发布说明</a></p>
       <p class="notice"><strong>早期试用版。</strong>飞书和模型接入还没有在真实环境里验证过，正式使用前请先完成<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">真机验收清单</a>。</p>
     </div>
     <figure>
@@ -123,6 +123,9 @@
         <li>飞书加密回调，默认不启用</li>
         <li>被 @ 后或到点时（如晨报）调用模型自动起草，默认关闭</li>
         <li>在群里 @ 它说「记住……」，上级批准后写入团队记忆，默认关闭</li>
+        <li>标出有外部人员的群，起草时只用该群自己的记忆</li>
+        <li>直属上级随时修改它的做事方式，不用重新入职审批</li>
+        <li>换上级或部门时一条命令交接，记忆和授权都保留</li>
         <li>模型用量快到每日上限时，私聊提醒直属上级</li>
         <li>任务网领单，只用自带的模拟服务端测过</li>
       </ul>
@@ -147,7 +150,7 @@
       <p>跑完后，小同会从草稿状态变为在职，最后一条命令会列出全过程的审计记录。数据存在当前目录的 <code>.coworker/</code> 里，删掉即可重来。</p>
       <p>要接飞书，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">飞书接入说明</a>；要接模型，任何兼容 OpenAI 接口的服务都可以配置，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/MODEL-DESIGN.md">模型接入说明</a>。</p>
     </div>
-    <div class="code"><pre tabindex="0"><code>git clone --branch v0.5.0 \
+    <div class="code"><pre tabindex="0"><code>git clone --branch v0.6.0 \
   https://github.com/zhanglunet/open-ai-coworker.git
 cd open-ai-coworker
 export PYTHONPATH=src
