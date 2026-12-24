@@ -4,7 +4,8 @@
 发布配置是仓库根目录的 `wrangler.jsonc`。Cloudflare 连接本仓库后，
 `main` 有新提交就会自动重新发布。
 
-**首次连接须由 Cloudflare 账号持有人在网页上完成；完成之前网站没有上线。**
+网站已于 2026-12-24 上线：<https://open-ai-coworker.zhanglu-net.workers.dev/>。下面的首次连接步骤
+已经做过，换 Cloudflare 账号或另行部署时才需要再做。
 
 ## 首次连接
 
