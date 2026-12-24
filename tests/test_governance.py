@@ -276,6 +276,14 @@ class InboxTest(TempDirCase):
         self.assertTrue(inbox.append(self.message("")))
         self.assertTrue(inbox.append(self.message("")))
 
+    def test_reply_and_sender_type_saved(self):
+        inbox = Inbox(self.dir / "inbox.jsonl")
+        inbox.append(InboundMessage("feishu", "g1", "ou_1", "周四", message_id="om_2",
+                                    sender_type="user", reply_to="om_1"))
+        inbox.append(self.message("om_3"))
+        self.assertEqual([(r.get("reply_to"), r.get("sender_type")) for r in self.records()],
+                         [("om_1", "user"), ("", "")])
+
     def test_torn_tail_does_not_corrupt_next_record(self):
         (self.dir / "inbox.jsonl").write_text('{"received_at": "2026', encoding="utf-8")
         self.assertTrue(Inbox(self.dir / "inbox.jsonl").append(self.message()))
