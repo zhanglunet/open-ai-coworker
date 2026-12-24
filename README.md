@@ -2,7 +2,7 @@
 
 给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`）。
 
-**当前版本：v0.3.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
+**当前版本：v0.4.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
 
 > **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
 
@@ -12,7 +12,7 @@
 |---|---|
 | 档案、两道入职审批、停用与恢复 | 已实现 |
 | 群白名单、敏感群隔离、草稿人工审批、审计日志 | 已实现 |
-| 团队记忆（可纠正、可追溯） | 已实现 |
+| 团队记忆（可纠正、可追溯、可关联到人员和项目） | 已实现 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
@@ -72,7 +72,7 @@
 需要 Python 3.11+ 和 git，无需安装其他依赖。
 
 ```bash
-git clone --branch v0.3.0 https://github.com/zhanglunet/open-ai-coworker.git
+git clone --branch v0.4.0 https://github.com/zhanglunet/open-ai-coworker.git
 cd open-ai-coworker
 export PYTHONPATH=src
 
@@ -116,7 +116,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 20 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 21 条虚构的典型问题，人工比较回答。
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 

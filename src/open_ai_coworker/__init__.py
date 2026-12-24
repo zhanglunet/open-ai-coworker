@@ -27,7 +27,7 @@ from .tasknet import (
     transport_from_config,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "AliasResolver",
