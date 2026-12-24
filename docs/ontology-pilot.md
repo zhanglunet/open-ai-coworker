@@ -27,7 +27,9 @@ Field-level linking is implemented in `src/open_ai_coworker/memory.py`
   (`ontology/aliases.json` format; the real table lives in the private
   overlay) and both the ID and the raw text are stored. Unresolvable
   references keep their raw text with `*_unresolved: true` — flagged,
-  never guessed, never dropped. Write-time resolution means recall is a
+  never guessed, never dropped. An alias table that maps one spelling
+  (ignoring case and extra spaces) to two IDs is rejected with an error
+  instead of letting the last one win. Write-time resolution means recall is a
   plain ID match and link quality is visible the moment memory is written.
 - Corrections inherit the links unless explicitly re-linked; the old entry
   keeps its own links and stays in the chain.
@@ -55,11 +57,29 @@ manifest, validated by the probes in `tests/test_ontology_memory.py`.
    (about_person linked / should-link, about_project likewise);
    <50% blocks, 50-80% warns.
 2. Provenance spot-check: every sampled memory fact traces to evidence.
-3. Zero silent errors: unlinked references keep raw `source_ref` and are
-   flagged, never fabricated or dropped.
+3. Zero silent errors: unlinked references keep their raw text
+   (`about_person_ref` / `about_project_ref`) and are flagged, never fabricated or dropped.
 4. Probes in `ontology/probes.json` answered correctly, including
    sensitive-group withholding (count reported, content withheld).
 5. Validator from ontology-core passes on `ontology/`.
+
+## Checking real memory data
+
+`ontology/mappings.json` tells ontology-core's cross-examiner which columns of
+`memory.json` hold the ID, evidence, time and data_scope. Run it on the
+deployment machine, on a folder that holds only a copy of the memory file:
+
+```bash
+mkdir /tmp/memory-check
+cp .coworker/memory.json /tmp/memory-check/
+python3 <ontology-core>/tools/cross_examine.py /tmp/memory-check --ontology ontology
+rm -r /tmp/memory-check
+```
+
+The output can quote group members' names and IDs, so keep it off this public
+repository; share only counts and check names. Person and project references
+are reported as unverified until an identity list is mapped as `core:Person` /
+`core:Project`.
 
 ## Desensitization boundary
 
