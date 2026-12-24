@@ -29,7 +29,7 @@
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - `Inbox`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
-  - `MemoryStore`
+  - `AliasResolver`, `MemoryStore`, `validate_link_urn(urn, entity)`, `entry_urn(entry)`
 - `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
   - `ModelError`, `ModelConfigError`, `_Retryable`, `Completion`, `ModelClient`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
@@ -73,6 +73,7 @@
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_model.py`：`ModelClientTest`
+- `tests/test_ontology_memory.py`：`OntologyMemoryTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`

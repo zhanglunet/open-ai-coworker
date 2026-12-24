@@ -43,7 +43,7 @@
 
 1. **身份层**（已实现）：AI 同事档案——姓名/部门/直属上级/可协作范围；入职状态机 `draft → pending_supervisor → pending_department → active`，可停用，停用后恢复须重新审批。审批人可绑定飞书账号、本人点卡片批准（[docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md)）；默认的 `local` 模式下身份仍是自报的，仅供试用。
 2. **权限层**（已实现）：群白名单、敏感群记忆隔离、写操作默认人工审批、scope 能力声明检查。
-3. **记忆层**（已实现 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。
+3. **记忆层**（已实现 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。条目可关联本体稳定编号（about_person/about_project，见 [docs/ontology-pilot.md](docs/ontology-pilot.md)）。
 4. **运行时**（未实现）：长程任务、例行/主动工作、沙箱执行。
 5. **连接层**（已实现飞书）：IM 抽象层（`im.IMAdapter`）+ 飞书企业自建应用机器人真接入（发送过草稿门、事件订阅 webhook 收消息；**代码已实现、mock 单测覆盖，未经真实租户验收**，见 [docs/FEISHU.md](docs/FEISHU.md)）。第二期接其他 IM——企业微信智能机器人长连接优先，个人微信只研究不接入（[docs/WECHAT-RESEARCH.md](docs/WECHAT-RESEARCH.md)）；业务系统走 MCP 连接器（后续期）。
 6. **模型与计费**（部分实现）：BYO 模型接入、外发授权（档案写明哪些群可发给哪个模型，随入职审批）、每日与每群限额、用量记录已实现，**未经真实模型验证**，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)；点数额度与部门成本归集未实现。

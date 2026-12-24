@@ -68,13 +68,13 @@ REQUIREMENTS: list[dict] = [
         "id": "memory",
         "title": "团队记忆",
         "status": "已实现（v1）",
-        "docs": ["docs/PRD.md", "docs/SKILLS.md"],
+        "docs": ["docs/PRD.md", "docs/SKILLS.md", "docs/ontology-pilot.md"],
         "files": [
             "src/open_ai_coworker/memory.py",
             "src/open_ai_coworker/storage.py",
         ],
-        "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py"],
-        "manual": "需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。",
+        "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py", "tests/test_ontology_memory.py"],
+        "manual": "需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。本体关联 about_person/about_project 存稳定编号（urn:onto:...），写入时原文引用经别名表解析、解析不了保留原文标记未解析；recall 按人/项目查、敏感群只报数量，history 看纠正链，link_rate 报关联率分母，见 docs/ontology-pilot.md。",
     },
     {
         "id": "drafts-feishu",

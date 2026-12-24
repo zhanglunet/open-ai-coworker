@@ -12,6 +12,43 @@ links to core concepts:
 - Capabilities are typed contracts: `recall_memory` (read) and `remember`
   (write, review gate).
 
+## Implementation status
+
+Field-level linking is implemented in `src/open_ai_coworker/memory.py`
+(no longer simulated by an acceptance script):
+
+- Entries carry `about_person` / `about_project` stable IDs
+  (`urn:onto:<namespace>:Person:<id>` / `...:Project:<id>`, validated on
+  write), plus the raw reference text (`about_person_ref` /
+  `about_project_ref`) it was resolved from. Entries written before these
+  fields existed load as unlinked; nothing is dropped or rewritten.
+- Identity resolution happens **at write time**: a raw reference (full name,
+  abbreviation, email) is resolved through the alias table
+  (`ontology/aliases.json` format; the real table lives in the private
+  overlay) and both the ID and the raw text are stored. Unresolvable
+  references keep their raw text with `*_unresolved: true` — flagged,
+  never guessed, never dropped. Write-time resolution means recall is a
+  plain ID match and link quality is visible the moment memory is written.
+- Corrections inherit the links unless explicitly re-linked; the old entry
+  keeps its own links and stays in the chain.
+- `MemoryStore.recall(about_person=... / about_project=...)` answers the
+  probes: active entries only by default, history on request; with a
+  target group + permission policy, sensitive-group entries are withheld
+  and reported as a count, content not exposed (same isolation rule as
+  `list_for_group`). Older versions follow the group a later correction
+  assigned. Group and policy must be passed together.
+- `MemoryStore.history(id_or_urn)` returns the full supersedes chain,
+  oldest to newest. `MemoryStore.link_rate()` reports linked/should-link
+  with denominators per relation.
+- CLI: `memory add --about-person/--about-project` (ID or raw spelling),
+  `memory list --about-person/--about-project/--history`.
+
+Not yet connected, honestly: the identity registry is still the alias
+table — a real deployment resolves against the organization's identity
+system in its private overlay. No live cross-repo query against
+ontology-core; the link is by shared ID convention and the `ontology/`
+manifest, validated by the probes in `tests/test_ontology_memory.py`.
+
 ## Acceptance lines (fixed before the pilot runs)
 
 1. Link rate reported per relation with denominators
