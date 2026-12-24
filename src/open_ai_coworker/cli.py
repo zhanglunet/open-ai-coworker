@@ -620,16 +620,18 @@ def _auto_drafter(
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
-        if is_scheduled(job) and not any(
-            task["enabled"] for task in store.schedules.list() if task["id"] == job["schedule_id"]
-        ):
-            raise ValueError("任务已暂停或删除")
         return generate_reply(
             store.coworker.load, job["group_id"], job["question"],
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job),
         ).completion.text
+
+    def check(job: dict) -> None:
+        if is_scheduled(job) and not any(
+            task["enabled"] for task in store.schedules.list() if task["id"] == job["schedule_id"]
+        ):
+            raise ValueError("任务已暂停或删除")
 
     def alert(text: str) -> bool:
         try:
@@ -648,7 +650,7 @@ def _auto_drafter(
         queue, store.coworker, store.drafts, store.audit, generate,
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
-        alert, questions, collect if schedule else None, usage, only,
+        alert, questions, collect if schedule else None, usage, only, check,
     )
 
 

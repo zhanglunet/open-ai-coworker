@@ -180,7 +180,8 @@ class AutoDrafter:
 
     questions 为真才处理被 @ 的问题；collect 给定时才处理定时任务，它把
     到点的任务排入队列并返回要告诉上级的话。usage 给定时检查用量预警。
-    groups 非空时只处理这些群的任务。
+    groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
+    存下的草稿前调用，任务已不该继续时抛 ValueError。
     """
 
     def __init__(
@@ -196,6 +197,7 @@ class AutoDrafter:
         collect: Callable[[], list[str]] | None = None,
         usage: UsageLog | None = None,
         groups: Collection[str] = (),
+        check: Callable[[dict], None] = lambda job: None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -208,6 +210,7 @@ class AutoDrafter:
         self._collect = collect
         self._usage = usage
         self._groups = groups
+        self._check = check
         self._collect_error = ""
         self._failures = 0
         self._wake = threading.Event()
@@ -310,6 +313,7 @@ class AutoDrafter:
         if self.queue.is_stale(job):
             raise ValueError(("定时任务" if is_scheduled(job) else "消息") + "已过时，" + (
                 f"草稿 [{existing['id']}] 保留但不再自动送审" if existing else "不再起草"))
+        self._check(job)
         if existing is not None:  # 上次存完草稿后中断
             return existing
         content = self._generate(job)

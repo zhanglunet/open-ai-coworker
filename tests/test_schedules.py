@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import InboundMessage, feishu, send_draft  # noqa: E402
+from open_ai_coworker.cli import _auto_drafter  # noqa: E402
 from open_ai_coworker.autodraft import AutoDrafter, JobQueue  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.schedules import (  # noqa: E402
@@ -423,6 +424,23 @@ class ScheduleEndToEndTest(FeishuCase, FakeServerCase):
         _, usage = self.run_cli("model", "usage")
         self.assertIn("其中定时任务 1 次", usage)
         self.assertIn("累计 1 条：批准 1", usage)
+
+    def test_paused_after_queueing(self):
+        for saved in (False, True):  # 中断前有没有存下草稿
+            task_id = self.add_due_task()
+            worker = _auto_drafter(
+                self.store, feishu.FeishuAdapter.from_env(), None, None, False, True, [])
+            worker._alert = mock.Mock()
+            worker._collect_due()
+            job = worker.queue.claim()
+            if saved:
+                self.store.drafts.add("旧草稿", "g1", "小同", run_id=job["message_id"])
+            self.assertEqual(self.run_cli("schedule", "pause", task_id)[0], 0)
+            with contextlib.redirect_stderr(io.StringIO()):
+                worker.process(job)
+            self.assertIn("已暂停或删除", worker._alert.call_args[0][0])
+            self.assertEqual((self.calls, self.sent), ([], []))
+            (self.dir / "schedules.json").unlink()
 
     def test_not_run_without_flag(self):
         self.add_due_task()
