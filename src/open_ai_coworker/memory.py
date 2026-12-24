@@ -57,12 +57,22 @@ def entry_urn(entry: dict) -> str:
     return f"{_MEMORY_URN_PREFIX}{entry['id']}"
 
 
+def _unique_keys(pairs: list[tuple]) -> dict:
+    """json 默认只留重复键的最后一个，别名表里这会静默改掉指向的人。"""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"重复的写法 {key!r}")
+        result[key] = value
+    return result
+
+
 class AliasResolver:
     """别名表：把全名/缩写/邮箱等写法解析到规范编号。
 
     格式与 ontology/aliases.json 一致：{"aliases": {写法: 编号}}。
     匹配做 trim + 大小写不敏感；解析不了返回 None，由调用方保留原文
-    并标记未解析——这里绝不猜测。真实别名表在部署的私有覆盖层，
+    并标记未解析——这里绝不猜测。同一写法指向不同编号时抛 ValueError。真实别名表在部署的私有覆盖层，
     仓内只有虚构示例。
     """
 
@@ -70,7 +80,12 @@ class AliasResolver:
         self._aliases: dict[str, str] = {}
         for alias, urn in (aliases or {}).items():
             entity = "Person" if ":Person:" in urn else "Project"
-            self._aliases[self._key(alias)] = validate_link_urn(urn, entity)
+            urn = validate_link_urn(urn, entity)
+            if self._aliases.setdefault(self._key(alias), urn) != urn:
+                raise ValueError(
+                    f"写法 {alias!r} 指向两个编号："
+                    f"{self._aliases[self._key(alias)]} 和 {urn}（不区分大小写和多余空格）"
+                )
 
     @staticmethod
     def _key(text: str) -> str:
@@ -83,7 +98,8 @@ class AliasResolver:
         if not path.exists():
             return cls()
         try:
-            return cls(json.loads(path.read_text(encoding="utf-8")).get("aliases", {}))
+            data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+            return cls(data.get("aliases", {}))
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             raise ValueError(f"别名表 {path} 有误，请先修正：{exc}") from exc
 
