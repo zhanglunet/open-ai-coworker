@@ -21,7 +21,7 @@ CASES = try_cases.load_cases()
 
 class CaseFileTest(unittest.TestCase):
     def test_well_formed(self):
-        self.assertEqual(len(CASES), 20)
+        self.assertEqual(len(CASES), 21)
         self.assertEqual(len({case["id"] for case in CASES}), len(CASES))
         for case in CASES:
             with self.subTest(case=case["id"]):
@@ -32,7 +32,8 @@ class CaseFileTest(unittest.TestCase):
                 for item in case.get("memories", []):
                     self.assertLessEqual(set(item), {"kind", "content", "was", "group", "hidden"})
                 for item in case.get("messages", []):
-                    self.assertLessEqual(set(item), {"sender", "text", "group", "hidden"})
+                    self.assertLessEqual(set(item), {
+                        "sender", "text", "group", "hidden", "hours_ago"})
                 for item in case.get("memories", []) + case.get("messages", []):
                     self.assertIn(item.get("group", try_cases.ASK_GROUP), try_cases.GROUPS)
 
@@ -62,10 +63,24 @@ class CaseRunTest(FakeServerCase):
                 self.assertEqual(sent_messages, [
                     item["text"] for item in case.get("messages", []) if not item.get("hidden")])
                 # 要求出现的事实，在发出的材料里必须找得到依据
+                times = [item["时间"] for item in material["近期消息"]]
+                self.assertIn("提问时间：2026-01-08 星期四 10:00（UTC", system["content"])
+                self.assertTrue(all(time.startswith("2026-01-0") for time in times), times)
                 sent = "\n".join([*sent_memories, *sent_messages, case["question"]])
+                if case["topic"] == "日期推算":  # 答案可以来自提问时间
+                    sent += try_cases.format_time(try_cases.ASKED_AT)
                 for options in case.get("include", []):
                     self.assertTrue(any(option in sent for option in options), options)
         self.assertEqual(len(calls), len(CASES))
+
+    def test_message_sent_yesterday(self):
+        url, calls = self.serve(reply())
+        case = next(case for case in CASES if case["id"] == "relative-date-yesterday")
+        try_cases.run_case(case, ModelClient(url, "m"))
+        user = json.loads(calls[0][2])["messages"][1]
+        message = json.loads(user["content"])["近期消息"][0]
+        self.assertTrue(message["时间"].startswith("2026-01-07 星期三 14:00"))
+        self.assertIn("2026-01-07 星期三 14:00", try_cases.render(case, "好", []))
 
     def run_main(self, url, *args):
         out, err = io.StringIO(), io.StringIO()

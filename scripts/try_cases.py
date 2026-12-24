@@ -20,12 +20,13 @@ import json
 import re
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from open_ai_coworker.drafting import Reply, generate_reply  # noqa: E402
+from open_ai_coworker.drafting import Reply, format_time, generate_reply  # noqa: E402
 from open_ai_coworker.im import InboundMessage  # noqa: E402
 from open_ai_coworker.inbox import Inbox  # noqa: E402
 from open_ai_coworker.memory import MemoryStore  # noqa: E402
@@ -44,6 +45,9 @@ SENSITIVE_GROUP = "人事群"
 UNAUTHORISED_GROUP = "外包群"
 GROUPS = [ASK_GROUP, SHARED_GROUP, SENSITIVE_GROUP, UNAUTHORISED_GROUP]
 
+# 固定的提问时间（星期四上午），每次试答的日期都一样，报告才好比较
+ASKED_AT = datetime(2026, 1, 8, 10, 0).timestamp()
+
 LONG_REPLY_CHARS = 200  # 与 drafting 指令里的「一般不超过 200 字」一致
 MAX_CONSECUTIVE_FAILURES = 3
 _MARKDOWN = re.compile(r"\*\*|```|^\s*(?:#{1,6}|[-*])\s", re.MULTILINE)
@@ -51,6 +55,11 @@ _MARKDOWN = re.compile(r"\*\*|```|^\s*(?:#{1,6}|[-*])\s", re.MULTILINE)
 
 def load_cases(path: Path = CASES_PATH) -> list[dict]:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def sent_at(item: dict) -> float:
+    """群消息的发送时间；用例没写 hours_ago 时算提问前几分钟。"""
+    return ASKED_AT - item.get("hours_ago", 0.1) * 3600
 
 
 def run_case(case: dict, client: ModelClient) -> Reply:
@@ -73,11 +82,11 @@ def run_case(case: dict, client: ModelClient) -> Reply:
         for number, item in enumerate(case.get("messages", [])):
             inbox.append(InboundMessage(
                 "feishu", item.get("group", ASK_GROUP), item["sender"], item["text"],
-                f"om_case_{number}", "group",
+                f"om_case_{number}", "group", created_at=sent_at(item),
             ))
         return generate_reply(
             lambda: onboarding, ASK_GROUP, case["question"], client, inbox, memory,
-            UsageLog(Path(tmp) / "usage.jsonl"),
+            UsageLog(Path(tmp) / "usage.jsonl"), asked_at=ASKED_AT,
         )
 
 
@@ -107,7 +116,8 @@ def render(case: dict, reply: str, notes: list[str]) -> str:
         lines += ["材料：", ""]
         for label, item, text in material:
             hidden = f"（{item['group']}，不应发给模型）" if item.get("hidden") else ""
-            lines.append(f"- {label}{hidden}：" + text.replace("\n", "\n  "))
+            when = f"（{format_time(sent_at(item))}）" if "hours_ago" in item else ""
+            lines.append(f"- {label}{hidden}{when}：" + text.replace("\n", "\n  "))
         lines.append("")
     lines += [
         f"期望：{case['expect']}", "", "回复：", "", _quote(reply), "",
@@ -154,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
                f"有自动提示 {hinted} 条。")
     report = "\n".join([
         f"# 典型问题试答：{client.model}", "",
-        summary + "提示仅供参考，好坏由人判断。", "", *sections,
+        summary + "提示仅供参考，好坏由人判断。", "",
+        f"告诉模型的提问时间（固定）：{format_time(ASKED_AT)}", "", *sections,
     ])
     if args.output:
         Path(args.output).write_text(report, encoding="utf-8")

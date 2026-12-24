@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from .approvals import (
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import AutoDrafter, JobQueue, question_for
 from .coworker import CoworkerStore, pin_approvers
-from .drafting import generate_reply
+from .drafting import format_time, generate_reply
 from .drafts import DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
@@ -330,11 +331,11 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
         if not profile.model_host:
             raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
         client = ModelClient.from_env(profile.model_name)
-        result = "error"
+        result, asked_at = "error", time.time()
         try:
             reply = generate_reply(
                 store.load_onboarding, args.group, args.content, client,
-                Inbox(store.dir / "inbox.jsonl"), store.memory, usage,
+                Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
             )
             result = f"ok messages={reply.message_count} memories={reply.memory_count}"
         finally:
@@ -345,7 +346,8 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
         return 1
     print(reply.completion.text)
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容：问题、"
-          f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆）")
+          f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆；"
+          f"提问时间按 {format_time(asked_at)} 告诉模型）")
     return 0
 
 
@@ -496,7 +498,7 @@ def _auto_drafter(store: Store, adapter: FeishuAdapter, inbox: Inbox, notify) ->
         return generate_reply(
             store.coworker.load, job["group_id"], job["question"],
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
-            message_id=job["message_id"],
+            message_id=job["message_id"], asked_at=job["asked_at"],
         ).completion.text
 
     def alert(text: str) -> None:
@@ -697,6 +699,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         profile = onboarding.profile
         print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
               f"会发给 {profile.model_host}（{profile.model_name}）")
+        print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
+              "不对请设置环境变量 TZ 后重启")
         drafter.start()
     try:
         server.serve_forever()

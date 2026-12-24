@@ -21,7 +21,8 @@
   - 函数 `build_opener(use_proxy)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
   - 类 `Reply`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id)`
+  - 函数 `format_time(timestamp)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`
@@ -55,6 +56,7 @@
   - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
+  - 函数 `sent_at(item)`
   - 函数 `run_case(case, client)`
   - 函数 `hints(case, text)`
   - 函数 `render(case, reply, notes)`
@@ -69,7 +71,7 @@
 
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
-- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 
