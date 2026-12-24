@@ -61,8 +61,8 @@ REQUIREMENTS: list[dict] = [
             "src/open_ai_coworker/permissions.py",
             "src/open_ai_coworker/profile.py",
         ],
-        "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py"],
-        "manual": "需求出处：PRD 第一期范围第 2 条。群白名单、敏感群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。收消息/起草/发送统一走 authorize_group_action（在职+scope+白名单）。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。",
+        "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py", "tests/test_external_groups.py"],
+        "manual": "需求出处：PRD 第一期范围第 2 条。群白名单、敏感群与外部群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。收消息/起草/发送统一走 authorize_group_action（在职+scope+白名单）。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。",
     },
     {
         "id": "memory",

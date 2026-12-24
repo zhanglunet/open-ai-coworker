@@ -316,6 +316,8 @@ class AutoDrafter:
         self._check(job)
         if existing is not None:  # 上次存完草稿后中断
             return existing
+        # 生成前读取：生成期间才标为外部群的，草稿不带标记，之后批准会被拒绝
+        external = job["group_id"] in self.coworker.load().profile.external_groups
         content = self._generate(job)
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
@@ -328,7 +330,7 @@ class AutoDrafter:
                 source = {"reply_to": job["message_id"]}
             return self.drafts.add(
                 content, job["group_id"], onboarding.profile.name,
-                question=job["question"], **source,
+                question=job["question"], external=external, **source,
             )
 
     @staticmethod

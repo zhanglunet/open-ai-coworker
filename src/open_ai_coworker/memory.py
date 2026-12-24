@@ -2,7 +2,8 @@
 
 条目 kind: rule（被纠正的规则）/ skill（验证过的方法）/ fact（事实）。
 纠正时旧条目标记 superseded 并保留，不删除——记忆要可追溯、可回滚。
-source_group 记录来源群；未标注的条目视为全组通用，不受敏感群隔离。
+source_group 记录来源群；未标注的条目视为内部通用，不受敏感群隔离，
+但不用于外部群。
 
 本体关联（联邦本体试点，见 docs/ontology-pilot.md 与 ontology/model.json）：
 条目可带 about_person / about_project，存稳定编号
@@ -288,15 +289,14 @@ class MemoryStore:
     def list_for_group(
         self, group_id: str, policy: PermissionPolicy, kind: str | None = None
     ) -> list[dict]:
-        """能在 group_id 使用的有效记忆（按敏感群隔离规则过滤）。
+        """能在 group_id 使用的有效记忆（按敏感群和外部群的隔离规则过滤）。
 
         给某个群起草/回复时须用本方法取记忆，不要直接用 list()。
         """
         return [
             entry
             for entry in self.list(kind=kind)
-            if entry.get("source_group") is None
-            or policy.can_use_memory_across_groups(entry["source_group"], group_id).allowed
+            if policy.can_use_memory_across_groups(entry.get("source_group"), group_id).allowed
         ]
 
     def split_for_group(
@@ -305,7 +305,8 @@ class MemoryStore:
         """把条目分成可在 group_id 使用的，和只能报数量的条数。
 
         旧版本未标来源群、后来纠正时才归入某群的，按后来的群判定：
-        否则改归敏感群之后，旧版本的内容仍会露给别的群。
+        否则改归敏感群之后，旧版本的内容仍会露给别的群。旧版本自己的
+        标注也要放行：通用记忆改归外部群后，旧版本仍可能是内部信息。
         """
         by_id = {entry["id"]: entry for entry in self._load()}
         visible = []
@@ -315,8 +316,8 @@ class MemoryStore:
                 seen.add(current["id"])
                 current = by_id.get(current.get("superseded_by"))
                 source_group = current.get("source_group") if current else None
-            if (source_group is None
-                    or policy.can_use_memory_across_groups(source_group, group_id).allowed):
+            if all(policy.can_use_memory_across_groups(group, group_id).allowed
+                   for group in (entry.get("source_group"), source_group)):
                 visible.append(entry)
         return visible, len(entries) - len(visible)
 
@@ -332,7 +333,7 @@ class MemoryStore:
         """按人/按项目查记忆（本体探针的真实代码路径）。
 
         默认只报 active；include_superseded=True 才含历史。
-        给了 for_group+policy 时，敏感群来源、不能跨群使用的条目
+        给了 for_group+policy 时，按群隔离规则不能在该群使用的条目
         只计 withheld_count、不露内容（见 split_for_group）。
         两者必须同时给，只给一个抛 ValueError，避免漏传时不隔离。
         返回 {"entries": [...], "withheld_count": int}。

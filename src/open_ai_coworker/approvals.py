@@ -29,7 +29,7 @@ from .onboarding import (
     Onboarding,
 )
 from .people import PeopleStore
-from .permissions import DRAFT_REPLY_SCOPE, READ_GROUP_SCOPE, authorize_group_action
+from .permissions import READ_GROUP_SCOPE, authorize_draft, authorize_group_action
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
@@ -112,6 +112,8 @@ def _draft_lines(draft: dict) -> list[str]:
     if has_mentions(draft["content"]):
         who = "所有人" if mentions_everyone(draft["content"]) else "正文标签中的成员"
         lines.insert(0, f"注意：这条消息发出后会 @{who}")
+    if draft.get("external"):
+        lines.insert(0, "注意：目标群有外部人员，请确认内容不含内部信息")
     return lines
 
 
@@ -130,8 +132,10 @@ def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
         "要记住的内容（群成员所写）：",
         proposal["content"],
         "来自敏感群，只在该群使用" if group in profile.sensitive_groups
-        else "批准后，其他非敏感群也可使用",
+        else "批准后，其他非敏感的内部群也可使用",
     ]
+    if group in profile.external_groups:
+        lines.insert(0, "注意：来自外部群，提出人可能不是公司人员，请核实内容")
     if group in profile.model_groups:
         lines.append(f"起草回复时可能发给模型服务 {profile.model_host}")
     return lines
@@ -151,6 +155,7 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         f"能力范围：{joined(profile.scopes)}",
         f"可进入的群：{joined(profile.group_allowlist)}",
         f"其中敏感群：{joined(profile.sensitive_groups)}",
+        f"其中有外部人员的群：{joined(profile.external_groups)}",
     ]
     if profile.model_groups:
         lines.append(
@@ -238,7 +243,7 @@ class Approvals:
         if draft["status"] != DRAFT_PENDING:
             raise ValueError(f"草稿 {draft_id} 已是 {draft['status']}，无需审批")
         onboarding = self.coworker.load()
-        decision = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)
+        decision = authorize_draft(onboarding, draft)
         if not decision.allowed:
             raise ValueError(decision.reason)
         approvers = self._approvers(KIND_DRAFT, onboarding, draft)
@@ -397,7 +402,7 @@ class Approvals:
         onboarding = self.coworker.load()
         self._check_current(request, person, onboarding, draft)
         if decision == APPROVE:
-            allowed = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)
+            allowed = authorize_draft(onboarding, draft)
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
             self.drafts.approve(draft["id"], person["name"], **identity)

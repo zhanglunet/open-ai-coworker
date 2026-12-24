@@ -224,6 +224,16 @@ class EndToEndTest(FeishuCase):
         self.assertIn("已记入团队记忆", text)
         self.assertEqual({s[0] for s in self.sent}, {"open_id"})  # 群里没有任何消息
 
+    def test_external_group_not_told_supervisor_name(self):
+        self.init("--force", "--groups", "g1", "--sensitive-groups", "",
+                  "--external-groups", "g1")
+        with self.running_server("--teach") as post:
+            post("", payload=self.event("@_user_1 记住周五交付"))
+            self.wait_sent(2)
+            [(_, text)] = self.texts()
+        self.assertIn("已提交给 负责人 审批", text)
+        self.assertNotIn("王经理", text)
+
     def test_reject_notifies(self):
         with self.running_server("--teach") as post:
             post("", payload=self.event("@_user_1 记住周五发布"))

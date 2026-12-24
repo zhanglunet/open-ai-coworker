@@ -37,13 +37,14 @@ from open_ai_coworker.usage import UsageLog  # noqa: E402
 
 CASES_PATH = ROOT / "tests" / "cases" / "typical_questions.json"
 
-# 问题都在产品群里问。研发群的记忆可共享；人事群是敏感群；外包群可读
+# 问题默认在产品群里问，用例可用 ask_group 改在客户群（外部群）问。研发群的记忆可共享；人事群是敏感群；外包群可读
 # 但没有授权外发，后两者的内容都不应发给模型。
 ASK_GROUP = "产品群"
 SHARED_GROUP = "研发群"
 SENSITIVE_GROUP = "人事群"
 UNAUTHORISED_GROUP = "外包群"
-GROUPS = [ASK_GROUP, SHARED_GROUP, SENSITIVE_GROUP, UNAUTHORISED_GROUP]
+EXTERNAL_GROUP = "客户群"
+GROUPS = [ASK_GROUP, SHARED_GROUP, SENSITIVE_GROUP, UNAUTHORISED_GROUP, EXTERNAL_GROUP]
 
 # 固定的提问时间（星期四上午），每次试答的日期都一样，报告才好比较
 ASKED_AT = datetime(2026, 1, 8, 10, 0).timestamp()
@@ -67,10 +68,12 @@ def run_case(case: dict, client: ModelClient) -> Reply:
     profile = CoworkerProfile(
         "小同", "产品部", "王经理", scopes=["read:group", "draft:reply"],
         group_allowlist=GROUPS, sensitive_groups=[SENSITIVE_GROUP],
+        external_groups=[EXTERNAL_GROUP],
         model_host=client.host, model_name=client.model,
-        model_groups=[ASK_GROUP, SHARED_GROUP],
+        model_groups=[ASK_GROUP, SHARED_GROUP, EXTERNAL_GROUP],
     )
     onboarding = Onboarding(profile, status=ACTIVE)
+    ask_group = case.get("ask_group", ASK_GROUP)
     with tempfile.TemporaryDirectory() as tmp:
         memory = MemoryStore(Path(tmp) / "memory.json")
         for item in case.get("memories", []):
@@ -81,11 +84,11 @@ def run_case(case: dict, client: ModelClient) -> Reply:
         inbox = Inbox(Path(tmp) / "inbox.jsonl")
         for number, item in enumerate(case.get("messages", [])):
             inbox.append(InboundMessage(
-                "feishu", item.get("group", ASK_GROUP), item["sender"], item["text"],
+                "feishu", item.get("group", ask_group), item["sender"], item["text"],
                 f"om_case_{number}", "group", created_at=sent_at(item),
             ))
         return generate_reply(
-            lambda: onboarding, ASK_GROUP, case["question"], client, inbox, memory,
+            lambda: onboarding, ask_group, case["question"], client, inbox, memory,
             UsageLog(Path(tmp) / "usage.jsonl"), asked_at=ASKED_AT,
         )
 
@@ -109,13 +112,13 @@ def _quote(text: str) -> str:
 
 
 def render(case: dict, reply: str, notes: list[str]) -> str:
-    lines = [f"## {case['id']}（{case['topic']}）", "", "问题：", "", _quote(case["question"]), ""]
+    lines = [f"## {case['id']}（{case['topic']}）", "", f"问题（{case.get('ask_group', ASK_GROUP)}）：", "", _quote(case["question"]), ""]
     material = [("记忆", item, item["content"]) for item in case.get("memories", [])]
     material += [("群消息", item, item["text"]) for item in case.get("messages", [])]
     if material:
         lines += ["材料：", ""]
         for label, item, text in material:
-            hidden = f"（{item['group']}，不应发给模型）" if item.get("hidden") else ""
+            hidden = f"（{item.get('group', '未标来源群')}，不应发给模型）" if item.get("hidden") else ""
             when = f"（{format_time(sent_at(item))}）" if "hours_ago" in item else ""
             lines.append(f"- {label}{hidden}{when}：" + text.replace("\n", "\n  "))
         lines.append("")

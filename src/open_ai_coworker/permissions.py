@@ -1,6 +1,7 @@
-"""权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+"""权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
 
 默认策略：不在白名单的群不可读；敏感群的记忆不跨群使用；
+外部群只使用该群自己的记忆，连未标注来源群的通用记忆也不用；
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
 """
 from __future__ import annotations
@@ -37,10 +38,19 @@ class PermissionPolicy:
     def is_sensitive_group(self, group_id: str) -> bool:
         return group_id in self.profile.sensitive_groups
 
-    def can_use_memory_across_groups(self, source_group: str, target_group: str) -> Decision:
-        """source_group 沉淀的记忆能否在 target_group 使用。"""
+    def is_external_group(self, group_id: str) -> bool:
+        return group_id in self.profile.external_groups
+
+    def can_use_memory_across_groups(
+        self, source_group: str | None, target_group: str
+    ) -> Decision:
+        """source_group 沉淀的记忆能否在 target_group 使用；None 表示未标注来源群。"""
         if source_group == target_group:
             return Decision(True, "同群使用")
+        if self.is_external_group(target_group):
+            return Decision(False, f"外部群 {target_group} 只使用该群自己的记忆")
+        if source_group is None:
+            return Decision(True, "未标注来源群，视为内部通用")
         if source_group not in self.profile.group_allowlist:
             # 移出白名单的群无从判断是否敏感，一律不外用
             return Decision(False, f"来源群 {source_group} 已不在白名单内，其记忆不外用")
@@ -76,6 +86,20 @@ def authorize_group_action(onboarding: Onboarding, group_id: str, scope: str) ->
     if not policy.has_scope(scope):
         return Decision(False, f"档案 scopes 未声明 {scope}")
     return policy.can_read_group(group_id)
+
+
+def check_external_mark(profile: CoworkerProfile, draft: dict) -> Decision:
+    """群标为外部群之前起草的内容可能用到了内部记忆，标记之后不能再批准或发送。"""
+    group_id = draft["group_id"]
+    if group_id in profile.external_groups and not draft.get("external"):
+        return Decision(False, f"草稿生成时群 {group_id} 还没有标为外部群，可能含内部信息，请重新起草")
+    return Decision(True, "外部群标记一致")
+
+
+def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:
+    """能否批准或发送这条草稿。"""
+    decision = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)
+    return check_external_mark(onboarding.profile, draft) if decision.allowed else decision
 
 
 def authorize_model_use(
