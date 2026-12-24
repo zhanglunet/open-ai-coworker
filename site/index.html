@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Open AI Coworker · 开源 AI 同事</title>
+<meta name="description" content="给团队智能体一个组织身份：档案、入职审批、权限边界、团队记忆与审计留痕。开源、可自托管，早期试用版。">
+<meta property="og:title" content="Open AI Coworker · 开源 AI 同事">
+<meta property="og:description" content="给团队智能体一个组织身份：档案、入职审批、权限边界、团队记忆与审计留痕。">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/copy.js" defer></script>
+</head>
+<body>
+<header class="band blue">
+  <nav aria-label="主导航">
+    <a class="brand" href="/">Open AI Coworker</a>
+    <a href="#flow">怎么工作</a>
+    <a href="#status">完成情况</a>
+    <a href="#start">试用</a>
+    <a href="https://github.com/zhanglunet/open-ai-coworker">GitHub</a>
+  </nav>
+  <div class="hero">
+    <div>
+      <h1>开源 AI 同事，先入职再干活</h1>
+      <p class="lead">给团队里的智能体建一份档案：叫什么、归哪个部门、谁是上级、能进哪些群。两道审批通过后它才能工作，它写的回复由人批准后才会发出。</p>
+      <p class="actions"><a class="btn" href="#start">在本机试用</a><a href="https://github.com/zhanglunet/open-ai-coworker/releases/tag/v0.3.0">查看 v0.3.0 发布说明</a></p>
+      <p class="notice"><strong>早期试用版。</strong>飞书和模型接入还没有在真实环境里验证过，正式使用前请先完成<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">真机验收清单</a>。</p>
+    </div>
+    <figure>
+      <div class="form">
+        <p class="form-title">AI 同事入职审批表</p>
+        <div class="form-top">
+          <dl>
+            <div><dt>姓名</dt><dd>小同</dd></div>
+            <div><dt>部门</dt><dd>产品部</dd></div>
+            <div><dt>直属上级</dt><dd>王经理</dd></div>
+            <div><dt>可进的群</dt><dd>2 个，其中 1 个敏感群</dd></div>
+          </dl>
+          <svg class="photo" viewBox="0 0 120 150" role="img" aria-label="小同的证件照，一个机器人半身像">
+            <rect width="120" height="150" fill="#1c64b4"/>
+            <path d="M8 150c0-34 20-48 52-48s52 14 52 48z" fill="#10233b"/>
+            <path d="M43 103l17 20 17-20-6-9H49z" fill="#fff"/><path d="M56 112h8l4 38H52z" fill="#d3222a"/>
+            <rect x="51" y="82" width="18" height="18" fill="#b9c6d3"/>
+            <rect x="25" y="32" width="70" height="56" rx="20" fill="#f3f6f9"/><path d="M75 32a20 20 0 0 1 20 20v16a20 20 0 0 1-20 20h-9c12-12 15-36 5-56z" fill="#cfd9e3"/>
+            <rect x="34" y="45" width="52" height="27" rx="12" fill="#10233b"/>
+            <circle cx="48" cy="58" r="5" fill="#fff"/><circle cx="72" cy="58" r="5" fill="#fff"/>
+            <path d="M60 32V20" stroke="#f3f6f9" stroke-width="5"/><circle cx="60" cy="17" r="6" fill="#d3222a"/>
+          </svg>
+        </div>
+        <div class="sign">
+          <div><p>直属上级意见</p><p class="stamp">同意<small>王经理</small></p></div>
+          <div><p>部门意见</p><p class="stamp second">同意<small>部门负责人</small></p></div>
+        </div>
+      </div>
+      <figcaption>示意图，人名和内容均为虚构</figcaption>
+    </figure>
+  </div>
+</header>
+
+<main>
+<section class="band" id="flow">
+  <h2>每条回复都要经过人</h2>
+  <p class="lead">以飞书群里有人 @ 它为例。自动起草默认关闭，要由管理员授权模型并重新走一遍入职审批才能打开。</p>
+  <ol class="flow">
+    <li><h3>群里有人 @ 它</h3><p>群不在白名单里，或者它没有在职，就不会处理。</p></li>
+    <li><h3>它写一份草稿</h3><p>模型只能写草稿，没有发送的权限。敏感群里的记忆不会用到别的群。</p></li>
+    <li class="human"><h3>审批人批准</h3><p>在飞书卡片上点批准。起草的人不能批自己的草稿。</p></li>
+    <li><h3>回复发到群里</h3><p>批准后自动发出，没批准的发不出去。</p></li>
+  </ol>
+</section>
+
+<section class="band ink">
+  <div class="split">
+    <div>
+      <h2>谁做了什么，都查得到</h2>
+      <p>建档、审批、记忆、起草和发送都会写进审计日志，程序只追加，不修改旧记录。</p>
+      <p>这份记录来自下方试用步骤的实际运行，只截取了主要字段。本机试用时，操作人姓名是自己填的，日志会标为「未认证」；正式使用要改成审批人在飞书里本人点卡片。</p>
+    </div>
+    <ul class="log">
+      <li><b>admin</b><span>建立小同的档案</span><code>coworker.init</code></li>
+      <li><b>admin</b><span>提交入职申请</span><code>onboard.submit</code></li>
+      <li><b>王经理</b><span>上级批准</span><code>onboard.approve_supervisor</code></li>
+      <li><b>部门负责人</b><span>部门批准，小同在职</span><code>onboard.approve_department</code></li>
+      <li><b>王经理纠正</b><span>记下一条团队规则</span><code>memory.add</code></li>
+      <li><b>小同</b><span>起草回复，等待批准</span><code>draft.add</code></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="status">
+  <h2>哪些能用，哪些还没验证</h2>
+  <div class="status">
+    <div>
+      <h3>已实现，本机就能试</h3>
+      <ul>
+        <li>档案、两道入职审批、停用与恢复</li>
+        <li>群白名单、敏感群隔离</li>
+        <li>草稿人工审批、审计日志</li>
+        <li>团队记忆：纠正后保留旧条目，可以追溯</li>
+      </ul>
+    </div>
+    <div class="untested">
+      <h3>代码已写好，未经真实环境验证</h3>
+      <ul>
+        <li>飞书收发消息、绑定账号、卡片审批</li>
+        <li>飞书加密回调，默认不启用</li>
+        <li>被 @ 后调用模型自动起草，默认关闭</li>
+        <li>任务网领单，只用自带的模拟服务端测过</li>
+      </ul>
+    </div>
+    <div class="todo">
+      <h3>还没有做</h3>
+      <ul>
+        <li>企业微信、钉钉、Slack</li>
+        <li>业务系统连接器</li>
+        <li>晨报、催办、巡检等主动工作</li>
+        <li>多个 AI 同事分工</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="band pale" id="start">
+  <div class="split">
+    <div>
+      <h2>在本机走一遍入职</h2>
+      <p>需要 Python 3.11 或更高版本和 git，不用安装其他依赖，也不需要飞书账号。</p>
+      <p>跑完后，小同会从草稿状态变为在职，最后一条命令会列出全过程的审计记录。数据存在当前目录的 <code>.coworker/</code> 里，删掉即可重来。</p>
+      <p>要接飞书，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">飞书接入说明</a>；要接模型，任何兼容 OpenAI 接口的服务都可以配置，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/MODEL-DESIGN.md">模型接入说明</a>。</p>
+    </div>
+    <div class="code"><pre tabindex="0"><code>git clone --branch v0.3.0 \
+  https://github.com/zhanglunet/open-ai-coworker.git
+cd open-ai-coworker
+export PYTHONPATH=src
+
+# 建档案
+python3 -m open_ai_coworker init --name 小同 --department 产品部 \
+  --supervisor 王经理 --groups oc_group1,oc_secret \
+  --sensitive-groups oc_secret
+
+# 提交申请，走两道审批
+python3 -m open_ai_coworker onboard submit --actor admin
+python3 -m open_ai_coworker onboard approve-supervisor --actor 王经理
+python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
+
+# 记一条团队规则，再起草一条回复
+python3 -m open_ai_coworker memory add --kind rule \
+  --content "周报周四 17 点前交" --source 王经理纠正
+python3 -m open_ai_coworker draft add --group oc_group1 \
+  --content "收到，明天给结论" --by 小同
+
+# 查看审计记录
+python3 -m open_ai_coworker audit tail
+</code></pre></div>
+  </div>
+</section>
+</main>
+
+<footer class="band blue">
+  <div class="foot">
+    <p><strong>Open AI Coworker</strong><br>MIT 许可证，部署在你自己的服务器上，数据由你保管。</p>
+    <ul>
+      <li><a href="https://github.com/zhanglunet/open-ai-coworker">源代码</a></li>
+      <li><a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/CHANGELOG.md">更新日志</a></li>
+      <li><a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/PRD.md">需求文档</a></li>
+      <li><a href="https://github.com/zhanglunet/open-ai-coworker/tree/main/docs/devlog">开发日志</a></li>
+      <li><a href="https://github.com/zhanglunet/open-ai-coworker/issues">反馈问题</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

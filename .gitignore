@@ -9,3 +9,6 @@ build/
 
 # 本地运行数据（档案/记忆/草稿/审计，不入库）
 .coworker/
+
+# Cloudflare 本地预览缓存
+.wrangler/

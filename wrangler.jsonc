@@ -1,0 +1,9 @@
+{
+  // 项目网站的 Cloudflare 发布配置，说明见 docs/WEBSITE.md
+  "name": "open-ai-coworker",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}
