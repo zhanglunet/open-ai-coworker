@@ -3,15 +3,19 @@ recall 敏感群只报数量、纠正链、三条探针真实代码路径）。
 
 示例全部虚构：Example Person / Example Project，编号 example-001。
 """
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from open_ai_coworker import CoworkerProfile, MemoryStore, PermissionPolicy, entry_urn  # noqa: E402
+from open_ai_coworker.cli import build_parser  # noqa: E402
 from open_ai_coworker.memory import AliasResolver  # noqa: E402
 
 PERSON = "urn:onto:core:Person:example-001"
@@ -140,6 +144,55 @@ class OntologyMemoryTest(unittest.TestCase):
                                  for_group="g-secret", policy=make_policy())
         self.assertEqual(same["withheld_count"], 1)  # g1 来源也不能进敏感群
         self.assertEqual([e["content"] for e in same["entries"]], ["敏感群里的项目事实"])
+
+    def test_old_version_withheld_after_moved_to_sensitive_group(self):
+        v1 = self.store.add("rule", "v1", source="s", about_person=PERSON)
+        v2 = self.store.add("rule", "v2", source="s", supersedes=v1["id"])
+        self.store.add("rule", "v3", source="s", supersedes=v2["id"],
+                       source_group="g-secret")
+        policy = make_policy()
+        result = self.store.recall(about_person=PERSON, include_superseded=True,
+                                   for_group="g1", policy=policy)
+        self.assertEqual(result, {"entries": [], "withheld_count": 3})
+        chain = self.store.history(v1["id"])
+        self.assertEqual(self.store.split_for_group(chain, "g1", policy), ([], 3))
+        self.assertEqual(self.store.split_for_group(chain, "g-secret", policy), (chain, 0))
+
+    def test_recall_requires_group_and_policy_together(self):
+        with self.assertRaises(ValueError):
+            self.store.recall(about_person=PERSON, for_group="g1")
+        with self.assertRaises(ValueError):
+            self.store.recall(about_person=PERSON, policy=make_policy())
+
+    def test_cli_history_applies_group_isolation(self):
+        old = self.store.add("rule", "旧机密", source="s")
+        new = self.store.add("rule", "新机密", source="s", supersedes=old["id"],
+                             source_group="g-secret")
+        store = SimpleNamespace(
+            memory=self.store,
+            load_onboarding=lambda: SimpleNamespace(profile=make_policy().profile),
+        )
+        for group, shown in (("g1", False), ("g-secret", True)):
+            args = build_parser().parse_args(
+                ["memory", "list", "--history", new["id"], "--group", group])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(args.func(store, args), 0)
+            self.assertEqual("机密" in out.getvalue(), shown)
+            self.assertEqual("另有 2 条" in out.getvalue(), not shown)
+
+    def test_broken_alias_file_only_blocks_raw_refs(self):
+        alias_file = Path(self.tmp.name) / "aliases.json"
+        for bad in ("{bad", "[]", '{"aliases": {"某部门": "urn:onto:core:Org:1"}}',
+                    '{"aliases": {"某人": null}}'):
+            alias_file.write_text(bad, encoding="utf-8")
+            store = MemoryStore(self.path, alias_file=alias_file)
+            store.add("fact", "不带关联", source="s")
+            store.add("fact", "直接给编号", source="s", about_person=PERSON)
+            count = len(store.list())
+            with self.assertRaisesRegex(ValueError, "别名表"):
+                store.add("fact", "按原文关联", source="s", about_person_ref="某人")
+            self.assertEqual(len(store.list()), count)
 
     def test_history_chain_oldest_to_newest(self):
         v1 = self.store.add("rule", "v1", source="s", about_person=PERSON)

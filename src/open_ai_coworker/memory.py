@@ -77,8 +77,14 @@ class AliasResolver:
 
     @classmethod
     def from_file(cls, path: str | Path) -> "AliasResolver":
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls(data.get("aliases", {}))
+        """文件不存在视为空表；内容有误抛 ValueError。"""
+        path = Path(path)
+        if not path.exists():
+            return cls()
+        try:
+            return cls(json.loads(path.read_text(encoding="utf-8")).get("aliases", {}))
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise ValueError(f"别名表 {path} 有误，请先修正：{exc}") from exc
 
     def resolve(self, ref: str | None, entity: str) -> str | None:
         if not ref or not ref.strip():
@@ -97,10 +103,8 @@ class MemoryStore:
         alias_file: str | Path | None = None,
     ):
         self.path = Path(path)
-        if alias_file is not None and Path(alias_file).exists():
-            self.resolver = AliasResolver.from_file(alias_file)
-        else:
-            self.resolver = AliasResolver(aliases)
+        self._aliases = aliases
+        self._alias_file = alias_file
         self._load()  # 尽早发现文件格式错误；不缓存，读写都用局部快照
 
     def _load(self) -> list[dict]:
@@ -110,6 +114,12 @@ class MemoryStore:
         if not isinstance(data, list):
             raise ValueError("记忆文件格式错误：应为条目列表")
         return data
+
+    def _resolver(self) -> AliasResolver:
+        """用到时才读别名表：表写坏了只影响按原文关联，不挡其他命令。"""
+        if self._alias_file is not None:
+            return AliasResolver.from_file(self._alias_file)
+        return AliasResolver(self._aliases)
 
     def _save(self, entries: list[dict]) -> None:
         write_json(self.path, entries)
@@ -138,7 +148,7 @@ class MemoryStore:
         if urn is not None:
             return validate_link_urn(urn, entity), ref, False
         if ref is not None:
-            resolved = self.resolver.resolve(ref, entity)
+            resolved = self._resolver().resolve(ref, entity)
             return resolved, ref, resolved is None
         if old is not None:
             return (
@@ -271,6 +281,27 @@ class MemoryStore:
             or policy.can_use_memory_across_groups(entry["source_group"], group_id).allowed
         ]
 
+    def split_for_group(
+        self, entries: list[dict], group_id: str, policy: PermissionPolicy
+    ) -> tuple[list[dict], int]:
+        """把条目分成可在 group_id 使用的，和只能报数量的条数。
+
+        旧版本未标来源群、后来纠正时才归入某群的，按后来的群判定：
+        否则改归敏感群之后，旧版本的内容仍会露给别的群。
+        """
+        by_id = {entry["id"]: entry for entry in self._load()}
+        visible = []
+        for entry in entries:
+            source_group, current, seen = entry.get("source_group"), entry, set()
+            while source_group is None and current is not None and current["id"] not in seen:
+                seen.add(current["id"])
+                current = by_id.get(current.get("superseded_by"))
+                source_group = current.get("source_group") if current else None
+            if (source_group is None
+                    or policy.can_use_memory_across_groups(source_group, group_id).allowed):
+                visible.append(entry)
+        return visible, len(entries) - len(visible)
+
     def recall(
         self,
         about_person: str | None = None,
@@ -284,9 +315,12 @@ class MemoryStore:
 
         默认只报 active；include_superseded=True 才含历史。
         给了 for_group+policy 时，敏感群来源、不能跨群使用的条目
-        只计 withheld_count、不露内容（与 list_for_group 同一隔离规则）。
+        只计 withheld_count、不露内容（见 split_for_group）。
+        两者必须同时给，只给一个抛 ValueError，避免漏传时不隔离。
         返回 {"entries": [...], "withheld_count": int}。
         """
+        if (for_group is None) != (policy is None):
+            raise ValueError("for_group 和 policy 必须同时给，否则无法做群隔离")
         if about_person is not None:
             about_person = validate_link_urn(about_person, "Person")
         if about_project is not None:
@@ -300,20 +334,14 @@ class MemoryStore:
                 continue
             if about_project is not None and entry["about_project"] != about_project:
                 continue
-            source_group = entry.get("source_group")
-            if (
-                for_group is not None
-                and policy is not None
-                and source_group is not None
-                and not policy.can_use_memory_across_groups(source_group, for_group).allowed
-            ):
-                withheld += 1
-                continue
             entries.append(entry)
+        if policy is not None:
+            entries, withheld = self.split_for_group(entries, for_group, policy)
         return {"entries": entries, "withheld_count": withheld}
 
     def history(self, entry_id: str) -> list[dict]:
         """纠正链：从最旧到最新，含全部版本，什么都不删。
+        不做群隔离；给某群看之前先过 split_for_group。
 
         entry_id 可为条目 id 或本体编号 urn:onto:coworker:MemoryEntry:<id>。
         """

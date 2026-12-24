@@ -35,7 +35,8 @@ Field-level linking is implemented in `src/open_ai_coworker/memory.py`
   probes: active entries only by default, history on request; with a
   target group + permission policy, sensitive-group entries are withheld
   and reported as a count, content not exposed (same isolation rule as
-  `list_for_group`).
+  `list_for_group`). Older versions follow the group a later correction
+  assigned. Group and policy must be passed together.
 - `MemoryStore.history(id_or_urn)` returns the full supersedes chain,
   oldest to newest. `MemoryStore.link_rate()` reports linked/should-link
   with denominators per relation.
