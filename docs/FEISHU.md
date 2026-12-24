@@ -92,7 +92,9 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 每次回调都按当前档案判定，停用后立即停止接收。
 
 白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
-同一条消息按 `message_id` 去重；
+同一条消息按 `message_id` 去重。记录里的 `reply_to` 是它直接回复的那条消息的 ID，
+`sender_type` 是发送者类型（如 `user`）；目前只保存，不用于起草，也不发给模型。
+旧记录没有这两项，不会补上。
 加 `--auto-draft` 后，群里 @ 机器人的问题会自动起草并发审批卡片，批准后
 回复原消息；默认关闭，启用方法见 [MODEL-DESIGN.md](MODEL-DESIGN.md)。
 
@@ -266,6 +268,8 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 - [ ] 未批准（pending）草稿发送被拒绝
 - [ ] 事件订阅 challenge 验证通过（后台保存成功）
 - [ ] 群里发消息，`inbox.jsonl` 出现对应记录，chat_id/sender/text 正确
+- [ ] 在群里回复某条消息，新记录的 `reply_to` 等于被回复那条的 `message_id`；
+      直接发的消息 `reply_to` 为空；`sender_type` 为 `user`
 - [ ] 白名单外群发消息不落盘
 - [ ] 停用（suspend）后不再收消息，已批准草稿也发不出去
 - [ ] 私聊发配对码后收到核对码，confirm 后 `people list` 显示 active

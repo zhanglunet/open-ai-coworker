@@ -414,6 +414,7 @@ class FeishuAdapter:
             mention_names=tuple(names),
             sender_type=(event.get("sender") or {}).get("sender_type") or "",
             created_at=created_at,
+            reply_to=message.get("parent_id") or "",
         )
 
 

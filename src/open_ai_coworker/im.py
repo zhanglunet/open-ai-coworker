@@ -58,6 +58,7 @@ class InboundMessage:
     mention_names: tuple[str, ...] = field(default_factory=tuple)  # 显示名，与 mentions 对应
     sender_type: str = ""  # 如 "user"；平台没给则为空
     created_at: float = 0.0  # 消息发送时间（Unix 秒）；平台没给则为 0
+    reply_to: str = ""  # 直接回复的那条消息的 ID；不是回复或平台没给则为空
 
 
 @runtime_checkable

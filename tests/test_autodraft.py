@@ -81,6 +81,14 @@ class FeishuReplyTest(ApprovalCase):
         parsed = make_adapter(FakeTransport([])).parse_event(payload)
         self.assertEqual((parsed.mentions, parsed.mention_keys), ((BOT,), ("@_user_1",)))
         self.assertEqual((parsed.sender_type, parsed.created_at), ("user", 1700000000.5))
+        self.assertEqual(parsed.reply_to, "")  # 不是回复，平台不给 parent_id
+
+    def test_parsed_reply_to(self):
+        payload = {"header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
+                   "event": {"message": {"chat_id": "g1", "message_id": "om_3", "content": "{}",
+                                         "root_id": "om_1", "parent_id": "om_2"}}}
+        parsed = make_adapter(FakeTransport([])).parse_event(payload)
+        self.assertEqual(parsed.reply_to, "om_2")  # 直接回复的那条，不是话题的第一条
 
 
 class WorkerTest(ApprovalCase):
