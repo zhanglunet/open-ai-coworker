@@ -36,8 +36,8 @@
   - `InvalidTransition`, `Onboarding`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
-- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `authorize_model_use(onboarding, group_id, host, model)`
+- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `authorize_draft(onboarding, draft)`, `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - `CoworkerProfile`
 - `src/open_ai_coworker/proposals.py` — 群里提出的记忆：群成员 @ 机器人说「记住……」，直属上级批准后才写入团队记忆。
@@ -72,6 +72,7 @@
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`

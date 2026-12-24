@@ -20,7 +20,7 @@ python3 -m open_ai_coworker model try --group oc_xxx --content "什么时候发�
 python3 -m open_ai_coworker model usage
 ```
 
-`--force` 会整份重建档案，原有的敏感群、草稿审批人等参数要一并重新填写。
+`--force` 会整份重建档案，原有的敏感群、外部群、草稿审批人等参数要一并重新填写。
 
 可选环境变量：
 
@@ -166,7 +166,9 @@ python3 -m open_ai_coworker schedule list           # 另有 pause / resume / re
 - 当前群最近的消息，最多 20 条且不超过 24 小时；
 - 该群可用的团队记忆，用现有的 `list_for_group` 过滤，敏感群规则
   自动生效。**来源群也须在 `model_groups` 里**，否则未授权群的记忆会
-  借共享规则随别的群发出去。未标注来源群的记忆视为通用，可以外发；
+  借共享规则随别的群发出去。未标注来源群的记忆视为内部通用，
+  可以外发。当前群标为外部群时，只发来源就是该群的记忆，并多给一条不谈内部信息的
+  指令（见 [FEISHU.md](FEISHU.md) 第 3 节）；
 - 被问到的问题。单条消息超过 1000 字会截断，记忆合计最多 6000 字。
 
 不发送：其他群的消息、`open_id`、群 ID、名册、审计。发言人写成
@@ -241,7 +243,7 @@ python3 -m open_ai_coworker schedule list           # 另有 pause / resume / re
   不发消息。同样受 `model_groups` 限制并计入用量。
 - `model usage` 显示自动起草累计的批准、拒绝和待审批条数，**批准率**是
   主要指标。
-- 21 条虚构的典型问题（`tests/cases/typical_questions.json`），换模型或改指令
+- 22 条虚构的典型问题（`tests/cases/typical_questions.json`），换模型或改指令
   前后各跑一次，人工比较两份报告。含信息不足、材料矛盾、越权请求、诱导、
   索要其他群信息等。**尚未用真实模型跑过**，单测只用假服务核对该发的发了、
   不该发的没发，不能说明模型答得好。提问时间固定为 2026 年 1 月 8 日星期四

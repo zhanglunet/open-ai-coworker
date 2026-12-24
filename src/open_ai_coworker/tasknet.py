@@ -580,6 +580,7 @@ class TasknetClient:
         draft = self.drafts.add(
             content, task.target_group or "tasknet", created_by=self.actor,
             reply_to=f"task:{task.idempotency_key}", question=task.title,
+            external=task.target_group in self.onboarding.profile.external_groups,
         )
         self._audit("task.draft", task, f"draft={draft['id']} risk={task.risk_level}")
         if task.risk_level == RISK_L2:

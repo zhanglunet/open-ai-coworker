@@ -39,6 +39,7 @@ class CoworkerProfile:
     scopes: 能力范围声明，如 ["read:group", "draft:reply"]。
     group_allowlist: 允许进入/读取的工作群 ID 白名单。
     sensitive_groups: 敏感群 ID；其记忆不跨群使用（见 permissions）。
+    external_groups: 有外部人员的群 ID；只使用该群自己的记忆（见 permissions）。
     department_approver: 部门审批人；默认不能与直属上级是同一人，
         须 allow_same_approver 显式放开。
     draft_approvers: 除直属上级外可批准草稿的人。
@@ -55,6 +56,7 @@ class CoworkerProfile:
     scopes: list[str] = field(default_factory=list)
     group_allowlist: list[str] = field(default_factory=list)
     sensitive_groups: list[str] = field(default_factory=list)
+    external_groups: list[str] = field(default_factory=list)
     department_approver: str = ""
     draft_approvers: list[str] = field(default_factory=list)
     allow_same_approver: bool = False
@@ -77,6 +79,10 @@ class CoworkerProfile:
         unknown = [g for g in self.sensitive_groups if g not in self.group_allowlist]
         if unknown:
             raise ValueError(f"敏感群必须先在白名单内: {unknown}")
+        self.external_groups = _clean_list(self.external_groups, "external_groups")
+        unknown = [g for g in self.external_groups if g not in self.group_allowlist]
+        if unknown:
+            raise ValueError(f"外部群必须先在白名单内: {unknown}")
         self.department_approver = self.department_approver.strip()
         self.draft_approvers = _clean_list(self.draft_approvers, "draft_approvers")
         if self.department_approver == self.supervisor and not self.allow_same_approver:
@@ -112,6 +118,7 @@ class CoworkerProfile:
             "scopes": list(self.scopes),
             "group_allowlist": list(self.group_allowlist),
             "sensitive_groups": list(self.sensitive_groups),
+            "external_groups": list(self.external_groups),
             "department_approver": self.department_approver,
             "draft_approvers": list(self.draft_approvers),
             "allow_same_approver": self.allow_same_approver,
@@ -134,6 +141,7 @@ class CoworkerProfile:
             scopes=data.get("scopes", []),
             group_allowlist=data.get("group_allowlist", []),
             sensitive_groups=data.get("sensitive_groups", []),
+            external_groups=data.get("external_groups", []),
             department_approver=data.get("department_approver", ""),
             draft_approvers=data.get("draft_approvers", []),
             allow_same_approver=data.get("allow_same_approver", False),

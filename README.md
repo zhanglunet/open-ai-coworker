@@ -12,6 +12,7 @@
 |---|---|
 | 档案、两道入职审批、停用与恢复 | 已实现 |
 | 群白名单、敏感群隔离、草稿人工审批、审计日志 | 已实现 |
+| 外部群标记：有外部人员的群只用本群记忆，审批时提醒 | 已实现，未经真实租户验收 |
 | 团队记忆（可纠正、可追溯、可关联到人员和项目） | 已实现 |
 | 在群里教它记东西：@ 它说「记住……」，上级批准后写入 | 已实现，默认关闭，未经真实租户验收 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
@@ -45,7 +46,7 @@
 ### 架构六层
 
 1. **身份层**（已实现）：AI 同事档案——姓名/部门/直属上级/可协作范围；入职状态机 `draft → pending_supervisor → pending_department → active`，可停用，停用后恢复须重新审批。审批人可绑定飞书账号、本人点卡片批准（[docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md)）；默认的 `local` 模式下身份仍是自报的，仅供试用。
-2. **权限层**（已实现）：群白名单、敏感群记忆隔离、写操作默认人工审批、scope 能力声明检查。
+2. **权限层**（已实现）：群白名单、敏感群记忆隔离、外部群不带入内部记忆、写操作默认人工审批、scope 能力声明检查。
 3. **记忆层**（已实现 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。条目可关联本体稳定编号（about_person/about_project，见 [docs/ontology-pilot.md](docs/ontology-pilot.md)）。
 4. **运行时**（部分实现）：定时起草已实现（见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#定时任务)）；长程任务、催办与巡检、沙箱执行未实现。
 5. **连接层**（已实现飞书）：IM 抽象层（`im.IMAdapter`）+ 飞书企业自建应用机器人真接入（发送过草稿门、事件订阅 webhook 收消息；**代码已实现、mock 单测覆盖，未经真实租户验收**，见 [docs/FEISHU.md](docs/FEISHU.md)）。第二期接其他 IM——企业微信智能机器人长连接优先，个人微信只研究不接入（[docs/WECHAT-RESEARCH.md](docs/WECHAT-RESEARCH.md)）；业务系统走 MCP 连接器（后续期）。
@@ -95,6 +96,7 @@ python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 python3 -m open_ai_coworker memory add --kind rule \
   --content "周报周四 17 点前交" --source 王经理纠正
 # 来自某个群的记忆用 --group 标注来源；敏感群的记忆不会出现在其他群的列表里
+# 有外部人员的群，建档案时用 --external-groups 标出，见 docs/FEISHU.md 第 3 节
 python3 -m open_ai_coworker memory list --group oc_group1
 python3 -m open_ai_coworker memory list
 
@@ -122,7 +124,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 21 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 22 条虚构的典型问题，人工比较回答。
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 

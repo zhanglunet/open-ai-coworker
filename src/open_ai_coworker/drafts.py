@@ -51,6 +51,7 @@ class DraftQueue:
     def add(
         self, content: str, group_id: str, created_by: str, allow_mentions: bool = False,
         reply_to: str = "", question: str = "", run_id: str = "", schedule: str = "",
+        external: bool = False,
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -59,6 +60,8 @@ class DraftQueue:
         同一条消息至多一份草稿，已有则原样返回。
         定时任务起草的没有 reply_to，改填 run_id（这次运行的编号，同样
         至多一份草稿）、schedule（任务名称和触发时间），question 为任务要求。
+        external 表示起草时该群已标为外部群，批准和发送时据此核对
+        （见 permissions.check_external_mark）。
         """
         if not allow_mentions:
             content = strip_mentions(content)
@@ -82,6 +85,7 @@ class DraftQueue:
             "question": question,
             "run_id": run_id,
             "schedule": schedule,
+            "external": external,
         }
         with file_lock(self.path):
             drafts = self._load()
@@ -90,7 +94,8 @@ class DraftQueue:
             drafts.append(draft)
             self._save(drafts)
         if self.audit is not None:
-            detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "")
+            detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "") + (
+                " external=1" if external else "")
             self.audit.append(created_by, "draft.add", draft["id"], detail,
                               via="auto" if reply_to or run_id else "cli")
         return draft

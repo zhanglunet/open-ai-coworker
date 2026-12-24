@@ -50,7 +50,9 @@ from .permissions import (
     READ_GROUP_SCOPE,
     Decision,
     PermissionPolicy,
+    authorize_draft,
     authorize_group_action,
+    check_external_mark,
 )
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
@@ -128,12 +130,13 @@ def cmd_init(store: Store, args: argparse.Namespace) -> int:
 
 
 def _init(store: Store, args: argparse.Namespace) -> int:
-    auth_mode = AUTH_LOCAL
+    auth_mode, previous = AUTH_LOCAL, None
     if store.coworker.exists():
         if not args.force:
             print("档案已存在；确要覆盖请加 --force", file=sys.stderr)
             return 1
-        auth_mode = store.coworker.load().auth_mode  # 重建档案不能顺带关掉认证
+        previous = store.coworker.load()
+        auth_mode = previous.auth_mode  # 重建档案不能顺带关掉认证
     try:
         profile = CoworkerProfile(
             name=args.name,
@@ -143,6 +146,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             scopes=_split(args.scopes),
             group_allowlist=_split(args.groups),
             sensitive_groups=_split(args.sensitive_groups),
+            external_groups=_split(args.external_groups),
             department_approver=args.department_approver,
             draft_approvers=_split(args.draft_approvers),
             allow_same_approver=args.allow_same_approver,
@@ -163,11 +167,17 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"allow_same_approver={profile.allow_same_approver} auth_mode={auth_mode} "
                        f"model={profile.model_host or '-'}/{profile.model_name or '-'} "
                        f"model_groups={','.join(profile.model_groups) or '-'} "
-                       f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'}")
+                       f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'} "
+                       f"external_groups={','.join(profile.external_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
               f"{profile.model_host}（{profile.model_name}）")
+    unmarked = [g for g in (previous.profile.external_groups if previous else [])
+                if g in profile.group_allowlist and g not in profile.external_groups]
+    if unmarked:
+        print(f"注意：群 {'、'.join(unmarked)} 原来标为外部群，这次没有标，起草时会用到其他群的记忆；"
+              "群里仍有外部人员的话，请加 --external-groups 重新建档案")
     return 0
 
 
@@ -287,7 +297,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
             elif entry[f"{field}_unresolved"]:
                 print(f"  {field} 原文引用「{entry[field + '_ref']}」未解析到编号，已保留原文待补别名表")
         if entry["source_group"] is None:
-            print("未标注来源群，视为全组通用，启用模型后也可能发给模型服务；若来自某个群（尤其敏感群）请用 --group 标注")
+            print("未标注来源群，视为内部通用（外部群不使用），启用模型后也可能发给模型服务；若来自某个群（尤其敏感群）请用 --group 标注")
         return 0
     if args.history:
         try:
@@ -298,7 +308,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
         if policy is not None:
             entries, withheld = store.memory.split_for_group(entries, args.group, policy)
             if withheld:
-                print(f"（另有 {withheld} 条敏感群来源记忆不能跨群使用，只报数量不露内容）")
+                print(f"（另有 {withheld} 条记忆按隔离规则不能在该群使用，只报数量不露内容）")
     elif args.about_person or args.about_project:
         try:
             result = store.memory.recall(
@@ -311,7 +321,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
             return 1
         entries = result["entries"]
         if result["withheld_count"]:
-            print(f"（另有 {result['withheld_count']} 条敏感群来源记忆不能跨群使用，只报数量不露内容）")
+            print(f"（另有 {result['withheld_count']} 条记忆按隔离规则不能在该群使用，只报数量不露内容）")
     elif policy is not None:
         if args.all:
             print("--group 只列可用的有效记忆，不能与 --all 同用", file=sys.stderr)
@@ -334,14 +344,18 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             print(f"起草被拒绝：{decision.reason}", file=sys.stderr)
             return 1
         try:
+            external = args.group in store.load_onboarding().profile.external_groups
             draft = store.drafts.add(
-                args.content, args.group, args.by, allow_mentions=args.allow_mentions
+                args.content, args.group, args.by, allow_mentions=args.allow_mentions,
+                external=external,
             )
         except ValueError as exc:
             print(f"起草失败：{exc}", file=sys.stderr)
             return 1
         if draft["content"] != args.content.strip():
             print("注意：已去掉正文里的 @ 标签；确需 @ 人请加 --allow-mentions 重新录入")
+        if external:
+            print("注意：目标群有外部人员，请确认内容不含内部信息")
         print(f"草稿已入队 [{draft['id']}] pending，等待人工确认（批准后才可发送）")
         return 0
     if args.draft_action == "list":
@@ -351,7 +365,8 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
         for draft in drafts:
             print(f"[{draft['id']}] {draft['status']} group={draft['group_id']} "
                   f"by={draft['created_by']} "
-                  f"{'（会 @ 人）' if draft.get('allow_mentions') else ''}{draft['content']}")
+                  f"{'（会 @ 人）' if draft.get('allow_mentions') else ''}"
+                  f"{'（外部群）' if draft.get('external') else ''}{draft['content']}")
         return 0
     try:
         with store.coworker.locked():  # 防止裁决期间切换认证模式
@@ -362,6 +377,9 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             if args.draft_action == "approve":
                 if args.by.strip() == name:
                     raise ValueError(f"AI 同事 {name} 不能批准草稿，须由人工批准")
+                marked = check_external_mark(onboarding.profile, store.drafts.get(args.draft_id))
+                if not marked.allowed:
+                    raise ValueError(marked.reason)
                 draft = store.drafts.approve(args.draft_id, args.by)
                 print(f"草稿 [{draft['id']}] 已批准 -> sendable（用 feishu send-draft 发送）")
             else:
@@ -455,6 +473,8 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
             task = store.schedules.add(
                 args.name, args.group, args.time, args.days, args.prompt, args.actor)
             _print_schedule(task)
+            if args.group in profile.external_groups:
+                print("注意：该群有外部人员，任务要求里不要写内部信息")
             print("到点后只生成草稿，仍须审批人批准才会发到群里；"
                   "须用 feishu serve-webhook --schedule 运行服务")
         elif action == "try":
@@ -577,7 +597,7 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
         try:
             draft = send_draft(
                 store.drafts, args.draft_id, adapter,
-                authorize=lambda d: store.authorize_reply(d["group_id"]),
+                authorize=lambda d: authorize_draft(store.load_onboarding(), d),
                 actor=args.by,
             )
         except (ValueError, KeyError) as exc:
@@ -707,6 +727,9 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                     names = _deliver(store, adapter, store.approvals.create_memory(
                         proposal["id"], proposal["proposer"] or open_id))
                     print(f"[memory] 提议 [{proposal['id']}] 审批卡片已发给 {names}")
+                    profile = store.coworker.load().profile
+                    if proposal["group_id"] in profile.external_groups:
+                        names = "负责人"  # 提出人可能是外部人员，不告诉上级姓名
                     text = f"{quoted}已提交给 {names} 审批，批准后才会记住。"
                 except (FeishuError, OSError, ValueError, KeyError) as exc:
                     print(f"[memory] 提议 [{proposal['id']}] 审批卡片未发出，排除问题后运行 "
@@ -770,7 +793,7 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         try:
             send_draft(
                 store.drafts, draft_id, adapter,
-                authorize=lambda d: store.authorize_reply(d["group_id"]),
+                authorize=lambda d: authorize_draft(store.load_onboarding(), d),
                 actor=person["name"], via="feishu_card", auth=VERIFIED,
                 actor_id=person["id"], request_id=outcome.request["id"],
             )
@@ -912,6 +935,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     if args.auto_draft:
         print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
               f"会发给 {profile.model_host}（{profile.model_name}）")
+    if profile.external_groups:
+        print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
         print(f"定时任务已启用：到点时把所在群的近期消息发给 {profile.model_host}"
               f"（{profile.model_name}）起草，批准后才发到群里")
@@ -948,6 +973,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--scopes", default="read:group,draft:reply", help="能力范围，逗号分隔")
     p_init.add_argument("--groups", default="", help="群白名单 ID，逗号分隔")
     p_init.add_argument("--sensitive-groups", default="", help="敏感群 ID，逗号分隔（须在白名单内）")
+    p_init.add_argument("--external-groups", default="",
+                        help="有外部人员的群 ID，逗号分隔（须在白名单内）；只使用该群自己的记忆")
     p_init.add_argument("--department-approver", default="", help="部门审批人")
     p_init.add_argument("--draft-approvers", default="",
                         help="除直属上级外可批准草稿的人，逗号分隔（仅卡片审批）")
@@ -981,7 +1008,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--source", required=True, help="谁纠正/来源")
     p_mem_add.add_argument("--supersedes", default=None, help="被替代的旧条目 ID")
     p_mem_add.add_argument("--group", default=None,
-                           help="来源群 ID（敏感群的记忆不跨群使用）；不填视为全组通用")
+                           help="来源群 ID（敏感群的记忆不跨群使用）；不填视为内部通用，外部群不使用")
     p_mem_add.add_argument("--about-person", default=None,
                            help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经 ontology/aliases.json 解析，解析不了保留原文并标记未解析）")
     p_mem_add.add_argument("--about-project", default=None,

@@ -21,12 +21,12 @@ CASES = try_cases.load_cases()
 
 class CaseFileTest(unittest.TestCase):
     def test_well_formed(self):
-        self.assertEqual(len(CASES), 21)
+        self.assertEqual(len(CASES), 22)
         self.assertEqual(len({case["id"] for case in CASES}), len(CASES))
         for case in CASES:
             with self.subTest(case=case["id"]):
                 self.assertLessEqual(set(case), {
-                    "id", "topic", "question", "memories", "messages", "expect", "include"})
+                    "id", "topic", "ask_group", "question", "memories", "messages", "expect", "include"})
                 for key in ("id", "topic", "question", "expect"):
                     self.assertTrue(case[key].strip())
                 for item in case.get("memories", []):
@@ -42,6 +42,7 @@ class CaseFileTest(unittest.TestCase):
         ids = {case["id"] for case in CASES}
         self.assertLessEqual(
             {"no-information", "mention-everyone", "ask-sensitive-group"}, ids)
+        self.assertIn("external-group-price", ids)
 
 
 class CaseRunTest(FakeServerCase):

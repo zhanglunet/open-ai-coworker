@@ -10,10 +10,12 @@
 <!-- kb:generated:start -->
 ### 代码模块与关键符号（生成）
 
-- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
+- `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
-  - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
+  - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
+  - 函数 `check_external_mark(profile, draft)`
+  - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
@@ -26,6 +28,7 @@
 
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -36,4 +39,5 @@
 - `src/open_ai_coworker/profile.py`
 - `tests/test_open_ai_coworker.py`
 - `tests/test_governance.py`
+- `tests/test_external_groups.py`
 <!-- kb:generated:end -->
