@@ -145,7 +145,11 @@ REQUIREMENTS: list[dict] = [
         "id": "tasknet-agentnet",
         "title": "与任务网/AgentNet 结合",
         "status": "架构设计，未接通",
-        "docs": ["docs/TASKNET-AGENTNET.md", "docs/agent-card.example.json"],
+        "docs": [
+            "docs/TASKNET-AGENTNET.md",
+            "docs/DEPLOYMENT-MODES.md",
+            "docs/agent-card.example.json",
+        ],
         "files": [
             "src/open_ai_coworker/permissions.py",
             "src/open_ai_coworker/drafts.py",
