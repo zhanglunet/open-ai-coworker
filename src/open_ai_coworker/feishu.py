@@ -70,8 +70,13 @@ def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> d
     }
 
 
-def approval_card(title: str, lines: list[str], request_id: str, approve_label: str) -> dict:
-    """待审批卡片。按钮只带请求 ID 和动作，不带任何身份或权限信息。"""
+def approval_card(
+    title: str, lines: list[str], request_id: str, approve_label: str, person_open_id: str = "",
+) -> dict:
+    """待审批卡片。按钮只带请求 ID 和动作，不带任何身份或权限信息。
+
+    person_open_id 给定时在顶部展示该成员的头像和姓名，由飞书按 ID 显示。
+    """
     def button(label: str, style: str, decision: str) -> dict:
         value = {"request_id": request_id, "decision": decision}
         return {
@@ -84,6 +89,10 @@ def approval_card(title: str, lines: list[str], request_id: str, approve_label: 
         button(approve_label, "primary", "approve"),
         button("拒绝", "danger", "reject"),
     ])
+    if person_open_id:
+        card["body"]["elements"].insert(0, {
+            "tag": "person", "user_id": person_open_id, "size": "small", "show_name": True,
+        })
     if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > MAX_CARD_BYTES:
         raise ValueError("内容过长，卡片放不下全文；请缩短后重新发起")
     return card
@@ -241,7 +250,7 @@ class FeishuAdapter:
         return self._send("chat_id", chat_id, "text", {"text": content}, dedup_key, reply_to)
 
     def send_private_text(self, open_id: str, content: str) -> dict:
-        """私聊发文本。只用于固定的系统文案；AI 生成的内容须走草稿门。"""
+        """私聊发文本。只用于系统文案；AI 生成的内容须走草稿门。"""
         return self._send("open_id", open_id, "text", {"text": content})
 
     def send_private_card(self, open_id: str, card: dict) -> dict:
@@ -381,12 +390,13 @@ class FeishuAdapter:
                 text = json.loads(message.get("content") or "{}").get("text", "")
             except (ValueError, AttributeError):
                 text = ""
-        mentions, keys = [], []
+        mentions, keys, names = [], [], []
         for mention in message.get("mentions") or []:
             mention_id = (mention.get("id") or {}).get("open_id") or mention.get("name")
             if mention_id:
                 mentions.append(mention_id)
                 keys.append(mention.get("key") or "")
+                names.append(mention.get("name") or "")
         try:
             created_at = int(message.get("create_time") or 0) / 1000  # 毫秒
         except (TypeError, ValueError):
@@ -401,6 +411,7 @@ class FeishuAdapter:
             message_type=message_type,
             mentions=tuple(mentions),
             mention_keys=tuple(keys),
+            mention_names=tuple(names),
             sender_type=(event.get("sender") or {}).get("sender_type") or "",
             created_at=created_at,
         )

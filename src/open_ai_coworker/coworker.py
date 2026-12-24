@@ -1,6 +1,7 @@
 """AI 同事状态文件 coworker.json 的读写与认证模式切换。
 
-全局加锁顺序：approvals → coworker → 发送锁 → drafts，不得反向。
+全局加锁顺序：approvals → coworker → 发送锁 → drafts，不得反向；
+群里提出的记忆为 approvals → coworker → proposals → memory。
 """
 from __future__ import annotations
 

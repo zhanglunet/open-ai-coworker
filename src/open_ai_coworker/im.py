@@ -37,9 +37,9 @@ def strip_mentions(content: str) -> str:
     return _AT_OPEN.sub("＜", content)
 
 
-def remove_mention(text: str, key: str) -> str:
-    """去掉正文里的一个 @ 占位符；@_user_1 不会误伤 @_user_10。"""
-    return re.sub(re.escape(key) + r"(?![0-9])", "", text) if key else text
+def remove_mention(text: str, key: str, replacement: str = "") -> str:
+    """去掉或替换正文里的一个 @ 占位符；@_user_1 不会误伤 @_user_10。"""
+    return re.sub(re.escape(key) + r"(?![0-9])", lambda _: replacement, text) if key else text
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,7 @@ class InboundMessage:
     message_type: str = "text"
     mentions: tuple[str, ...] = field(default_factory=tuple)  # 被 @ 的用户 ID
     mention_keys: tuple[str, ...] = field(default_factory=tuple)  # 正文占位符，与 mentions 对应
+    mention_names: tuple[str, ...] = field(default_factory=tuple)  # 显示名，与 mentions 对应
     sender_type: str = ""  # 如 "user"；平台没给则为空
     created_at: float = 0.0  # 消息发送时间（Unix 秒）；平台没给则为 0
 

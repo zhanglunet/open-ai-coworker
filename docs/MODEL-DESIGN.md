@@ -205,7 +205,8 @@ python3 -m open_ai_coworker model jobs   # 最近的任务及失败、跳过原�
 python3 scripts/try_cases.py --model <模型名> --output 报告.md
 ```
 
-AI 不会自动把群消息写进团队记忆，记忆仍由人录入，避免一条错误或
+AI 不会自动把群消息写进团队记忆。记忆由人录入，或由群成员明确说「记住……」
+并经直属上级批准后写入（见 [FEISHU.md](FEISHU.md) 第 10 节），避免一条错误或
 恶意消息长期影响以后的回复。
 
 ## 实施拆分

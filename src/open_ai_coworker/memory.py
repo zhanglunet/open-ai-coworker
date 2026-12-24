@@ -169,9 +169,11 @@ class MemoryStore:
         about_project: str | None = None,
         about_person_ref: str | None = None,
         about_project_ref: str | None = None,
+        proposal_id: str | None = None,
     ) -> dict:
         """新增条目。替代旧条目时沿用其来源群，不允许改挂到别的群；
-        本体关联未显式给出时继承旧条目，给了则改挂。"""
+        本体关联未显式给出时继承旧条目，给了则改挂。
+        proposal_id 是群里提出的记忆的提议 ID，同一提议只写入一次。"""
         if kind not in KINDS:
             raise ValueError(f"kind 必须是 {KINDS} 之一，收到 {kind}")
         if not content.strip():
@@ -181,6 +183,10 @@ class MemoryStore:
         source_group = (source_group or "").strip() or None
         with file_lock(self.path):
             entries = self._load()
+            if proposal_id is not None:
+                for existing in entries:
+                    if existing.get("proposal_id") == proposal_id:
+                        return existing
             version = 1
             old = None
             if supersedes is not None:
@@ -217,6 +223,8 @@ class MemoryStore:
                 "about_person_unresolved": person_unresolved,
                 "about_project_unresolved": project_unresolved,
             }
+            if proposal_id is not None:
+                entry["proposal_id"] = proposal_id
             if old is not None:
                 old["status"] = "superseded"
                 old["superseded_by"] = entry["id"]

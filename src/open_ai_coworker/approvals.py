@@ -1,10 +1,10 @@
-"""卡片审批：入职两道审批与草稿审批的请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿和群里提出的记忆，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts（见 coworker 模块）。
+加锁顺序：approvals → coworker → drafts 或 proposals → memory（见 coworker 模块）。
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import hashlib
 import json
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -29,8 +29,10 @@ from .onboarding import (
     Onboarding,
 )
 from .people import PeopleStore
-from .permissions import DRAFT_REPLY_SCOPE, authorize_group_action
+from .permissions import DRAFT_REPLY_SCOPE, READ_GROUP_SCOPE, authorize_group_action
 from .profile import CoworkerProfile
+from .proposals import PENDING as PROPOSAL_PENDING
+from .proposals import MemoryProposals
 from .storage import file_lock, write_json
 
 APPROVE = "approve"
@@ -39,6 +41,8 @@ REJECT = "reject"
 KIND_DRAFT = "draft"
 KIND_SUPERVISOR = "onboard_supervisor"
 KIND_DEPARTMENT = "onboard_department"
+KIND_MEMORY = "memory"
+_MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
 
 PENDING = "pending"
@@ -60,6 +64,7 @@ class Ticket:
     request: dict
     lines: list[str]
     approvers: list[dict]
+    person_open_id: str = ""  # 卡片上展示的提出人
 
 
 @dataclass(frozen=True)
@@ -105,6 +110,28 @@ def _draft_lines(draft: dict) -> list[str]:
     return lines
 
 
+def _proposal_digest(proposal: dict) -> str:
+    return _digest([
+        proposal[key] for key in ("group_id", "kind", "content", "proposer_open_id", "message_id")
+    ])
+
+
+def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
+    group = proposal["group_id"]
+    lines = [
+        f"提出人：{proposal['proposer'] or proposal['proposer_open_id']}",
+        f"来源群：{group}",
+        f"类型：{_MEMORY_KIND_NAMES[proposal['kind']]}",
+        "要记住的内容（群成员所写）：",
+        proposal["content"],
+        "来自敏感群，只在该群使用" if group in profile.sensitive_groups
+        else "批准后，其他非敏感群也可使用",
+    ]
+    if group in profile.model_groups:
+        lines.append(f"起草回复时可能发给模型服务 {profile.model_host}")
+    return lines
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -142,6 +169,7 @@ class Approvals:
         drafts: DraftQueue,
         people: PeopleStore,
         audit: AuditLog,
+        proposals: MemoryProposals,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -149,6 +177,7 @@ class Approvals:
         self.drafts = drafts
         self.people = people
         self.audit = audit
+        self.proposals = proposals
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -176,6 +205,7 @@ class Approvals:
             KIND_DRAFT: [profile.supervisor, *profile.draft_approvers],
             KIND_SUPERVISOR: [profile.supervisor],
             KIND_DEPARTMENT: [profile.department_approver],
+            KIND_MEMORY: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -210,6 +240,26 @@ class Approvals:
         return self._create(
             KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft), approvers, actor
         )
+
+    def create_memory(self, proposal_id: str, actor: str) -> Ticket:
+        """为群里提出的记忆创建请求，只由直属上级审批。可用来重发。"""
+        proposal = self.proposals.get(proposal_id)
+        if proposal["status"] != PROPOSAL_PENDING:
+            raise ValueError(f"提议 {proposal_id} 已是 {proposal['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_group_action(onboarding, proposal["group_id"], READ_GROUP_SCOPE)
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        ticket = self._create(
+            KIND_MEMORY, proposal_id, _proposal_digest(proposal),
+            _proposal_lines(proposal, onboarding.profile),
+            self._approvers(KIND_MEMORY, onboarding, None), actor,
+        )
+        return replace(ticket, person_open_id=proposal["proposer_open_id"])
+
+    def requested(self, kind: str, target: str) -> bool:
+        """是否曾为该对象创建过请求（含已作废的）。"""
+        return any((r["kind"], r["target"]) == (kind, target) for r in self._load())
 
     def supervisor(self) -> dict:
         """当前直属上级的名册人员；未绑定时抛 ValueError。"""
@@ -302,7 +352,9 @@ class Approvals:
                 }.get(request["status"], "这张卡片已作废，请以最新卡片为准"))
             if self._clock() >= request["expires_at"]:
                 return Outcome("审批请求已过期，请重新发起")
-            apply = self._apply_draft if request["kind"] == KIND_DRAFT else self._apply_onboarding
+            apply = {
+                KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
+            }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
                     lines = apply(request, decision, person, identity)
@@ -347,6 +399,23 @@ class Approvals:
         else:
             self.drafts.reject(draft["id"], person["name"], **identity)
         return _draft_lines(draft)
+
+    def _apply_memory(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        proposal = self.proposals.get(request["target"])
+        if proposal["status"] != PROPOSAL_PENDING:
+            raise _Stale(f"提议已是 {proposal['status']}，本次点击未生效")
+        if _proposal_digest(proposal) != request["digest"]:
+            raise ValueError("提议内容与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_group_action(onboarding, proposal["group_id"], READ_GROUP_SCOPE)
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.proposals.decide(proposal["id"], decision == APPROVE, person["name"], **identity)
+        return _proposal_lines(proposal, onboarding.profile)
 
     def _apply_onboarding(
         self, request: dict, decision: str, person: dict, identity: dict

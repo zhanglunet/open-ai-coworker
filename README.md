@@ -13,6 +13,7 @@
 | 档案、两道入职审批、停用与恢复 | 已实现 |
 | 群白名单、敏感群隔离、草稿人工审批、审计日志 | 已实现 |
 | 团队记忆（可纠正、可追溯、可关联到人员和项目） | 已实现 |
+| 在群里教它记东西：@ 它说「记住……」，上级批准后写入 | 已实现（v0.4.0 之后新增，尚未发版），默认关闭，未经真实租户验收 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
@@ -110,6 +111,9 @@ export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 token>
 # 正式使用前请启用加密回调（FEISHU_ENCRYPT_KEY），见 docs/FEISHU.md 第 9 节
 python3 -m open_ai_coworker feishu serve-webhook --port 8765
 
+# 加 --teach 后，群成员可以 @ 机器人说「记住……」，直属上级在卡片上批准后写入
+# 团队记忆（v0.4.0 之后新增，须用 main 分支），见 docs/FEISHU.md 第 10 节
+
 # 6. 审计留痕
 python3 -m open_ai_coworker audit tail
 ```
@@ -122,7 +126,7 @@ python3 -m open_ai_coworker audit tail
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `usage.jsonl` / `jobs.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 
