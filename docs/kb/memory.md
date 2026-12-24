@@ -19,11 +19,11 @@
   - 类 `MemoryProposals`：`list(self, status)`, `get(self, proposal_id)`, `add(self, message, kind, content, proposer)`, `decide(self, proposal_id, approved, actor, **identity)`
   - 函数 `parse_remember(text)`
   - 函数 `name_mentions(text, message)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿和群里提出的记忆，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`

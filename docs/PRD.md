@@ -10,6 +10,7 @@
    - 档案字段：姓名、部门、直属上级、可协作同事、scopes（能力范围）、群白名单、敏感群、有外部人员的群。
    - 状态机：`draft → pending_supervisor → pending_department → active`；可 `suspended`；停用恢复回到 `draft` 重新审批。
    - 直属上级审批只能由档案中的直属上级本人执行；部门审批人可在档案中指定，默认不能与上级是同一人；审批被拒回到 `draft`；非法迁移抛错；每次迁移写审计。
+   - 工作要求：直属上级规定的做事方式（语气、格式、侧重点），可随时整份替换，不用重新入职审批；不改变权限边界，不用于外部群（docs/MODEL-DESIGN.md「工作要求」；未经真实租户验收）。
 2. **权限边界**
    - 群白名单：不在白名单的群不可读，也不可起草/发送。
    - 统一闸门：收消息、起草、发送都按当前档案检查在职状态、scope 与群白名单；停用后立即失效。
@@ -27,7 +28,7 @@
    - 可关联人员与项目的稳定编号，并按编号查询（docs/ontology-pilot.md）；起草时尚未使用这些关联。
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail，以及 via / auth（操作人身份是否认证）。
-   - 覆盖建档案、入职迁移、记忆写入与群内记忆的提出和裁决、草稿入队与裁决。
+   - 覆盖建档案、入职迁移、记忆写入与群内记忆的提出和裁决、工作要求的修改、草稿入队与裁决。
 6. **飞书真接入**（企业自建应用机器人，见 docs/FEISHU.md）
    - IM 抽象层 `im.IMAdapter`（`send_text` / `parse_event` → `InboundMessage`），飞书为第一期实现；第二期其他 IM（企微长连接优先）实现同一接口，个人微信只研究不接入（docs/WECHAT-RESEARCH.md）。
    - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN` / `FEISHU_ENCRYPT_KEY`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。

@@ -15,6 +15,7 @@
 | 外部群标记：有外部人员的群只用本群记忆，审批时提醒 | 已实现，未经真实租户验收 |
 | 团队记忆（可纠正、可追溯、可关联到人员和项目） | 已实现 |
 | 在群里教它记东西：@ 它说「记住……」，上级批准后写入 | 已实现，默认关闭，未经真实租户验收 |
+| 工作要求：直属上级随时修改它的做事方式，起草时按它来 | 已实现，未经真实模型与飞书租户验收 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
@@ -124,7 +125,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 22 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 22 条虚构的典型问题，人工比较回答。
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 

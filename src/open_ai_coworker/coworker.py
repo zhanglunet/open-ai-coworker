@@ -1,7 +1,8 @@
 """AI 同事状态文件 coworker.json 的读写与认证模式切换。
 
 全局加锁顺序：approvals → coworker → 发送锁 → drafts，不得反向；
-群里提出的记忆为 approvals → coworker → proposals → memory。
+群里提出的记忆为 approvals → coworker → proposals → memory；
+工作要求为 approvals → coworker → requirements。
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from .drafts import DraftQueue
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, Onboarding
 from .people import PeopleStore
 from .profile import CoworkerProfile
+from .requirements import RequirementStore
 from .storage import file_lock, write_json
 
 
@@ -67,10 +69,12 @@ class CoworkerStore:
         })
 
     def set_auth_mode(
-        self, mode: str, actor: str, people: PeopleStore, drafts: DraftQueue
+        self, mode: str, actor: str, people: PeopleStore, drafts: DraftQueue,
+        requirements: RequirementStore,
     ) -> Onboarding:
         """切换认证模式。以前的批准不能沿用：同事退回 draft，
-        已批准未发送的草稿退回待审批。对 feishu 重复执行即重新固定审批人。"""
+        已批准未发送的草稿退回待审批，启用 feishu 时自报身份设定的工作要求
+        退回待确认。对 feishu 重复执行即重新固定审批人。"""
         if mode not in (AUTH_LOCAL, AUTH_FEISHU):
             raise ValueError(f"未知的认证模式: {mode}")
         if not actor.strip():
@@ -84,6 +88,8 @@ class CoworkerStore:
             else:
                 current.profile.approver_ids = {}
             drafts.revoke_approvals(actor)
+            if mode == AUTH_FEISHU:
+                requirements.revoke_unverified(actor)
             onboarding = Onboarding(current.profile, audit=self.audit, auth_mode=mode)
             self.save(onboarding)
         self.audit.append(
