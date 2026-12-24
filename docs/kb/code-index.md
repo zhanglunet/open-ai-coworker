@@ -58,6 +58,7 @@
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）
+- [`docs/WEBSITE.md`](../WEBSITE.md) — 项目网站：用 Cloudflare 发布
 - [`docs/WECHAT-RESEARCH.md`](../WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
 - [`docs/ontology-pilot.md`](../ontology-pilot.md) — Ontology pilot: memory -> Person/Project
 
@@ -76,6 +77,7 @@
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+- `tests/test_site.py`：`SiteTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 

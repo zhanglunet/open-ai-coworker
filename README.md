@@ -2,9 +2,9 @@
 
 给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`）。
 
-**当前版本：v0.3.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)。
+**当前版本：v0.3.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
 
-> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
+> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
 
 ## 现在能做什么
 
@@ -16,7 +16,7 @@
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
-| 任务网领单客户端 + 模拟服务端 | 已实现，未与真实任务网/AgentNet 联调 |
+| 任务网领单客户端 + 模拟服务端 | 已实现，默认只整理文本、不调用模型；未与真实任务网/AgentNet 联调 |
 | 其他 IM、业务系统连接器、主动工作 | 未实现，见[路线图](#mvp-范围与路线图) |
 
 ## 与豆包「AI 同事」的差异
@@ -33,7 +33,13 @@
 
 一句话：**豆包有工牌，我们有档案、审批和审计**——编制模拟不了，但治理可以做得更透明。
 
-## 架构六层
+## 系统架构
+
+![系统架构图：群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里；任务网的写操作任务也先进草稿队列；档案、权限、团队记忆、审计与用量为各步共用](site/architecture.svg)
+
+蓝框已实现、本机可试；红色虚线框的代码已写好，但未经真实环境验证，飞书卡片审批也一样；灰色点线框还没有做。
+
+### 架构六层
 
 1. **身份层**（已实现）：AI 同事档案——姓名/部门/直属上级/可协作范围；入职状态机 `draft → pending_supervisor → pending_department → active`，可停用，停用后恢复须重新审批。审批人可绑定飞书账号、本人点卡片批准（[docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md)）；默认的 `local` 模式下身份仍是自报的，仅供试用。
 2. **权限层**（已实现）：群白名单、敏感群记忆隔离、写操作默认人工审批、scope 能力声明检查。
@@ -114,7 +120,9 @@ python3 -m open_ai_coworker audit tail
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
+
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 
