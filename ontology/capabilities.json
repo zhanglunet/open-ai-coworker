@@ -1,0 +1,1 @@
+{"capabilities":{"recall_memory":{"input":{"about_person":"core:Person","about_project":"core:Project"},"output":"MemoryEntry","write":false},"remember":{"gate":"review","input":{"about_person":"core:Person","about_project":"core:Project","evidence":"core:Evidence"},"output":"MemoryEntry","write":true}}}
