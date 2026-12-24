@@ -4,7 +4,7 @@
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、usage.jsonl（模型用量）、
-jobs.json（自动起草任务）、tasknet.json（领单幂等与处理状态），
+jobs.json（自动起草任务）、schedules.json（定时任务）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .approvals import (
     Ticket,
 )
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
-from .autodraft import AutoDrafter, JobQueue, question_for
+from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
 from .coworker import CoworkerStore, pin_approvers
 from .drafting import format_time, generate_reply
 from .drafts import DraftQueue, send_draft
@@ -55,6 +55,7 @@ from .permissions import (
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals, name_mentions, parse_remember
+from .schedules import ScheduleStore, describe, next_time
 from .tasknet import (
     DeploymentConfig,
     TasknetClient,
@@ -93,6 +94,7 @@ class Store:
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
         self.task_state = TaskStateStore(self.dir / "tasknet.json")
+        self.schedules = ScheduleStore(self.dir / "schedules.json", self.audit)
         self.proposals = MemoryProposals(
             self.dir / "memory_proposals.json", self.memory, self.audit)
         self.approvals = Approvals(
@@ -380,8 +382,13 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                   f"输入 {today['input_tokens']}、输出 {today['output_tokens']} token"
                   + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
                      if today["unknown_tokens"] else ""))
-            counts = Counter(d["status"] for d in store.drafts.list() if d.get("reply_to"))
-            print(f"自动起草累计 {sum(counts.values())} 条：批准 {counts['sendable'] + counts['sent']}、"
+            print(f"其中定时任务 {today['scheduled']} 次；" + (
+                f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
+                if usage.alert_percent else "用量提醒已关闭"))
+            counts = Counter(
+                d["status"] for d in store.drafts.list() if d.get("reply_to") or d.get("run_id"))
+            print(f"自动起草（含定时任务）累计 {sum(counts.values())} 条："
+                  f"批准 {counts['sendable'] + counts['sent']}、"
                   f"拒绝 {counts['rejected']}、待审批 {counts['pending']}")
             return 0
         if args.model_action == "jobs":
@@ -392,27 +399,77 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                 print(f"{job['message_id']} {job['status']} group={job['group_id']} "
                       f"draft={job['draft_id'] or '-'} {job['reason']}")
             return 0
-        profile = store.load_onboarding().profile
-        if not profile.model_host:
-            raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
-        client = ModelClient.from_env(profile.model_name)
-        result, asked_at = "error", time.time()
-        try:
-            reply = generate_reply(
-                store.load_onboarding, args.group, args.content, client,
-                Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
-            )
-            result = f"ok messages={reply.message_count} memories={reply.memory_count}"
-        finally:
-            store.audit.append(args.actor, "model.try", args.group,
-                               f"model={client.host}/{client.model} result={result}")
+        return _try_model(store, args.group, args.content, args.actor, usage)
     except (ValueError, ModelError) as exc:
         print(f"未得到回复：{exc}", file=sys.stderr)
         return 1
+
+
+def _try_model(
+    store: Store, group: str, content: str, actor: str, usage: UsageLog, scheduled: bool = False,
+) -> int:
+    """调用一次模型并打印结果，不建草稿、不发消息。"""
+    profile = store.load_onboarding().profile
+    if not profile.model_host:
+        raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
+    client = ModelClient.from_env(profile.model_name)
+    result, asked_at = "error", time.time()
+    try:
+        reply = generate_reply(
+            store.load_onboarding, group, content, client,
+            Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
+            scheduled=scheduled,
+        )
+        result = f"ok messages={reply.message_count} memories={reply.memory_count}"
+    finally:
+        store.audit.append(actor, "schedule.try" if scheduled else "model.try", group,
+                           f"model={client.host}/{client.model} result={result}")
     print(reply.completion.text)
-    print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容：问题、"
+    print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
+          f"{'任务要求' if scheduled else '问题'}、"
           f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆；"
-          f"提问时间按 {format_time(asked_at)} 告诉模型）")
+          f"{'触发' if scheduled else '提问'}时间按 {format_time(asked_at)} 告诉模型）")
+    return 0
+
+
+def _print_schedule(task: dict) -> None:
+    state = f"下次 {format_time(next_time(task, time.time()))}" if task["enabled"] else "已暂停"
+    print(f"[{task['id']}] {task['name']} group={task['group_id']} {describe(task)} {state}")
+
+
+def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
+    action = args.schedule_action
+    try:
+        if action == "list":
+            tasks = store.schedules.list()
+            if not tasks:
+                print("（没有定时任务）")
+            for task in tasks:
+                _print_schedule(task)
+                print(f"  任务要求：{task['prompt']}")
+        elif action == "add":
+            profile = store.load_onboarding().profile
+            if args.group not in profile.model_groups:
+                raise ValueError(f"档案未授权把群 {args.group} 的消息发给模型，"
+                                 "见 docs/MODEL-DESIGN.md")
+            task = store.schedules.add(
+                args.name, args.group, args.time, args.days, args.prompt, args.actor)
+            _print_schedule(task)
+            print("到点后只生成草稿，仍须审批人批准才会发到群里；"
+                  "须用 feishu serve-webhook --schedule 运行服务")
+        elif action == "try":
+            task = store.schedules.get(args.schedule_id)
+            return _try_model(store, task["group_id"], task["prompt"], args.actor,
+                              UsageLog.from_env(store.dir / "usage.jsonl"), scheduled=True)
+        elif action == "remove":
+            task = store.schedules.remove(args.schedule_id, args.actor)
+            print(f"[{task['id']}] {task['name']} 已删除")
+        else:
+            _print_schedule(store.schedules.set_enabled(
+                args.schedule_id, action == "resume", args.actor))
+    except (ValueError, KeyError, ModelError) as exc:
+        print(f"定时任务操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -547,7 +604,10 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
-def _auto_drafter(store: Store, adapter: FeishuAdapter, inbox: Inbox, notify) -> AutoDrafter:
+def _auto_drafter(
+    store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
+    questions: bool, schedule: bool, only: list[str],
+) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
     if not profile.model_groups:
@@ -560,23 +620,35 @@ def _auto_drafter(store: Store, adapter: FeishuAdapter, inbox: Inbox, notify) ->
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
+        if is_scheduled(job) and not any(
+            task["enabled"] for task in store.schedules.list() if task["id"] == job["schedule_id"]
+        ):
+            raise ValueError("任务已暂停或删除")
         return generate_reply(
             store.coworker.load, job["group_id"], job["question"],
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
+            scheduled=is_scheduled(job),
         ).completion.text
 
-    def alert(text: str) -> None:
+    def alert(text: str) -> bool:
         try:
-            notify(store.approvals.supervisor(), text)
+            return notify(store.approvals.supervisor(), text)
         except ValueError as exc:
             print(f"[auto] 无法通知直属上级：{exc}", file=sys.stderr)
+            return False
+
+    queue = JobQueue(store.dir / "jobs.json")
+
+    def collect() -> list[str]:
+        active = store.coworker.load().is_active
+        return store.schedules.collect(queue.add_scheduled, active, only)
 
     return AutoDrafter(
-        JobQueue(store.dir / "jobs.json"), store.coworker, store.drafts, store.audit, generate,
+        queue, store.coworker, store.drafts, store.audit, generate,
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
-        alert,
+        alert, questions, collect if schedule else None, usage,
     )
 
 
@@ -646,7 +718,7 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         if args.teach and remember(message, taught):
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
-        if drafter is not None and (question := question_for(message, bot_id)):
+        if args.auto_draft and (question := question_for(message, bot_id)):
             if drafter.queue.add(message, question):
                 drafter.wake()
 
@@ -663,25 +735,31 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (FeishuError, OSError, ValueError) as exc:
                 print(f"[people] 核对码发送失败，请重新 invite：{exc}", file=sys.stderr)
 
-    def notify(person, text: str) -> None:
+    def notify(person, text: str) -> bool:
         try:
             adapter.send_private_text(person["open_id"], text)
+            return True
         except (FeishuError, OSError, ValueError) as exc:
             print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
+            return False
 
-    drafter, bot_id = None, ""
+    drafter, bot_id, schedules = None, "", []
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
         except (FeishuError, OSError) as exc:
             print(f"无法启用群内记忆：{exc}", file=sys.stderr)
             return 1
-    if args.auto_draft:
+    if args.auto_draft or args.schedule:
         try:
-            drafter = _auto_drafter(store, adapter, inbox, notify)
-            bot_id = bot_id or adapter.bot_open_id()
+            drafter = _auto_drafter(
+                store, adapter, inbox, notify, args.auto_draft, args.schedule, only)
+            schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
+            if args.auto_draft:
+                bot_id = bot_id or adapter.bot_open_id()
         except (ValueError, ModelError, FeishuError, OSError) as exc:
-            print(f"无法启用自动起草：{exc}", file=sys.stderr)
+            feature = "自动起草" if args.auto_draft else "定时任务"
+            print(f"无法启用{feature}：{exc}", file=sys.stderr)
             return 1
 
     def send_approved(outcome) -> None:
@@ -823,14 +901,25 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：同事当前状态 {onboarding.status}，入职审批通过前不接收群消息")
     if args.teach:
         print("群内记忆已启用：群成员 @ 机器人说「记住……」，直属上级批准后写入团队记忆")
+    if args.teach or drafter is not None:
         try:
             store.approvals.supervisor()
         except ValueError as exc:
-            print(f"注意：现在还送不了审：{exc}")
-    if drafter is not None:
-        profile = onboarding.profile
+            print(f"注意：现在联系不上直属上级，送审和提醒可能发不出去：{exc}")
+    profile = onboarding.profile
+    if args.auto_draft:
         print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
               f"会发给 {profile.model_host}（{profile.model_name}）")
+    if args.schedule:
+        print(f"定时任务已启用：到点时把所在群的近期消息发给 {profile.model_host}"
+              f"（{profile.model_name}）起草，批准后才发到群里")
+        for task in schedules:
+            _print_schedule(task)
+            if only and task["group_id"] not in only:
+                print("  注意：该群不在 --groups 里，这个任务不会运行")
+        if not schedules:
+            print("（还没有定时任务，用 schedule add 添加，不用重启）")
+    if drafter is not None:
         print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
               "不对请设置环境变量 TZ 后重启")
         drafter.start()
@@ -938,6 +1027,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_jobs.add_argument("-n", type=int, default=20)
     p_model.set_defaults(func=cmd_model)
 
+    p_schedule = sub.add_parser(
+        "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")
+    schedule_sub = p_schedule.add_subparsers(dest="schedule_action", required=True)
+    p_sched_add = schedule_sub.add_parser("add", help="新增任务；时间按服务器本地时区")
+    p_sched_add.add_argument("--name", required=True, help="任务名称，如 晨报")
+    p_sched_add.add_argument("--group", required=True, help="发到哪个群（须已授权模型外发）")
+    p_sched_add.add_argument("--time", required=True, help="24 小时制，如 09:00")
+    p_sched_add.add_argument("--days", default="1-7",
+                             help="星期几，如 1-5 或 1,3,5；1 是周一、7 是周日，默认每天")
+    p_sched_add.add_argument("--prompt", required=True, help="任务要求，会原样发给模型")
+    schedule_sub.add_parser("list", help="全部任务和下次触发时间")
+    for verb, text in (
+        ("try", "现在试写一次：会真的调用模型并计入用量，但不建草稿、不发消息"),
+        ("pause", "暂停"), ("resume", "恢复；暂停期间错过的不补跑"), ("remove", "删除"),
+    ):
+        p = schedule_sub.add_parser(verb, help=text)
+        p.add_argument("schedule_id")
+        p.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_sched_add.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_schedule.set_defaults(func=cmd_schedule)
+
     p_audit = sub.add_parser("audit", help="审计日志")
     audit_sub = p_audit.add_subparsers(dest="audit_action", required=True)
     p_tail = audit_sub.add_parser("tail")
@@ -982,6 +1092,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
     p_serve.add_argument("--auto-draft", action="store_true",
                          help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
+    p_serve.add_argument("--schedule", action="store_true",
+                         help="运行定时任务：到点自动起草并送审（授权要求同 --auto-draft）")
     p_serve.add_argument("--teach", action="store_true",
                          help="群里 @ 机器人说「记住……」时，送直属上级审批后写入团队记忆")
     p_feishu.set_defaults(func=cmd_feishu)

@@ -91,6 +91,8 @@ def _draft_digest(draft: dict) -> str:
     parts = [draft["group_id"], draft["content"], draft["created_by"]]
     if draft.get("reply_to"):
         parts += [draft["reply_to"], draft["question"]]
+    if draft.get("run_id"):
+        parts += [draft["run_id"], draft["schedule"], draft["question"]]
     return _digest(parts)
 
 
@@ -103,6 +105,9 @@ def _draft_lines(draft: dict) -> list[str]:
     lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
+    if draft.get("run_id"):
+        lines += [f"定时任务：{draft['schedule']}", f"任务要求：{draft['question']}",
+                  "以下为 AI 生成的内容："]
     lines.append(draft["content"])
     if has_mentions(draft["content"]):
         who = "所有人" if mentions_everyone(draft["content"]) else "正文标签中的成员"

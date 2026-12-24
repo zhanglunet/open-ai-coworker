@@ -50,13 +50,15 @@ class DraftQueue:
 
     def add(
         self, content: str, group_id: str, created_by: str, allow_mentions: bool = False,
-        reply_to: str = "", question: str = "",
+        reply_to: str = "", question: str = "", run_id: str = "", schedule: str = "",
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
 
         reply_to / question 是所回复的消息 ID 和原文（自动起草用）；
         同一条消息至多一份草稿，已有则原样返回。
+        定时任务起草的没有 reply_to，改填 run_id（这次运行的编号，同样
+        至多一份草稿）、schedule（任务名称和触发时间），question 为任务要求。
         """
         if not allow_mentions:
             content = strip_mentions(content)
@@ -78,19 +80,19 @@ class DraftQueue:
             "allow_mentions": allow_mentions and has_mentions(content),
             "reply_to": reply_to,
             "question": question,
+            "run_id": run_id,
+            "schedule": schedule,
         }
         with file_lock(self.path):
             drafts = self._load()
-            if reply_to:
-                for old in drafts:
-                    if old.get("reply_to") == reply_to:
-                        return old
+            if existing := self._find_source(drafts, reply_to or run_id):
+                return existing
             drafts.append(draft)
             self._save(drafts)
         if self.audit is not None:
             detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "")
             self.audit.append(created_by, "draft.add", draft["id"], detail,
-                              via="auto" if reply_to else "cli")
+                              via="auto" if reply_to or run_id else "cli")
         return draft
 
     def _decide(
@@ -144,9 +146,15 @@ class DraftQueue:
         drafts = self._load()
         return dict(self._find(drafts, draft_id))
 
-    def find_reply(self, message_id: str) -> dict | None:
-        """回复某条消息的草稿。"""
-        return next((dict(d) for d in self._load() if d.get("reply_to") == message_id), None)
+    @staticmethod
+    def _find_source(drafts: list[dict], source: str) -> dict | None:
+        return next(
+            (d for d in drafts if source and source in (d.get("reply_to"), d.get("run_id"))), None
+        )
+
+    def find_reply(self, source: str) -> dict | None:
+        """回复某条消息的草稿，或某次定时运行的草稿。"""
+        return self._find_source(self._load(), source)
 
     def mark_sent(self, draft_id: str, actor: str, detail: str = "", **identity) -> dict:
         """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
