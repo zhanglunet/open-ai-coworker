@@ -1,10 +1,11 @@
-"""卡片审批：入职两道审批、草稿和群里提出的记忆，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿、群里提出的记忆和工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts 或 proposals → memory（见 coworker 模块）。
+加锁顺序：approvals → coworker → drafts、requirements 或 proposals → memory
+（见 coworker 模块）。
 """
 from __future__ import annotations
 
@@ -33,6 +34,8 @@ from .permissions import READ_GROUP_SCOPE, authorize_draft, authorize_group_acti
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
+from .requirements import PENDING as REQUIREMENTS_PENDING
+from .requirements import RequirementStore
 from .storage import file_lock, write_json
 
 APPROVE = "approve"
@@ -42,6 +45,7 @@ KIND_DRAFT = "draft"
 KIND_SUPERVISOR = "onboard_supervisor"
 KIND_DEPARTMENT = "onboard_department"
 KIND_MEMORY = "memory"
+KIND_REQUIREMENTS = "requirements"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
 
@@ -141,6 +145,29 @@ def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
     return lines
 
 
+def _requirements_digest(version: dict, current: dict | None) -> str:
+    """含现行版本：卡片上对照的旧内容变了，这张卡片就不能再用。"""
+    return _digest([version["id"], version["content"], current["id"] if current else ""])
+
+
+def _requirements_lines(
+    version: dict, current: dict | None, profile: CoworkerProfile
+) -> list[str]:
+    lines = [
+        f"发起人：{version['created_by']}",
+        "新的工作要求（批准后整份替换）：",
+        version["content"] or "（清空，不再有工作要求）",
+        "现在的工作要求：",
+        (current["content"] if current else "") or "（无）",
+        "批准后立即用于起草，不影响已生成的草稿",
+    ]
+    if profile.model_groups:
+        lines.append(f"起草时会发给模型服务 {profile.model_host}")
+    if profile.external_groups:
+        lines.append("有外部人员的群不使用工作要求")
+    return lines
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -180,6 +207,7 @@ class Approvals:
         people: PeopleStore,
         audit: AuditLog,
         proposals: MemoryProposals,
+        requirements: RequirementStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -188,6 +216,7 @@ class Approvals:
         self.people = people
         self.audit = audit
         self.proposals = proposals
+        self.requirements = requirements
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -216,6 +245,7 @@ class Approvals:
             KIND_SUPERVISOR: [profile.supervisor],
             KIND_DEPARTMENT: [profile.department_approver],
             KIND_MEMORY: [profile.supervisor],
+            KIND_REQUIREMENTS: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -266,6 +296,19 @@ class Approvals:
             self._approvers(KIND_MEMORY, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=proposal["proposer_open_id"])
+
+    def create_requirements(self, actor: str) -> Ticket:
+        """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
+        version = self.requirements.pending()
+        if version is None:
+            raise ValueError("没有待确认的工作要求")
+        onboarding = self.coworker.load()
+        current = self.requirements.current()
+        return self._create(
+            KIND_REQUIREMENTS, version["id"], _requirements_digest(version, current),
+            _requirements_lines(version, current, onboarding.profile),
+            self._approvers(KIND_REQUIREMENTS, onboarding, None), actor,
+        )
 
     def requested(self, kind: str, target: str) -> bool:
         """是否曾为该对象创建过请求（含已作废的）。"""
@@ -364,6 +407,7 @@ class Approvals:
                 return Outcome("审批请求已过期，请重新发起")
             apply = {
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
+                KIND_REQUIREMENTS: self._apply_requirements,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -426,6 +470,21 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.proposals.decide(proposal["id"], decision == APPROVE, person["name"], **identity)
         return _proposal_lines(proposal, onboarding.profile)
+
+    def _apply_requirements(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        version = self.requirements.get(request["target"])
+        current = self.requirements.current()
+        if (
+            version["status"] != REQUIREMENTS_PENDING
+            or _requirements_digest(version, current) != request["digest"]
+        ):
+            raise _Stale("工作要求已有变化，这张卡片已作废")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        self.requirements.decide(version["id"], decision == APPROVE, person["name"], **identity)
+        return _requirements_lines(version, current, onboarding.profile)
 
     def _apply_onboarding(
         self, request: dict, decision: str, person: dict, identity: dict

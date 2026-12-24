@@ -282,6 +282,7 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         return JobQueue(self.dir / "jobs.json").list()
 
     def test_question_to_reply(self):
+        self.store.requirements.set("先说结论", "王经理")
         with self.running_server("--auto-draft") as post:
             earlier = self.event("午饭吃什么", mention="ou_other", message_id="om_0", age=7200)
             question = self.event(age=600)  # 平台延迟推送
@@ -304,6 +305,7 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         asked, sent = (format_time(int(e["event"]["message"]["create_time"]) / 1000)
                        for e in (question, earlier))
         self.assertIn(f"提问时间：{asked}\n", system["content"])
+        self.assertIn("直属上级的工作要求：\n先说结论\n", system["content"])
         self.assertEqual([m["时间"] for m in material["近期消息"]], [sent])
         self.assertEqual([m["内容"] for m in material["近期消息"]], ["午饭吃什么"])
         self.assertEqual(material["要回复的问题"], "什么时候发布？")
