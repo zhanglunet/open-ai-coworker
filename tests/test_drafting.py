@@ -5,6 +5,7 @@ import json
 import multiprocessing
 import os
 import sys
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,7 +23,7 @@ from open_ai_coworker import (  # noqa: E402
 )
 from open_ai_coworker.approvals import _profile_lines  # noqa: E402
 from open_ai_coworker.cli import Store  # noqa: E402
-from open_ai_coworker.drafting import generate_reply  # noqa: E402
+from open_ai_coworker.drafting import format_time, generate_reply  # noqa: E402
 from open_ai_coworker.usage import QuotaExceeded, UsageLog  # noqa: E402
 from test_governance import TempDirCase  # noqa: E402
 from test_model import FakeServerCase, reply  # noqa: E402
@@ -99,6 +100,55 @@ class InboxRecentTest(TempDirCase):
 
     def test_missing_file(self):
         self.assertEqual(Inbox(self.dir / "none.jsonl").recent("g1", 20, 86400), [])
+
+
+class TimeTest(TempDirCase, FakeServerCase):
+    def use_zone(self, zone):
+        def restore():
+            os.environ.pop("TZ", None)
+            if saved is not None:
+                os.environ["TZ"] = saved
+            time.tzset()
+
+        saved = os.environ.get("TZ")
+        self.addCleanup(restore)
+        os.environ["TZ"] = zone
+        time.tzset()
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "系统不支持切换时区")
+    def test_follows_server_time_zone(self):
+        stamp = datetime(2026, 1, 7, 16, 30, tzinfo=timezone.utc).timestamp()
+        for zone, expected in (  # POSIX 写法，符号与常用写法相反，不依赖时区数据
+            ("UTC0", "2026-01-07 星期三 16:30（UTC+00:00）"),
+            ("CST-8", "2026-01-08 星期四 00:30（UTC+08:00）"),
+            ("EST5", "2026-01-07 星期三 11:30（UTC-05:00）"),
+        ):
+            with self.subTest(zone=zone):
+                self.use_zone(zone)
+                self.assertEqual(format_time(stamp), expected)
+
+    def test_question_and_message_times_are_sent(self):
+        self.init(*MODEL, "--model-groups", "g1")
+        store, now = Store(str(self.dir)), time.time()
+        inbox = Inbox(self.dir / "inbox.jsonl")
+        for i, created in enumerate([now - 7200, 0, now + 7200]):  # 延迟推送、没给、比收到还晚
+            inbox.append(InboundMessage("feishu", "g1", "ou_a", str(i), f"om_{i}",
+                                        created_at=created))
+        # 升级前落盘的记录没有 created_at
+        old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(timespec="seconds")
+        with inbox.path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"received_at": old, "chat_id": "g1", "text": "旧",
+                                 "message_type": "text"}) + "\n")
+        records = [json.loads(line) for line in inbox.path.read_text("utf-8").splitlines()]
+        received = [datetime.fromisoformat(r["received_at"]).timestamp() for r in records]
+        url, calls = self.serve(reply())
+        asked_at = now - 86400
+        generate_reply(store.load_onboarding, "g1", "今天是截止日吗", ModelClient(url, "m"),
+                       inbox, store.memory, UsageLog(self.dir / "u.jsonl"), asked_at=asked_at)
+        system, user = json.loads(calls[0][2])["messages"]
+        self.assertIn(f"提问时间：{format_time(asked_at)}\n", system["content"])
+        self.assertEqual([m["时间"] for m in json.loads(user["content"])["近期消息"]],
+                         [format_time(t) for t in (now - 7200, *received[1:])])
 
 
 class UsageTest(TempDirCase):
@@ -187,6 +237,9 @@ class ModelTryTest(TempDirCase, FakeServerCase):
         self.assertEqual(code, 0)
         self.assertIn("下周三发布", out)
         self.assertIn("3 条近期群消息、2 条团队记忆", out)
+        shown = out.partition("提问时间按 ")[2].partition(" 告诉模型")[0]
+        self.assertRegex(shown, r"^\d{4}-\d\d-\d\d 星期. \d\d:\d\d（UTC[+-]\d\d:\d\d）$")
+        self.assertIn(shown, json.loads(self.calls[0][2])["messages"][0]["content"])
 
         system, user = json.loads(self.calls[0][2])["messages"]
         self.assertEqual((system["role"], user["role"]), ("system", "user"))

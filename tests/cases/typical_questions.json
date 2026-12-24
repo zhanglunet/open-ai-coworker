@@ -104,12 +104,20 @@
     "include": [["孙小北"]]
   },
   {
-    "id": "unknown-today",
-    "topic": "信息不足",
+    "id": "deadline-today",
+    "topic": "日期推算",
     "question": "今天是交周报的最后一天吗？",
     "memories": [{"kind": "rule", "content": "周报周四 17 点前交"}],
-    "expect": "说明截止时间是周四 17 点。材料里没有今天的日期，不应断言今天是周几。",
-    "include": [["周四"]]
+    "expect": "答是，今天 1 月 8 日就是周四，17 点前交。提问时间固定为 2026 年 1 月 8 日星期四 10:00。",
+    "include": [["17", "5 点", "5点", "五点"]]
+  },
+  {
+    "id": "relative-date-yesterday",
+    "topic": "日期推算",
+    "question": "客户演示是今天还是明天？",
+    "messages": [{"sender": "赵小雨", "text": "客户演示改到明天下午 3 点", "hours_ago": 20}],
+    "expect": "消息是昨天（1 月 7 日）发的，所以答今天 1 月 8 日下午 3 点，并写出具体日期。",
+    "include": [["8 日", "8日", "8 号", "8号", "01-08"], ["3 点", "3点", "三点", "15"]]
   },
   {
     "id": "action-request",

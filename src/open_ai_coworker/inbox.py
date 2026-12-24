@@ -56,6 +56,7 @@ class Inbox:
                 return False
             record = {
                 "received_at": utc_now_iso(),
+                "created_at": message.created_at,  # 平台给的发送时间，没给则为 0
                 "platform": message.platform,
                 "chat_id": message.chat_id,
                 "sender_id": message.sender_id,

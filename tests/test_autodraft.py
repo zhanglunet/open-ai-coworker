@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import InboundMessage, feishu, send_draft  # noqa: E402
 from open_ai_coworker.autodraft import AutoDrafter, JobQueue, question_for  # noqa: E402
+from open_ai_coworker.drafting import format_time  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.storage import file_lock  # noqa: E402
 from test_approvals import ApprovalCase, FeishuCase  # noqa: E402
@@ -257,14 +258,14 @@ class EndToEndTest(FeishuCase, FakeServerCase):
                   "--force")
 
     @staticmethod
-    def event(text="@_user_1 什么时候发布？", mention=BOT, message_id="om_q", chat="g1"):
+    def event(text="@_user_1 什么时候发布？", mention=BOT, message_id="om_q", chat="g1", age=0):
         return {
             "header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
             "event": {
                 "sender": {"sender_type": "user", "sender_id": {"open_id": "ou_a"}},
                 "message": {
                     "chat_id": chat, "message_id": message_id, "chat_type": "group",
-                    "create_time": str(int(time.time() * 1000)),
+                    "create_time": str(int((time.time() - age) * 1000)),
                     "content": json.dumps({"text": text}),
                     "mentions": [{"key": "@_user_1", "id": {"open_id": mention}, "name": "x"}],
                 },
@@ -282,9 +283,11 @@ class EndToEndTest(FeishuCase, FakeServerCase):
 
     def test_question_to_reply(self):
         with self.running_server("--auto-draft") as post:
-            post("", payload=self.event("午饭吃什么", mention="ou_other", message_id="om_0"))
-            post("", payload=self.event())
-            post("", payload=self.event())  # 平台重复推送
+            earlier = self.event("午饭吃什么", mention="ou_other", message_id="om_0", age=7200)
+            question = self.event(age=600)  # 平台延迟推送
+            post("", payload=earlier)
+            post("", payload=question)
+            post("", payload=question)  # 平台重复推送
             self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
             self.assertEqual(self.replies, [])  # 批准前群里没有任何消息
             card = json.dumps(self.sent[-1][3], ensure_ascii=False)
@@ -295,7 +298,13 @@ class EndToEndTest(FeishuCase, FakeServerCase):
             post("", payload=self.click(approve))
         self.assertEqual(self.replies, [("om_q", "下周三发布")])
         self.assertEqual(len(self.calls), 1)
-        material = json.loads(json.loads(self.calls[0][2])["messages"][1]["content"])
+        system, user = json.loads(self.calls[0][2])["messages"]
+        material = json.loads(user["content"])
+        # 两处都用消息的发送时间，而不是收到或起草的时间
+        asked, sent = (format_time(int(e["event"]["message"]["create_time"]) / 1000)
+                       for e in (question, earlier))
+        self.assertIn(f"提问时间：{asked}\n", system["content"])
+        self.assertEqual([m["时间"] for m in material["近期消息"]], [sent])
         self.assertEqual([m["内容"] for m in material["近期消息"]], ["午饭吃什么"])
         self.assertEqual(material["要回复的问题"], "什么时候发布？")
         out = io.StringIO()
