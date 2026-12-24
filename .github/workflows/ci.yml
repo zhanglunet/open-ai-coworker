@@ -23,3 +23,20 @@ jobs:
         run: python3 scripts/check_public_safe.py
       - name: Knowledge base up to date
         run: python3 scripts/build_kb.py --check
+
+  ontology:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: zhanglunet/ontology-core
+          ref: 1b224e325329deaae02f9243bc87b214d8ddcb39  # pinned; upgrade deliberately
+          path: ontology-core
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ontology format
+        run: python3 ontology-core/tools/validate.py ontology
+      - name: Acceptance probes on fictional memory
+        run: python3 ontology-core/tools/accept.py tests/fixtures/ontology_memory --ontology ontology

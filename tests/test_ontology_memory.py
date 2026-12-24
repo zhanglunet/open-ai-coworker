@@ -6,11 +6,13 @@ recall 敏感群只报数量、纠正链、三条探针真实代码路径）。
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -260,6 +262,41 @@ class OntologyMemoryTest(unittest.TestCase):
         # 探针 3：纠正链完整、版本齐、什么都不删
         probe3 = self.store.history(f"urn:onto:coworker:MemoryEntry:{new['id']}")
         self.assertEqual([e["content"] for e in probe3], ["探针旧规则", "探针新规则"])
+
+    def test_acceptance_sample_and_answers_match_the_code(self):
+        """验收门（ontology-core 的 accept.py）查的虚构样本就是代码写出的样子，
+        probes.json 的标准答案与 recall / history 一致。
+
+        改了存储字段后更新样本：UPDATE_FIXTURES=1 跑本测试。"""
+        root = Path(__file__).resolve().parent
+        sample = root / "fixtures" / "ontology_memory" / "memory.json"
+        ids = [SimpleNamespace(hex=f"example-{n:03}") for n in range(1, 6)]
+        with mock.patch("open_ai_coworker.memory.uuid.uuid4", side_effect=ids), \
+                mock.patch("open_ai_coworker.memory.utc_now_iso",
+                           return_value="2026-12-01T00:00:00Z"):
+            old = self.store.add("rule", "周报周五交", source="示例主管",
+                                 about_person_ref="Example Person")
+            new = self.store.correct(old["id"], "周报周四交", source="示例主管纠正")
+            self.store.add("fact", "负责示例项目排期", source="示例群公告",
+                           source_group="g1", about_person=PERSON)
+            self.store.add("fact", "示例项目的敏感事实", source="示例群消息",
+                           source_group="g-secret", about_project=PROJECT)
+            self.store.add("fact", "示例项目的普通事实", source="示例群消息",
+                           source_group="g1", about_project=PROJECT)
+        if os.environ.get("UPDATE_FIXTURES"):
+            sample.write_text(self.path.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8")),
+                         json.loads(sample.read_text(encoding="utf-8")))
+
+        probes = json.loads((root.parent / "ontology" / "probes.json")
+                            .read_text(encoding="utf-8"))["probes"]
+        by_person, withheld, history = [probe["answer"] for probe in probes]
+        self.assertEqual(
+            sorted(by_person),
+            sorted(entry_urn(e) for e in self.store.recall(about_person=PERSON)["entries"]))
+        self.assertEqual(withheld, self.store.recall(
+            about_project=PROJECT, for_group="g1", policy=make_policy())["withheld_count"])
+        self.assertEqual(history, [entry_urn(e) for e in reversed(self.store.history(new["id"]))])
 
 
 if __name__ == "__main__":
