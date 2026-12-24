@@ -6,18 +6,18 @@
 
 - `src/open_ai_coworker/__init__.py` — Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。
 - `src/open_ai_coworker/__main__.py` — 
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿和群里提出的记忆，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - `_Stale`, `Ticket`, `Outcome`, `Approvals`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_schedule(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_schedule(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写与认证模式切换。
   - `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled)`
+  - `Reply`, `format_time(timestamp)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -42,6 +42,8 @@
   - `CoworkerProfile`
 - `src/open_ai_coworker/proposals.py` — 群里提出的记忆：群成员 @ 机器人说「记住……」，直属上级批准后才写入团队记忆。
   - `MemoryProposals`, `parse_remember(text)`, `name_mentions(text, message)`
+- `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
+  - `RequirementStore`, `parse_command(text)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，仍须人工批准后才发送。
@@ -83,6 +85,7 @@
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+- `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`

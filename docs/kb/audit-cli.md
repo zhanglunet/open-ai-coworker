@@ -19,6 +19,7 @@
   - 函数 `cmd_onboard(store, args)`
   - 函数 `cmd_auth(store, args)`
   - 函数 `cmd_memory(store, args)`
+  - 函数 `cmd_requirements(store, args)`
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_model(store, args)`
   - 函数 `cmd_schedule(store, args)`

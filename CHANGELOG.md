@@ -4,6 +4,16 @@
 
 ## 未发布
 
+### 工作要求：上级随时修改它的做事方式（未经真实模型与飞书租户验收）
+
+- 直属上级私聊机器人「工作要求：……」，在卡片上确认后立即用于起草，不用重新
+  入职审批；也可用新命令 `requirements set / clear / show / history`。
+- 启用飞书认证后，只有直属上级本人点卡片才生效；其他人不能查看或修改。
+- 有外部人员的群不使用，也不会发给模型。说明见
+  [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#工作要求)。
+- 升级：不设置时行为不变。Python 接口有变：`Approvals` 和
+  `CoworkerStore.set_auth_mode` 需要多传一个 `RequirementStore`。
+
 ### 外部群标记（未经真实模型与飞书租户验收）
 
 - `init` 新增 `--external-groups`：标出有外部人员的群。起草时只用来源就是该群的
