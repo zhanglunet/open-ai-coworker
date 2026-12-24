@@ -22,17 +22,18 @@
    - 条目：kind（rule/skill/fact）、content、source（谁纠正/来源）、source_group（来源群）、created_at、version。
    - 纠正时新增新版本，旧条目标记 `superseded` 并保留（可追溯、可回滚）；已 superseded 的条目不能再次被替代。
    - 支持按 kind 查询，默认只看 active。
+   - 群成员可在群里 @ 机器人说「记住……」提出，直属上级在飞书卡片上批准后才写入，来源群为提出时所在的群（docs/FEISHU.md 第 10 节；默认关闭，未经真实租户验收）。
    - 可关联人员与项目的稳定编号，并按编号查询（docs/ontology-pilot.md）；起草时尚未使用这些关联。
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail，以及 via / auth（操作人身份是否认证）。
-   - 覆盖建档案、入职迁移、记忆写入、草稿入队与裁决。
+   - 覆盖建档案、入职迁移、记忆写入与群内记忆的提出和裁决、草稿入队与裁决。
 6. **飞书真接入**（企业自建应用机器人，见 docs/FEISHU.md）
    - IM 抽象层 `im.IMAdapter`（`send_text` / `parse_event` → `InboundMessage`），飞书为第一期实现；第二期其他 IM（企微长连接优先）实现同一接口，个人微信只研究不接入（docs/WECHAT-RESEARCH.md）。
    - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN` / `FEISHU_ENCRYPT_KEY`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。
    - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）可选，配置 `FEISHU_ENCRYPT_KEY` 后验签、解密并拒绝明文。
    - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
 7. **与任务网/AgentNet 结合**：通用领单客户端与模拟服务端已实现（docs/TASKNET-AGENTNET.md、docs/DEPLOYMENT-MODES.md），**未与真实任务网/AgentNet 联调**。
-8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/request-approval/suspend/reinstate`、`auth set/status`、`model try/usage/jobs`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
+8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/request-approval/suspend/reinstate`、`auth set/status`、`model try/usage/jobs`、`memory add/list/proposals/request-approval`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
 9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
 10. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
 

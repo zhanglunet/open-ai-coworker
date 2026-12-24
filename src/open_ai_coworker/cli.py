@@ -3,7 +3,7 @@
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
-approvals.json（卡片审批请求）、usage.jsonl（模型用量）、
+approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、usage.jsonl（模型用量）、
 jobs.json（自动起草任务）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
@@ -19,6 +19,7 @@ from pathlib import Path
 from .approvals import (
     KIND_DEPARTMENT,
     KIND_DRAFT,
+    KIND_MEMORY,
     KIND_SUPERVISOR,
     Approvals,
     Ticket,
@@ -38,6 +39,7 @@ from .feishu import (
     process_webhook,
     toast_response,
 )
+from .im import strip_mentions
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .model import ModelClient, ModelError
@@ -51,6 +53,8 @@ from .permissions import (
     authorize_group_action,
 )
 from .profile import CoworkerProfile
+from .proposals import PENDING as PROPOSAL_PENDING
+from .proposals import MemoryProposals, name_mentions, parse_remember
 from .tasknet import (
     DeploymentConfig,
     TasknetClient,
@@ -67,6 +71,7 @@ CARD_TEXT = {
     KIND_DRAFT: ("待审批：AI 同事回复草稿", "批准并发送"),
     KIND_SUPERVISOR: ("待审批：AI 同事入职（直属上级）", "批准"),
     KIND_DEPARTMENT: ("待审批：AI 同事入职（部门）", "批准"),
+    KIND_MEMORY: ("待审批：记入团队记忆", "批准并记住"),
 }
 
 
@@ -88,8 +93,11 @@ class Store:
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
         self.task_state = TaskStateStore(self.dir / "tasknet.json")
+        self.proposals = MemoryProposals(
+            self.dir / "memory_proposals.json", self.memory, self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
+            self.proposals,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -207,7 +215,7 @@ def _deliver(store: Store, adapter: FeishuAdapter, ticket: Ticket) -> str:
     delivered, error = [], None
     try:
         title, label = CARD_TEXT[request["kind"]]
-        card = approval_card(title, ticket.lines, request["id"], label)
+        card = approval_card(title, ticket.lines, request["id"], label, ticket.person_open_id)
         for person in ticket.approvers:
             try:
                 adapter.send_private_card(person["open_id"], card)
@@ -223,7 +231,30 @@ def _deliver(store: Store, adapter: FeishuAdapter, ticket: Ticket) -> str:
     return "、".join(delivered)
 
 
+def _memory_proposals(store: Store, args: argparse.Namespace) -> int:
+    if args.memory_action == "proposals":
+        proposals = store.proposals.list(status=args.status)
+        if not proposals:
+            print("（没有群里提出的记忆）")
+        for item in proposals:
+            print(f"[{item['id']}] {item['status']} {item['kind']} group={item['group_id']} "
+                  f"提出人={item['proposer'] or item['proposer_open_id']} {item['content']}")
+        return 0
+    try:
+        names = _deliver(
+            store, FeishuAdapter.from_env(),
+            store.approvals.create_memory(args.proposal_id, args.by),
+        )
+    except (FeishuError, OSError, ValueError, KeyError) as exc:
+        print(f"发起审批失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+    return 0
+
+
 def cmd_memory(store: Store, args: argparse.Namespace) -> int:
+    if args.memory_action in ("proposals", "request-approval"):
+        return _memory_proposals(store, args)
     policy = None
     if args.group:
         policy = PermissionPolicy(store.load_onboarding().profile)
@@ -549,6 +580,11 @@ def _auto_drafter(store: Store, adapter: FeishuAdapter, inbox: Inbox, notify) ->
     )
 
 
+def _quote(proposal: dict) -> str:
+    content = proposal["content"]
+    return f"你提出的「{strip_mentions(content[:30])}{'…' if len(content) > 30 else ''}」"
+
+
 def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     """标准库 http.server 接收飞书事件回调。
 
@@ -572,9 +608,43 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         return 1
     inbox = Inbox(store.dir / "inbox.jsonl")
 
-    def sink(message) -> None:
+    def remember(message, taught: list) -> bool:
+        """「@机器人 记住……」：记下提议，审批卡片等响应飞书之后再发。"""
+        request = parse_remember(name_mentions(question_for(message, bot_id), message))
+        if request is None:
+            return False
+        person = store.people.find_active(open_id=message.sender_id)
+        try:
+            proposal = store.proposals.add(message, *request, person["name"] if person else "")
+        except ValueError as exc:
+            taught.append((message.sender_id, None, f"没有记下：{exc}。"))
+            return True
+        # 重复推送不再发卡片，除非上次在创建审批请求之前就中断了
+        if (proposal["status"] == PROPOSAL_PENDING
+                and not store.approvals.requested(KIND_MEMORY, proposal["id"])):
+            taught.append((message.sender_id, proposal, ""))
+        return True
+
+    def request_memory_approval(taught: list) -> None:
+        for open_id, proposal, text in taught:
+            if proposal is not None:
+                quoted = _quote(proposal)
+                try:
+                    names = _deliver(store, adapter, store.approvals.create_memory(
+                        proposal["id"], proposal["proposer"] or open_id))
+                    print(f"[memory] 提议 [{proposal['id']}] 审批卡片已发给 {names}")
+                    text = f"{quoted}已提交给 {names} 审批，批准后才会记住。"
+                except (FeishuError, OSError, ValueError, KeyError) as exc:
+                    print(f"[memory] 提议 [{proposal['id']}] 审批卡片未发出，排除问题后运行 "
+                          f"memory request-approval：{exc}", file=sys.stderr)
+                    text = f"{quoted}暂时没能送审，请联系管理员。"
+            notify({"name": open_id, "open_id": open_id}, text)
+
+    def sink(message, taught: list) -> None:
         if inbox.append(message):
             print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+        if args.teach and remember(message, taught):
+            return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if drafter is not None and (question := question_for(message, bot_id)):
             if drafter.queue.add(message, question):
@@ -600,10 +670,16 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
 
     drafter, bot_id = None, ""
+    if args.teach:
+        try:
+            bot_id = adapter.bot_open_id()
+        except (FeishuError, OSError) as exc:
+            print(f"无法启用群内记忆：{exc}", file=sys.stderr)
+            return 1
     if args.auto_draft:
         try:
             drafter = _auto_drafter(store, adapter, inbox, notify)
-            bot_id = adapter.bot_open_id()
+            bot_id = bot_id or adapter.bot_open_id()
         except (ValueError, ModelError, FeishuError, OSError) as exc:
             print(f"无法启用自动起草：{exc}", file=sys.stderr)
             return 1
@@ -636,8 +712,20 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             notify(outcome.person, "你的批准已生效，但部门审批卡片没有发出。"
                                    "请让管理员运行 onboard request-approval 重发。")
 
+    def report_memory(outcome) -> None:
+        """把审批结果私聊告诉提出人；上级自己提的不用再说。"""
+        proposal = store.proposals.get(outcome.request["target"])
+        open_id = proposal["proposer_open_id"]
+        print(f"[memory] 提议 [{proposal['id']}] {proposal['status']}")
+        if open_id != outcome.person["open_id"]:
+            result = "已获批准，已记入团队记忆。" if outcome.approved else "没有获批，不会记住。"
+            notify({"name": open_id, "open_id": open_id}, _quote(proposal) + result)
+
     def after_decision(outcome) -> None:
         kind = outcome.request["kind"]
+        if kind == KIND_MEMORY:
+            report_memory(outcome)
+            return
         if not outcome.approved:
             print(f"[approval] {kind} 被 {outcome.person['name']} 拒绝")
         elif kind == KIND_DRAFT:
@@ -663,7 +751,7 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except ValueError:
                 self._reply(400, {"error": "invalid json"})
                 return
-            pending = []
+            pending, taught = [], []
 
             def on_private(message) -> bool:
                 check = store.people.bind(message.text, message.sender_id)
@@ -687,6 +775,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 note = {
                     (KIND_DRAFT, True): "发送失败时会另行通知。",
                     (KIND_DRAFT, False): "这条草稿不会发送。",
+                    (KIND_MEMORY, True): "已记入团队记忆。",
+                    (KIND_MEMORY, False): "不会记入团队记忆。",
                     (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
                     (KIND_DEPARTMENT, True): "入职审批全部通过。",
                 }.get((outcome.request["kind"], outcome.approved), "同事退回 draft，修改后可重新提交。")
@@ -696,13 +786,15 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 )
 
             status, body = process_webhook(
-                payload, adapter, store.readable_groups(only), sink, on_ignored,
+                payload, adapter, store.readable_groups(only),
+                lambda message: sink(message, taught), on_ignored,
                 on_private, on_card,
             )
             try:
                 self._reply(status, body)  # 飞书要求 3 秒内响应，先响应再发消息
             finally:  # 裁决已落盘，对方提前断开也要照常发送
                 send_check_codes(pending)
+                request_memory_approval(taught)
                 for outcome in decided:
                     after_decision(outcome)
 
@@ -729,6 +821,12 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         print("注意：认证模式 local，操作人身份自报、未认证；正式使用请先 auth set feishu")
     if not onboarding.is_active:
         print(f"注意：同事当前状态 {onboarding.status}，入职审批通过前不接收群消息")
+    if args.teach:
+        print("群内记忆已启用：群成员 @ 机器人说「记住……」，直属上级批准后写入团队记忆")
+        try:
+            store.approvals.supervisor()
+        except ValueError as exc:
+            print(f"注意：现在还送不了审：{exc}")
     if drafter is not None:
         profile = onboarding.profile
         print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
@@ -804,6 +902,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_list.add_argument("--about-person", default=None, help="只列关联到该人的记忆（稳定编号）")
     p_mem_list.add_argument("--about-project", default=None, help="只列关联到该项目的记忆（稳定编号）")
     p_mem_list.add_argument("--history", default=None, help="看某条记忆的纠正链（条目 ID 或 urn:onto:coworker:MemoryEntry:<id>）")
+    p_proposals = mem_sub.add_parser("proposals", help="群里提出的记忆及审批状态")
+    p_proposals.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
+    p_mem_request = mem_sub.add_parser(
+        "request-approval", help="把待审提议以卡片私聊发给直属上级（重复运行即重发）")
+    p_mem_request.add_argument("proposal_id")
+    p_mem_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_memory.set_defaults(func=cmd_memory)
 
     p_draft = sub.add_parser("draft", help="回复草稿队列（人工确认后才 sendable）")
@@ -878,6 +982,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
     p_serve.add_argument("--auto-draft", action="store_true",
                          help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
+    p_serve.add_argument("--teach", action="store_true",
+                         help="群里 @ 机器人说「记住……」时，送直属上级审批后写入团队记忆")
     p_feishu.set_defaults(func=cmd_feishu)
 
     p_tasknet = sub.add_parser(

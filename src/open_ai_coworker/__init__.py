@@ -13,6 +13,7 @@ from .onboarding import InvalidTransition, Onboarding
 from .people import PeopleStore
 from .permissions import Decision, PermissionPolicy, authorize_group_action
 from .profile import CoworkerProfile
+from .proposals import MemoryProposals
 from .tasknet import (
     DeploymentConfig,
     DirectTransport,
@@ -46,6 +47,7 @@ __all__ = [
     "InboundMessage",
     "Inbox",
     "InvalidTransition",
+    "MemoryProposals",
     "MemoryStore",
     "ModelClient",
     "ModelConfigError",

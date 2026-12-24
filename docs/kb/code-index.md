@@ -6,7 +6,7 @@
 
 - `src/open_ai_coworker/__init__.py` — Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。
 - `src/open_ai_coworker/__main__.py` — 
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批与草稿审批的请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿和群里提出的记忆，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - `_Stale`, `Ticket`, `Outcome`, `Approvals`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
@@ -21,11 +21,11 @@
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
-  - `CardAction`, `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
+  - `CardAction`, `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
   - `crypto_available()`, `sign(timestamp, nonce, encrypt_key, raw)`, `verify_signature(headers, raw, encrypt_key, now)`, `decrypt(encrypted, encrypt_key)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
-  - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key)`
+  - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - `Inbox`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
@@ -40,6 +40,8 @@
   - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `authorize_model_use(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - `CoworkerProfile`
+- `src/open_ai_coworker/proposals.py` — 群里提出的记忆：群成员 @ 机器人说「记住……」，直属上级批准后才写入团队记忆。
+  - `MemoryProposals`, `parse_remember(text)`, `name_mentions(text, message)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
@@ -76,6 +78,7 @@
 - `tests/test_ontology_memory.py`：`OntologyMemoryTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
+- `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`

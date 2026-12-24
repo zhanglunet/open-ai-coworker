@@ -16,14 +16,14 @@
   - 函数 `has_mentions(content)`
   - 函数 `mentions_everyone(content)`
   - 函数 `strip_mentions(content)`
-  - 函数 `remove_mention(text, key)`
+  - 函数 `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - 类 `CardAction`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
   - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
-  - 函数 `approval_card(title, lines, request_id, approve_label)`
+  - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
