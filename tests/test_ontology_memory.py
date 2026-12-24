@@ -105,6 +105,38 @@ class OntologyMemoryTest(unittest.TestCase):
         self.assertEqual(resolver.resolve("Example Project", "Project"), PROJECT)
         self.assertIsNone(resolver.resolve("Example Project", "Person"))
 
+    def test_conflicting_aliases_rejected_not_overwritten(self):
+        other = "urn:onto:core:Person:example-002"
+        with self.assertRaisesRegex(ValueError, "两个编号"):
+            AliasResolver({"E. Person": PERSON, " e.  person": other})
+        resolver = AliasResolver({"E. Person": PERSON, "e. person": PERSON})
+        self.assertEqual(resolver.resolve("E. PERSON", "Person"), PERSON)
+        alias_file = Path(self.tmp.name) / "aliases.json"
+        alias_file.write_text(f'{{"aliases": {{"A": "{PERSON}", "A": "{other}"}}}}',
+                              encoding="utf-8")
+        store = MemoryStore(self.path, alias_file=alias_file)
+        with self.assertRaisesRegex(ValueError, "重复的写法"):
+            store.add("fact", "x", source="s", about_person_ref="A")
+        self.assertEqual(store.list(), [])
+
+    def test_declared_mapping_matches_stored_entries(self):
+        """ontology/ 声明的列和状态与代码实际写入的一致。"""
+        root = Path(__file__).resolve().parents[1] / "ontology"
+        mapping = json.loads((root / "mappings.json").read_text(encoding="utf-8"))
+        mapping = mapping["mappings"]["MemoryEntry"]
+        model = json.loads((root / "model.json").read_text(encoding="utf-8"))
+        self.assertEqual(mapping["table"], "memory")
+        entry = self.store.add("fact", "x", source="s", source_group="g1", proposal_id="p1")
+        for column in mapping["fields"].values():
+            self.assertIn(column["column"] if isinstance(column, dict) else column, entry)
+        old = self.store.add("rule", "旧", source="s")
+        self.store.correct(old["id"], "新", source="s")
+        self.store.withdraw_proposal("p1")
+        self.assertEqual(
+            {e["status"] for e in self.store.list(include_superseded=True)},
+            set(model["entities"]["MemoryEntry"]["attributes"]["status"]["enum"]),
+        )
+
     def test_correct_inherits_or_relinks(self):
         old = self.store.add("rule", "周报周五交", source="s", about_person=PERSON)
         inherited = self.store.correct(old["id"], "周报周四交", source="s")
