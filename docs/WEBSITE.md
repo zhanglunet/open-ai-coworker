@@ -3,6 +3,7 @@
 网站是一组静态文件，放在 `site/`，没有构建步骤，也不加载外部资源。
 发布配置是仓库根目录的 `wrangler.jsonc`。Cloudflare 连接本仓库后，
 `main` 有新提交就会自动重新发布。
+其他分支的提交只生成预览，不影响正式网站。
 
 网站已于 2026-12-24 上线：<https://open-ai-coworker.zhanglu-net.workers.dev/>。下面的首次连接步骤
 已经做过，换 Cloudflare 账号或另行部署时才需要再做。
