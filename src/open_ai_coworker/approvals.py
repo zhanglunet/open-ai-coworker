@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from .audit import VERIFIED, AuditLog, utc_now_iso
-from .coworker import CoworkerStore
+from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import DraftQueue
 from .im import has_mentions, mentions_everyone
@@ -328,9 +328,11 @@ class Approvals:
             raise ValueError(f"当前状态 {onboarding.status}，没有待审批的入职环节")
         approvers = self._approvers(kind, onboarding, None)
         profile = onboarding.profile
+        lines = _profile_lines(profile)
+        if kind == KIND_SUPERVISOR and self.requirements.text():
+            lines.append("起草时沿用现有的工作要求；私聊机器人发「工作要求」可查看和修改")
         return self._create(
-            kind, profile.name, _onboarding_digest(onboarding), _profile_lines(profile),
-            approvers, actor,
+            kind, profile.name, _onboarding_digest(onboarding), lines, approvers, actor,
         )
 
     def _create(
@@ -372,6 +374,20 @@ class Approvals:
                 if request["id"] == request_id and request["status"] == PENDING:
                     request["status"] = VOID
                     write_json(self.path, requests)
+
+    def handover(self, actor: str, **changes) -> Handover:
+        """交接（见 CoworkerStore.handover），并作废此前发出的全部卡片。
+
+        只核对当前审批人不够：换走又换回来时，原上级的旧卡片会重新可用。
+        """
+        with file_lock(self.path):
+            requests = self._load()
+            result = self.coworker.handover(actor, self.people, self.drafts, **changes)
+            for request in requests:
+                if request["status"] == PENDING:
+                    request["status"] = VOID
+            write_json(self.path, requests)
+        return result
 
     # ---- 裁决 ----
 

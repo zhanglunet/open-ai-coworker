@@ -15,6 +15,7 @@ import json
 import sys
 import time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from .approvals import (
@@ -30,6 +31,7 @@ from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
 from .coworker import CoworkerStore, pin_approvers
 from .drafting import format_time, generate_reply
+from .drafts import PENDING as DRAFT_PENDING
 from .drafts import DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
@@ -45,7 +47,7 @@ from .im import strip_mentions
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .model import ModelClient, ModelError
-from .onboarding import AUTH_FEISHU, AUTH_LOCAL, InvalidTransition, Onboarding
+from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
 from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
     DRAFT_REPLY_SCOPE,
@@ -72,6 +74,7 @@ from .tasknet import (
 from .usage import UsageLog
 
 DEFAULT_DATA_DIR = "./.coworker"
+RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
 
 # 审批种类 -> (卡片标题, 批准按钮文字)
 CARD_TEXT = {
@@ -203,15 +206,103 @@ def cmd_onboard(store: Store, args: argparse.Namespace) -> int:
         print(f"{onboarding.profile.name} 状态 -> {status}")
         if action != "submit" or onboarding.auth_mode != AUTH_FEISHU:
             return 0
+    return _request_onboarding(store, args.actor)
+
+
+def _request_onboarding(store: Store, actor: str) -> int:
+    """把当前入职环节的审批卡片发给审批人。"""
     try:
         names = _deliver(
-            store, FeishuAdapter.from_env(), store.approvals.create_onboarding(args.actor)
+            store, FeishuAdapter.from_env(), store.approvals.create_onboarding(actor)
         )
     except (FeishuError, OSError, ValueError) as exc:
         print(f"审批卡片未发出，排除问题后运行 onboard request-approval：{exc}", file=sys.stderr)
         return 1
     print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
     return 0
+
+
+def cmd_handover(store: Store, args: argparse.Namespace) -> int:
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」。"""
+    changes = {
+        "supervisor": args.supervisor, "department": args.department,
+        "department_approver": args.department_approver,
+        "draft_approvers": None if args.draft_approvers is None else _split(args.draft_approvers),
+    }
+    if args.resend:
+        if args.allow_same_approver or any(value is not None for value in changes.values()):
+            print("--resend 只补发卡片，不能与其他交接选项同用", file=sys.stderr)
+            return 1
+        return _resend_pending(store, args.actor)
+    store.load_onboarding()
+    try:
+        result = store.approvals.handover(
+            args.actor, allow_same_approver=args.allow_same_approver, **changes)
+    except ValueError as exc:
+        print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
+        return 1
+    old, onboarding = result.before, result.onboarding
+    new = onboarding.profile
+    for label, before, after in (
+        ("部门", old.department, new.department),
+        ("直属上级", old.supervisor, new.supervisor),
+        ("部门审批人", old.department_approver, new.department_approver),
+        ("其他可批准草稿的人", "、".join(old.draft_approvers), "、".join(new.draft_approvers)),
+    ):
+        print(f"{label}：{before or '（无）'}"
+              + (f" -> {after or '（无）'}" if after != before else "（不变）"))
+    print("群白名单、模型授权、团队记忆、定时任务和工作要求都保留")
+    if result.revoked:
+        print(f"{result.revoked} 条已批准未发送的草稿退回待审批")
+    if onboarding.status == SUSPENDED:
+        print("同事仍是停用状态；要恢复请运行 onboard reinstate 再 onboard submit")
+        return 0
+    print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
+          "期间的群消息和定时任务之后不会补上")
+    if onboarding.auth_mode == AUTH_FEISHU:
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆和工作要求发给现在的审批人")
+        return _request_onboarding(store, args.actor)
+    print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
+          "通过后用 draft list --status pending 查看待审批的草稿，"
+          "审批人已绑定飞书的可运行 handover --resend 补发卡片")
+    return 0
+
+
+def _resend_pending(store: Store, actor: str) -> int:
+    """给还没处理的草稿、记忆和工作要求重新发卡片，旧卡片随之作废。"""
+    onboarding = store.load_onboarding()
+    if not onboarding.is_active:
+        print(f"同事当前状态 {onboarding.status}，入职审批通过后再补发", file=sys.stderr)
+        return 1
+    # 任务网的草稿不发到群里，走 tasknet submit-approved
+    drafts = [d for d in store.drafts.list(status=DRAFT_PENDING)
+              if not (d.get("reply_to") or "").startswith("task:")]
+    recent = [d for d in drafts if time.time() - datetime.fromisoformat(
+        d["created_at"]).timestamp() < RESEND_MAX_AGE_SECONDS]
+    items = [(f"草稿 [{d['id']}]", store.approvals.create_draft, (d["id"],)) for d in recent]
+    items += [(f"记忆提议 [{p['id']}]", store.approvals.create_memory, (p["id"],))
+              for p in store.proposals.list(status=PROPOSAL_PENDING)]
+    if store.requirements.pending():
+        items.append(("工作要求", store.approvals.create_requirements, ()))
+    failed = 0
+    if items:
+        try:
+            adapter = FeishuAdapter.from_env()
+        except FeishuConfigError as exc:
+            print(f"飞书未配置：{exc}", file=sys.stderr)
+            return 1
+        for label, create, target in items:
+            try:
+                print(f"{label} 审批卡片已发给 {_deliver(store, adapter, create(*target, actor))}")
+            except (FeishuError, OSError, ValueError, KeyError) as exc:
+                failed += 1
+                print(f"{label} 没有发出：{exc}", file=sys.stderr)
+    else:
+        print("没有要补发的审批卡片")
+    if len(drafts) > len(recent):
+        print(f"另有 {len(drafts) - len(recent)} 条 7 天以前的待审批草稿没有补发，"
+              "用 draft list --status pending 查看，仍需要的运行 feishu request-approval")
+    return 1 if failed else 0
 
 
 def cmd_auth(store: Store, args: argparse.Namespace) -> int:
@@ -1124,6 +1215,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_onboard.add_argument("--actor", required=True, help="操作人（上级审批须为直属上级本人）")
     p_onboard.set_defaults(func=cmd_onboard)
+
+    p_handover = sub.add_parser(
+        "handover", help="交接：换直属上级、部门或审批人，其余保留，并重新提交入职审批")
+    p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
+    p_handover.add_argument("--department", default=None, help="新的部门")
+    p_handover.add_argument("--department-approver", default=None,
+                            help="部门审批人；原来写明过的，换部门时必填")
+    p_handover.add_argument("--draft-approvers", default=None,
+                            help="除直属上级外可批准草稿的人，逗号分隔；不填则沿用，但去掉原上级")
+    p_handover.add_argument("--allow-same-approver", action="store_true",
+                            help="允许直属上级与部门审批人是同一人；以前放开过也须重新写明")
+    p_handover.add_argument("--resend", action="store_true",
+                            help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
+    p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_handover.set_defaults(func=cmd_handover)
 
     p_memory = sub.add_parser("memory", help="团队记忆")
     mem_sub = p_memory.add_subparsers(dest="memory_action", required=True)
