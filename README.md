@@ -17,8 +17,10 @@
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
+| 定时任务：到点自动起草（如晨报），批准后才发 | 已实现（v0.4.0 之后新增，尚未发版），默认关闭，未经真实模型与飞书租户验收 |
+| 用量预警：快到每日上限时私聊提醒直属上级 | 已实现（v0.4.0 之后新增，尚未发版），随自动起草或定时任务启用，未经真实租户验收 |
 | 任务网领单客户端 + 模拟服务端 | 已实现，默认只整理文本、不调用模型；未与真实任务网/AgentNet 联调 |
-| 其他 IM、业务系统连接器、主动工作 | 未实现，见[路线图](#mvp-范围与路线图) |
+| 其他 IM、业务系统连接器、催办与巡检 | 未实现，见[路线图](#mvp-范围与路线图) |
 
 ## 与豆包「AI 同事」的差异
 
@@ -45,9 +47,9 @@
 1. **身份层**（已实现）：AI 同事档案——姓名/部门/直属上级/可协作范围；入职状态机 `draft → pending_supervisor → pending_department → active`，可停用，停用后恢复须重新审批。审批人可绑定飞书账号、本人点卡片批准（[docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md)）；默认的 `local` 模式下身份仍是自报的，仅供试用。
 2. **权限层**（已实现）：群白名单、敏感群记忆隔离、写操作默认人工审批、scope 能力声明检查。
 3. **记忆层**（已实现 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。条目可关联本体稳定编号（about_person/about_project，见 [docs/ontology-pilot.md](docs/ontology-pilot.md)）。
-4. **运行时**（未实现）：长程任务、例行/主动工作、沙箱执行。
+4. **运行时**（部分实现）：定时起草已实现（见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#定时任务)）；长程任务、催办与巡检、沙箱执行未实现。
 5. **连接层**（已实现飞书）：IM 抽象层（`im.IMAdapter`）+ 飞书企业自建应用机器人真接入（发送过草稿门、事件订阅 webhook 收消息；**代码已实现、mock 单测覆盖，未经真实租户验收**，见 [docs/FEISHU.md](docs/FEISHU.md)）。第二期接其他 IM——企业微信智能机器人长连接优先，个人微信只研究不接入（[docs/WECHAT-RESEARCH.md](docs/WECHAT-RESEARCH.md)）；业务系统走 MCP 连接器（后续期）。
-6. **模型与计费**（部分实现）：BYO 模型接入、外发授权（档案写明哪些群可发给哪个模型，随入职审批）、每日与每群限额、用量记录已实现，**未经真实模型验证**，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)；点数额度与部门成本归集未实现。
+6. **模型与计费**（部分实现）：BYO 模型接入、外发授权（档案写明哪些群可发给哪个模型，随入职审批）、每日与每群限额、用量记录与预警已实现，**未经真实模型验证**，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)；点数额度与部门成本归集未实现。
 
 草稿队列贯穿各层：AI 只起草回复，人工 approve 后标记 `sendable`，再经 `feishu send-draft` 发出并标记 `sent`（在飞书卡片上批准则自动发送）；未批准的一律发不出去。
 
@@ -120,13 +122,13 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 21 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报（v0.4.0 之后新增，须用 main 分支）。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 21 条虚构的典型问题，人工比较回答。
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `usage.jsonl` / `jobs.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 
@@ -140,7 +142,7 @@ python3 scripts/build_kb.py --check
 
 **第一期（已实现）**：单同事试点——档案+上级+两道审批、群白名单与敏感群隔离、团队记忆 v1、审计日志、**飞书真接入**（自建应用机器人，发送过草稿门、webhook 收消息落盘；未经真实租户验收）。详见 [docs/PRD.md](docs/PRD.md)。
 
-- **第二期（进行中）**：已实现模型接入（被 @ 后自动起草，默认关闭、未经真机验收）、用量记录与任务网领单客户端+模拟服务端（未联调）；未实现的有其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入，见研究文档）、与真实任务网/AgentNet 联调和 1 个业务系统 MCP 连接器、例行主动工作（晨报/催办/巡检）、部门成本归集、技能装配清单与档案联动（引用 Superpowers / livepowers，不自研技能格式）。
+- **第二期（进行中）**：已实现模型接入（被 @ 后自动起草、定时起草，默认关闭、未经真机验收）、用量记录与预警、任务网领单客户端+模拟服务端（未联调）；未实现的有其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入，见研究文档）、与真实任务网/AgentNet 联调和 1 个业务系统 MCP 连接器、催办与巡检等其他主动工作、部门成本归集、技能装配清单与档案联动（引用 Superpowers / livepowers，不自研技能格式）。
 - **第三期**：多同事分工（协调员+专业智能体）、技能市场/共享（沿用 Superpowers / livepowers 技能格式）、定制工作台、会中实时互动（视全双工模型成熟度）。
 
 ## 许可证

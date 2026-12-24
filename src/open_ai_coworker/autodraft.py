@@ -1,7 +1,7 @@
-"""自动起草：被 @ 的消息排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
+"""自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
 只产出待审批草稿，不直接往群里发任何内容，起草失败时也不发。
-任务存 jobs.json，按消息 ID 去重；处理完即删掉问题原文。
+任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ import json
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from .audit import AuditLog
 from .coworker import CoworkerStore
@@ -18,7 +19,9 @@ from .drafts import PENDING, DraftQueue
 from .im import InboundMessage, remove_mention
 from .model import ModelError
 from .permissions import DRAFT_REPLY_SCOPE, authorize_group_action
+from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
+from .usage import ALERT_FULL, RateLimited, UsageLog
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -31,6 +34,7 @@ MAX_AGE_SECONDS = 30 * 60
 KEEP_FINISHED_SECONDS = 7 * 86400  # 须长于平台重复推送的时限，去重才有效
 ALERT_AFTER_FAILURES = 3
 POLL_SECONDS = 2
+RATE_LIMIT_WAIT_SECONDS = 60
 
 
 def question_for(message: InboundMessage, bot_id: str) -> str:
@@ -49,6 +53,10 @@ def question_for(message: InboundMessage, bot_id: str) -> str:
         if mentioned == bot_id:
             text = remove_mention(text, key)
     return text.strip()
+
+
+def is_scheduled(job: dict) -> bool:
+    return bool(job.get("schedule_id"))
 
 
 class JobQueue:
@@ -70,31 +78,47 @@ class JobQueue:
     def add(self, message: InboundMessage, question: str) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。"""
         now = self._clock()
+        # 平台可能延迟推送，按消息本身的时间判断是否过时
+        asked_at = min(message.created_at or now, now)
+        return self._add(message.message_id, message.chat_id, question, asked_at)
+
+    def add_scheduled(self, task: dict, due: float) -> bool:
+        """排入一次定时运行；同一任务当天已排过时返回 False。"""
+        return self._add(
+            run_id(task, due), task["group_id"], task["prompt"], due,
+            schedule_id=task["id"], schedule=task["name"],
+        )
+
+    def _add(
+        self, job_id: str, group_id: str, question: str, asked_at: float, **extra
+    ) -> bool:
+        now = self._clock()
         with file_lock(self.path):
             jobs = [
                 job for job in self._load()
                 if job["status"] in (QUEUED, RUNNING)
                 or now - job["finished_at"] < KEEP_FINISHED_SECONDS
             ]
-            if any(job["message_id"] == message.message_id for job in jobs):
+            if any(job["message_id"] == job_id for job in jobs):
                 return False
             jobs.append({
-                "message_id": message.message_id,
-                "group_id": message.chat_id,
+                "message_id": job_id,
+                "group_id": group_id,
                 "question": question,
-                # 平台可能延迟推送，按消息本身的时间判断是否过时
-                "asked_at": min(message.created_at or now, now),
+                "asked_at": asked_at,
                 "status": QUEUED,
                 "attempts": 0,
                 "reason": "",
                 "draft_id": "",
                 "finished_at": None,
+                **extra,
             })
             write_json(self.path, jobs)
         return True
 
-    def recover(self) -> None:
-        """上次中断时正在处理的任务重新排队，超过次数则放弃。"""
+    def recover(self) -> list[dict]:
+        """上次中断时正在处理的任务重新排队，超过次数则放弃并返回。"""
+        abandoned = []
         with file_lock(self.path):
             jobs = self._load()
             for job in jobs:
@@ -104,19 +128,32 @@ class JobQueue:
                     job["status"] = QUEUED
                 else:
                     self._close(job, FAILED, "服务多次中断，已放弃")
+                    abandoned.append(dict(job))
             write_json(self.path, jobs)
+        return abandoned
 
-    def claim(self) -> dict | None:
-        """取最早的一条排队任务并标为处理中。"""
+    def claim(self, wanted: Callable[[dict], bool] = lambda job: True) -> dict | None:
+        """取最早的一条排队任务并标为处理中。wanted 为假的留在队列里。"""
+        now = self._clock()
         with file_lock(self.path):
             jobs = self._load()
             for job in jobs:
-                if job["status"] == QUEUED:
+                if job["status"] == QUEUED and job.get("not_before", 0) <= now and wanted(job):
                     job["status"] = RUNNING
                     job["attempts"] += 1
                     write_json(self.path, jobs)
                     return dict(job)
         return None
+
+    def postpone(self, message_id: str, seconds: float) -> None:
+        """退回排队，过一会儿再处理，不算一次尝试。"""
+        with file_lock(self.path):
+            jobs = self._load()
+            for job in jobs:
+                if job["message_id"] == message_id:
+                    job.update(status=QUEUED, attempts=job["attempts"] - 1,
+                               not_before=self._clock() + seconds)
+            write_json(self.path, jobs)
 
     def _close(self, job: dict, status: str, reason: str, draft_id: str = "") -> None:
         job.update(status=status, reason=reason, draft_id=draft_id,
@@ -131,14 +168,20 @@ class JobQueue:
             write_json(self.path, jobs)
 
     def is_stale(self, job: dict) -> bool:
-        return self._clock() - job["asked_at"] > MAX_AGE_SECONDS
+        limit = MAX_LATE_SECONDS if is_scheduled(job) else MAX_AGE_SECONDS
+        return self._clock() - job["asked_at"] > limit
 
 
 class AutoDrafter:
     """后台线程：一次只处理一条任务。
 
     generate(job) 返回回复文字；deliver(draft_id, actor) 送审并返回
-    审批人姓名；alert(text) 私聊通知直属上级。
+    审批人姓名；alert(text) 私聊通知直属上级，返回是否送达。
+
+    questions 为真才处理被 @ 的问题；collect 给定时才处理定时任务，它把
+    到点的任务排入队列并返回要告诉上级的话。usage 给定时检查用量预警。
+    groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
+    存下的草稿前调用，任务已不该继续时抛 ValueError。
     """
 
     def __init__(
@@ -149,7 +192,12 @@ class AutoDrafter:
         audit: AuditLog,
         generate: Callable[[dict], str],
         deliver: Callable[[str, str], str],
-        alert: Callable[[str], None],
+        alert: Callable[[str], object],
+        questions: bool = True,
+        collect: Callable[[], list[str]] | None = None,
+        usage: UsageLog | None = None,
+        groups: Collection[str] = (),
+        check: Callable[[dict], None] = lambda job: None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -158,6 +206,12 @@ class AutoDrafter:
         self._generate = generate
         self._deliver = deliver
         self._alert = alert
+        self._questions = questions
+        self._collect = collect
+        self._usage = usage
+        self._groups = groups
+        self._check = check
+        self._collect_error = ""
         self._failures = 0
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -183,15 +237,39 @@ class AutoDrafter:
                 self._wake.clear()
                 try:
                     if not recovered:
-                        self.queue.recover()
+                        for job in self.queue.recover():
+                            self._report_scheduled(job, job["status"], job["reason"])
                         recovered = True
-                    job = self.queue.claim()
+                    self._collect_due()
+                    job = self.queue.claim(self._wanted)
                     if job is not None:
                         self.process(job)
                         continue
                 except Exception as exc:  # 磁盘等故障不能让线程退出
                     print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
                 self._wake.wait(POLL_SECONDS)
+
+    def _wanted(self, job: dict) -> bool:
+        """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
+        if self._groups and job["group_id"] not in self._groups:
+            return False
+        return self._collect is not None if is_scheduled(job) else self._questions
+
+    def _collect_due(self) -> None:
+        """排入到点的定时任务。出错只打印，不影响已在队列里的任务。"""
+        if self._collect is None:
+            return
+        try:
+            notes = self._collect()
+            self._collect_error = ""
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if error != self._collect_error:  # 每隔几秒就会重试，同样的错只打印一次
+                print(f"[schedule] 检查定时任务出错：{error}", file=sys.stderr)
+            self._collect_error = error
+            return
+        for note in notes:
+            self._alert(note)
 
     def process(self, job: dict) -> None:
         draft_id = ""
@@ -201,6 +279,11 @@ class AutoDrafter:
             names = self._send_for_approval(draft)
             status, reason = DONE, ""
             print(f"[auto] 草稿 [{draft_id}] 已生成" + (f"，审批卡片已发给 {names}" if names else ""))
+        except RateLimited as exc:
+            if is_scheduled(job):  # 没有人会重新问一次，所以等等再试，直到过时
+                self.queue.postpone(job["message_id"], RATE_LIMIT_WAIT_SECONDS)
+                return
+            status, reason = SKIPPED, str(exc)
         except ValueError as exc:  # 未授权、超限、过时等，属正常跳过
             status, reason = SKIPPED, str(exc)
         except ModelError as exc:
@@ -212,20 +295,25 @@ class AutoDrafter:
             reason = f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}"
         self.queue.finish(job["message_id"], status, reason, draft_id)
         if status != DONE:
-            print(f"[auto] 消息 {job['message_id']} {status}：{reason}", file=sys.stderr)
+            print(f"[auto] 任务 {job['message_id']} {status}：{reason}", file=sys.stderr)
         self.audit.append(
             "auto-draft", "draft.auto", job["message_id"],
             f"group={job['group_id']} status={status} draft={draft_id or '-'}", via="auto",
         )
-        self._track(status)
+        if is_scheduled(job):
+            self._report_scheduled(job, status, reason)
+        else:
+            self._track(status)
+        self._check_usage()
 
     def _draft(self, job: dict) -> dict:
         existing = self.drafts.find_reply(job["message_id"])
         if existing is not None and existing["status"] != PENDING:
             return existing  # 中断前已送审并有结论
         if self.queue.is_stale(job):
-            raise ValueError("消息已过时，" + (
+            raise ValueError(("定时任务" if is_scheduled(job) else "消息") + "已过时，" + (
                 f"草稿 [{existing['id']}] 保留但不再自动送审" if existing else "不再起草"))
+        self._check(job)
         if existing is not None:  # 上次存完草稿后中断
             return existing
         content = self._generate(job)
@@ -234,10 +322,18 @@ class AutoDrafter:
             decision = authorize_group_action(onboarding, job["group_id"], DRAFT_REPLY_SCOPE)
             if not decision.allowed:
                 raise ValueError(decision.reason)
+            if is_scheduled(job):
+                source = {"run_id": job["message_id"], "schedule": self._run_name(job)}
+            else:
+                source = {"reply_to": job["message_id"]}
             return self.drafts.add(
                 content, job["group_id"], onboarding.profile.name,
-                reply_to=job["message_id"], question=job["question"],
+                question=job["question"], **source,
             )
+
+    @staticmethod
+    def _run_name(job: dict) -> str:
+        return f"「{job['schedule']}」{datetime.fromtimestamp(job['asked_at']):%Y-%m-%d %H:%M}"
 
     def _send_for_approval(self, draft: dict) -> str:
         if draft["status"] != PENDING:
@@ -253,3 +349,22 @@ class AutoDrafter:
             if self._failures == ALERT_AFTER_FAILURES:
                 self._alert(f"自动起草已连续失败 {ALERT_AFTER_FAILURES} 次，群里不会有任何提示。"
                             "请让管理员运行 model jobs 查看原因。")
+
+    def _report_scheduled(self, job: dict, status: str, reason: str) -> None:
+        """定时任务没有提问人会发现它没跑，所以每次没成都告诉上级。"""
+        if is_scheduled(job) and status != DONE:
+            self._alert(f"定时任务{self._run_name(job)} 这次没有完成：{reason}")
+
+    def _check_usage(self) -> None:
+        """每日用量到预警线、到上限时各通知一次；没送达则下个任务后再试。"""
+        if self._usage is None or (pending := self._usage.pending_alert()) is None:
+            return
+        level, calls = pending
+        limit = self._usage.daily_limit
+        text = f"今天的模型调用已用 {calls}/{limit} 次（{calls * 100 // limit}%，含定时任务）。" + (
+            "已到上限，今天不再自动起草，群里不会有任何提示；零点后恢复。"
+            if level == ALERT_FULL else "到上限后，今天就不再自动起草，群里不会有任何提示。"
+        ) + "要调整上限，请联系管理员。"
+        if self._alert(text):
+            self._usage.mark_alerted(level)
+            self.audit.append("auto-draft", "usage.alert", level, f"calls={calls}/{limit}", via="auto")

@@ -14,6 +14,7 @@ from .people import PeopleStore
 from .permissions import Decision, PermissionPolicy, authorize_group_action
 from .profile import CoworkerProfile
 from .proposals import MemoryProposals
+from .schedules import ScheduleStore
 from .tasknet import (
     DeploymentConfig,
     DirectTransport,
@@ -57,6 +58,7 @@ __all__ = [
     "PeopleStore",
     "PermissionPolicy",
     "Receipt",
+    "ScheduleStore",
     "Task",
     "TaskStateStore",
     "TaskTransport",
