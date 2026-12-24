@@ -22,6 +22,7 @@
    - 条目：kind（rule/skill/fact）、content、source（谁纠正/来源）、source_group（来源群）、created_at、version。
    - 纠正时新增新版本，旧条目标记 `superseded` 并保留（可追溯、可回滚）；已 superseded 的条目不能再次被替代。
    - 支持按 kind 查询，默认只看 active。
+   - 可关联人员与项目的稳定编号，并按编号查询（docs/ontology-pilot.md）；起草时尚未使用这些关联。
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail，以及 via / auth（操作人身份是否认证）。
    - 覆盖建档案、入职迁移、记忆写入、草稿入队与裁决。
