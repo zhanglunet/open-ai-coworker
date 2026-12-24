@@ -30,7 +30,7 @@
    - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN` / `FEISHU_ENCRYPT_KEY`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。
    - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）可选，配置 `FEISHU_ENCRYPT_KEY` 后验签、解密并拒绝明文。
    - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
-7. **与任务网/AgentNet 结合**：本期只出架构设计与能力卡片示例（docs/TASKNET-AGENTNET.md、docs/agent-card.example.json），**未接通**；二期实现出站领单客户端。
+7. **与任务网/AgentNet 结合**：通用领单客户端与模拟服务端已实现（docs/TASKNET-AGENTNET.md、docs/DEPLOYMENT-MODES.md），**未与真实任务网/AgentNet 联调**。
 8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/request-approval/suspend/reinstate`、`auth set/status`、`model try/usage/jobs`、`memory add/list`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
 9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
 10. **脱敏**：开源仓不出现公司名、真实人名、私有仓库链接；示例一律虚构名；`scripts/check_public_safe.py` 拦截内部文档链接/内网 IP/疑似密钥/外部仓库链接，CI 同跑。
@@ -53,9 +53,9 @@
 1. CLI 冒烟全流程可跑：init → submit → 两道审批 → active → memory add/list → draft add → approve → audit tail，输出可核对。
 2. unittest 全绿，覆盖：状态机合法/非法迁移、上级审批身份校验、停用与重新审批、群白名单、敏感群隔离、写审批默认与 `write:auto`、未声明 scope 拒绝、记忆 supersede 保留旧条目、草稿审批流与防重复裁决、审计追加与 tail、飞书 token 缓存/刷新与发送形状（mock）、challenge 与 token 校验、事件解析、白名单忽略、草稿门（pending 不发/sendable 发并标 sent/防重复发）、脱敏检查拦截与放行。
 3. 非法操作有明确报错且不改变状态（如 draft 直接部门审批、上级审批人不对、敏感群不在白名单）。
-4. 文档如实标注未验收/未接通项（飞书未经真实租户验收、微信为研究结论、任务网为架构设计），不宣称已接通。
+4. 文档如实标注未验收/未接通项（飞书未经真实租户验收、微信为研究结论、任务网领单未与真实实例联调），不宣称已接通。
 
 ## 路线图（第二/三期）
 
-- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执）+ 1 个业务系统 MCP 连接器、例行主动工作、用量计量、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
+- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执，已实现、未联调）+ 1 个业务系统 MCP 连接器、例行主动工作、用量计量、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
 - **第三期**：多同事分工、技能市场/共享（沿用上述技能格式）、定制工作台、会中实时互动。
