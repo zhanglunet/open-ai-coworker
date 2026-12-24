@@ -112,14 +112,14 @@ def format_time(timestamp: float) -> str:
     return f"{local:%Y-%m-%d} 星期{_WEEKDAYS[local.weekday()]} {local:%H:%M}（UTC{offset}）"
 
 
-def _sent_at(record: dict) -> float:
+def sent_at(record: dict) -> float:
     """消息的发送时间；平台没给、不合理或是旧记录时，用收到的时间。"""
     received = datetime.fromisoformat(record["received_at"]).timestamp()
     created = record.get("created_at") or 0
     return created if 0 < created < received else received
 
 
-def _clip(text: str, limit: int) -> str:
+def clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "…（已截断）"
 
 
@@ -152,9 +152,9 @@ def _recent(inbox: Inbox, group_id: str, exclude_id: str) -> list[dict]:
     for record in records[-MAX_MESSAGES:]:
         speaker = speakers.setdefault(record.get("sender_id", ""), f"成员{len(speakers) + 1}")
         messages.append({
-            "时间": format_time(_sent_at(record)),
+            "时间": format_time(sent_at(record)),
             "发言人": speaker,
-            "内容": _clip(record["text"], MAX_MESSAGE_CHARS),
+            "内容": clip(record["text"], MAX_MESSAGE_CHARS),
         })
     return messages
 

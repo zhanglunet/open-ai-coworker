@@ -24,6 +24,7 @@
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_model(store, args)`
   - 函数 `cmd_schedule(store, args)`
+  - 函数 `cmd_patrol(store, args)`
   - 函数 `cmd_tasknet(store, args)`
   - 函数 `cmd_audit(store, args)`
   - 函数 `cmd_people(store, args)`

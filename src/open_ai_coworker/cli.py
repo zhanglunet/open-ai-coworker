@@ -32,6 +32,7 @@ from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
 from .coworker import CoworkerStore, pin_approvers
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
+from .drafts import SENT as DRAFT_SENT
 from .drafts import DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
@@ -48,6 +49,7 @@ from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .model import ModelClient, ModelError
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
+from .patrol import reminder, run_patrol
 from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
     DRAFT_REPLY_SCOPE,
@@ -163,6 +165,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             model_name=args.model_name,
             model_groups=_split(args.model_groups),
             allow_sensitive_model=args.allow_sensitive_model,
+            patrol_groups=_split(args.patrol_groups),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -177,7 +180,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"model={profile.model_host or '-'}/{profile.model_name or '-'} "
                        f"model_groups={','.join(profile.model_groups) or '-'} "
                        f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'} "
-                       f"external_groups={','.join(profile.external_groups) or '-'}")
+                       f"external_groups={','.join(profile.external_groups) or '-'} "
+                       f"patrol_groups={','.join(profile.patrol_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -647,6 +651,38 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
     except (ValueError, KeyError, ModelError) as exc:
         print(f"定时任务操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_patrol(store: Store, args: argparse.Namespace) -> int:
+    """巡检一次并打印结果，不建草稿、不发消息。"""
+    now, detail = time.time(), "result=error"
+    try:
+        profile = store.load_onboarding().profile
+        if not profile.model_host:
+            raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
+        client = ModelClient.from_env(profile.model_name)
+        answered = {d["reply_to"] for d in store.drafts.list()
+                    if d["status"] == DRAFT_SENT and d.get("reply_to")}
+        try:
+            result = run_patrol(
+                store.load_onboarding, args.group, client, Inbox(store.dir / "inbox.jsonl"),
+                UsageLog.from_env(store.dir / "usage.jsonl"), answered, now)
+            detail = f"result=ok messages={result.message_count} findings={len(result.findings)}"
+        finally:
+            store.audit.append(args.actor, "patrol.try", args.group,
+                               f"model={client.host}/{client.model} {detail}")
+    except (ValueError, ModelError) as exc:
+        print(f"巡检失败：{exc}", file=sys.stderr)
+        return 1
+    print(reminder(result.findings, now) if result.findings else "没有发现需要提醒的事。")
+    if result.dropped:
+        print("\n模型列出但没有采用的：")
+        for text, reason in result.dropped:
+            print(f"- {text}（{reason}）")
+    print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
+          f"{result.message_count} 条群消息；巡检时间按 {format_time(now)} 告诉模型）"
+          if result.message_count else "\n（最近没有群成员的文字消息，没有调用模型）")
     return 0
 
 
@@ -1202,6 +1238,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="允许把消息发给模型的群 ID，逗号分隔（须在白名单内）")
     p_init.add_argument("--allow-sensitive-model", action="store_true",
                         help="允许 --model-groups 包含敏感群")
+    p_init.add_argument("--patrol-groups", default="",
+                        help="允许巡检的群 ID，逗号分隔（须在 --model-groups 内，不能是外部群）")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1322,6 +1360,15 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--actor", default="admin", help="操作人（记审计）")
     p_sched_add.add_argument("--actor", default="admin", help="操作人（记审计）")
     p_schedule.set_defaults(func=cmd_schedule)
+
+    p_patrol = sub.add_parser(
+        "patrol", help="群内巡检：找没人回答的问题和到期未办的承诺（见 docs/MODEL-DESIGN.md）")
+    patrol_sub = p_patrol.add_subparsers(dest="patrol_action", required=True)
+    p_patrol_try = patrol_sub.add_parser(
+        "try", help="现在试跑一次：会真的调用模型并计入用量，但不建草稿、不发消息")
+    p_patrol_try.add_argument("--group", required=True, help="群 ID（须在档案里授权巡检）")
+    p_patrol_try.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_patrol.set_defaults(func=cmd_patrol)
 
     p_audit = sub.add_parser("audit", help="审计日志")
     audit_sub = p_audit.add_subparsers(dest="audit_action", required=True)
