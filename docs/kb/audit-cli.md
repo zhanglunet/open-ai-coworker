@@ -21,6 +21,7 @@
   - 函数 `cmd_memory(store, args)`
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_model(store, args)`
+  - 函数 `cmd_tasknet(store, args)`
   - 函数 `cmd_audit(store, args)`
   - 函数 `cmd_people(store, args)`
   - 函数 `cmd_feishu(store, args)`

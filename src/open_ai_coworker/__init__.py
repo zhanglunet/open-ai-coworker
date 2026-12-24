@@ -13,6 +13,19 @@ from .onboarding import InvalidTransition, Onboarding
 from .people import PeopleStore
 from .permissions import Decision, PermissionPolicy, authorize_group_action
 from .profile import CoworkerProfile
+from .tasknet import (
+    DeploymentConfig,
+    DirectTransport,
+    OutboundPollTransport,
+    Receipt,
+    Task,
+    TasknetClient,
+    TasknetConfigError,
+    TasknetError,
+    TaskStateStore,
+    TaskTransport,
+    transport_from_config,
+)
 
 __version__ = "0.3.0"
 
@@ -22,6 +35,8 @@ __all__ = [
     "CoworkerProfile",
     "CoworkerStore",
     "Decision",
+    "DeploymentConfig",
+    "DirectTransport",
     "DraftQueue",
     "FeishuAdapter",
     "FeishuConfigError",
@@ -35,9 +50,18 @@ __all__ = [
     "ModelConfigError",
     "ModelError",
     "Onboarding",
+    "OutboundPollTransport",
     "PeopleStore",
     "PermissionPolicy",
+    "Receipt",
+    "Task",
+    "TaskStateStore",
+    "TaskTransport",
+    "TasknetClient",
+    "TasknetConfigError",
+    "TasknetError",
     "authorize_group_action",
     "send_draft",
+    "transport_from_config",
     "__version__",
 ]

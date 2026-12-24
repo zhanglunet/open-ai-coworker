@@ -1,7 +1,7 @@
 # 与任务网/AgentNet 结合
 
 - 需求 ID：`tasknet-agentnet`
-- 当前状态：架构设计，未接通
+- 当前状态：领单客户端+模拟服务端已实现，未联调
 
 <!-- kb:manual:start -->
 需求出处：docs/TASKNET-AGENTNET.md。三层分工（目录/派单验收/执行）、公网实例出站领单桥、L1/L2 与草稿门复用、数据分级。本期只有架构与能力卡片示例，未实现领单客户端；二期实现时在本页补代码与测试。
@@ -10,6 +10,26 @@
 <!-- kb:generated:start -->
 ### 代码模块与关键符号（生成）
 
+- `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
+  - 类 `TasknetError`
+  - 类 `TasknetConfigError`
+  - 类 `TaskValidationError`
+  - 类 `DeploymentConfig`：`gateway_host(self)`, `allows(self, data_classification)`, `from_env(cls, env, require_gateway)`, `summary(self)`
+  - 类 `Task`：`from_dict(cls, data)`, `to_dict(self)`
+  - 类 `Receipt`：`to_dict(self)`
+  - 类 `TaskTransport`：`register(self, card)`, `poll(self, capabilities)`, `progress(self, task_id, note, idempotency_key)`, `receipt(self, task_id, result)`, `heartbeat(self)`
+  - 类 `HttpTaskTransport`：`register(self, card)`, `heartbeat(self)`, `poll(self, capabilities)`, `progress(self, task_id, note, idempotency_key)`, `receipt(self, task_id, result)`
+  - 类 `OutboundPollTransport`
+  - 类 `DirectTransport`
+  - 类 `TaskStateStore`：`get(self, idempotency_key)`, `find_by_draft(self, draft_id)`, `put(self, idempotency_key, entry)`
+  - 类 `TasknetClient`：`actor(self)`, `capability_card(self)`, `register(self)`, `heartbeat(self)`, `run_once(self)`, `submit_approved(self, draft_id, actor)`
+  - 函数 `transport_from_config(config)`
+  - 函数 `default_executor(task)`
+- `scripts/mock_tasknet_server.py` — 模拟任务网服务端：仅供本地自测，非生产实现。
+  - 类 `MockTasknetState`：`poll(self, capabilities)`, `record_receipt(self, task_id, result)`, `snapshot(self)`
+  - 函数 `seed_tasks()`
+  - 函数 `make_server(host, port, tasks, token)`
+  - 函数 `main(argv)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -24,13 +44,13 @@
 
 ### 需求文档（生成）
 
-- [`docs/TASKNET-AGENTNET.md`](../../docs/TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）
-- [`docs/DEPLOYMENT-MODES.md`](../../docs/DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（设计，未实现）
+- [`docs/TASKNET-AGENTNET.md`](../../docs/TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）
+- [`docs/DEPLOYMENT-MODES.md`](../../docs/DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（第一期已实现）
 - [`docs/agent-card.example.json`](../../docs/agent-card.example.json) — docs/agent-card.example.json
 
 ### 对应测试（生成）
 
-- （暂无直接测试，状态见上）
+- `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -39,7 +59,10 @@
 - `docs/TASKNET-AGENTNET.md`
 - `docs/DEPLOYMENT-MODES.md`
 - `docs/agent-card.example.json`
+- `src/open_ai_coworker/tasknet.py`
+- `scripts/mock_tasknet_server.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/drafts.py`
 - `src/open_ai_coworker/audit.py`
+- `tests/test_tasknet.py`
 <!-- kb:generated:end -->

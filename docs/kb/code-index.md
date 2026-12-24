@@ -13,7 +13,7 @@
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写与认证模式切换。
   - `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
@@ -44,18 +44,20 @@
   - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - `file_lock(path, suffix)`, `write_json(path, data)`
+- `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
+  - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - `QuotaExceeded`, `UsageLog`
 
 ## docs/ 文档标题
 
 - [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～4 步已实现）
-- [`docs/DEPLOYMENT-MODES.md`](../DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（设计，未实现）
+- [`docs/DEPLOYMENT-MODES.md`](../DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（第一期已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
 - [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未经真机验收）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
-- [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（架构设计，未接通）
+- [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）
 - [`docs/WECHAT-RESEARCH.md`](../WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
 - [`docs/ontology-pilot.md`](../ontology-pilot.md) — Ontology pilot: memory -> Person/Project
 
@@ -73,6 +75,7 @@
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+- `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 
 开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。

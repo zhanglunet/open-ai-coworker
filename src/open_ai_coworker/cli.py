@@ -4,7 +4,8 @@
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、usage.jsonl（模型用量）、
-jobs.json（自动起草任务），以及各状态文件的 .lock 锁文件。
+jobs.json（自动起草任务）、tasknet.json（领单幂等与处理状态），
+以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
 
@@ -49,6 +50,13 @@ from .permissions import (
     authorize_group_action,
 )
 from .profile import CoworkerProfile
+from .tasknet import (
+    DeploymentConfig,
+    TasknetClient,
+    TasknetError,
+    TaskStateStore,
+    transport_from_config,
+)
 from .usage import UsageLog
 
 DEFAULT_DATA_DIR = "./.coworker"
@@ -77,6 +85,7 @@ class Store:
         self.memory = MemoryStore(self.dir / "memory.json")
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
+        self.task_state = TaskStateStore(self.dir / "tasknet.json")
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
         )
@@ -337,6 +346,61 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
     print(reply.completion.text)
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容：问题、"
           f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆）")
+    return 0
+
+
+def _tasknet_client(store: Store) -> TasknetClient:
+    config = DeploymentConfig.from_env()
+    return TasknetClient(
+        store.load_onboarding(), transport_from_config(config), config,
+        store.drafts, store.audit, store.task_state,
+    )
+
+
+def cmd_tasknet(store: Store, args: argparse.Namespace) -> int:
+    """任务网领单：配置走环境变量（见 docs/DEPLOYMENT-MODES.md）。
+
+    未与真实任务网/AgentNet 联调；本地自测先起模拟服务端
+    scripts/mock_tasknet_server.py，再把 COWORKER_TASK_GATEWAY_URL
+    指向它。L2 任务进草稿门：draft approve 后用 submit-approved 交回执。
+    """
+    try:
+        if args.tasknet_action == "status":
+            config = DeploymentConfig.from_env(require_gateway=False)
+            summary = config.summary()
+            print(" ".join(f"{key}={value}" for key, value in summary.items()))
+            onboarding = store.load_onboarding()
+            print(f"同事 {onboarding.profile.name} 状态 {onboarding.status}"
+                  f"（active 才能领单）")
+            return 0
+        client = _tasknet_client(store)
+        if args.tasknet_action == "register":
+            client.register()
+            print(f"已注册能力卡片（{client.config.mode} 模式，"
+                  f"{client.config.channel} 通道）")
+        elif args.tasknet_action == "heartbeat":
+            client.heartbeat()
+            print("心跳正常")
+        elif args.tasknet_action in ("run-once", "claim-once"):
+            result = client.run_once()
+            outcome = result["outcome"]
+            if outcome == "idle":
+                print("暂无可领任务")
+            elif outcome == "pending_approval":
+                print(f"已领 L2 任务 {result['task_id']}，草稿 [{result['draft_id']}] "
+                      "待人工批准（draft approve 后 tasknet submit-approved 交回执）")
+            elif outcome == "rejected_not_active":
+                print("同事未 active，未领单（已记审计）", file=sys.stderr)
+                return 1
+            else:
+                print(f"任务 {result['task_id']} 处理结果：{outcome}"
+                      + (f"，草稿 [{result['draft_id']}]" if result["draft_id"] else ""))
+        elif args.tasknet_action == "submit-approved":
+            result = client.submit_approved(args.draft_id, args.by)
+            print(f"任务 {result['task_id']} 回执已交：{result['outcome']}")
+    except (TasknetError, ValueError, KeyError) as exc:
+        print(f"领单失败：{exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -770,6 +834,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--auto-draft", action="store_true",
                          help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
     p_feishu.set_defaults(func=cmd_feishu)
+
+    p_tasknet = sub.add_parser(
+        "tasknet", help="任务网领单（配置走环境变量，见 docs/DEPLOYMENT-MODES.md）")
+    tasknet_sub = p_tasknet.add_subparsers(dest="tasknet_action", required=True)
+    tasknet_sub.add_parser("status", help="查看部署模式配置（不含凭据）")
+    tasknet_sub.add_parser("register", help="向任务网注册能力卡片")
+    tasknet_sub.add_parser("heartbeat", help="向任务网发一次心跳")
+    tasknet_sub.add_parser("run-once", help="领一张单并处理（L2 进草稿门）")
+    tasknet_sub.add_parser("claim-once", help="run-once 的别名")
+    p_submit = tasknet_sub.add_parser(
+        "submit-approved", help="L2 草稿人工裁决后交回执")
+    p_submit.add_argument("draft_id")
+    p_submit.add_argument("--by", required=True, help="操作人（记审计）")
+    p_tasknet.set_defaults(func=cmd_tasknet)
 
     return parser
 

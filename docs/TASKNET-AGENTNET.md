@@ -1,10 +1,12 @@
-# 与任务网 / AgentNet 结合（架构设计，未接通）
+# 与任务网 / AgentNet 结合（客户端已实现，未联调）
 
-本文是**架构设计**：说明公网开源版实例如何与「任务网」
+本文说明公网开源版实例如何与「任务网」
 （任务派单/质证/验收/归档系统）及「AgentNet」
-（智能体注册与能力声明网络）结合。**本期未实现领单客户端，
-未与任何任务网实例接通**；只有能力卡片示例
-（[agent-card.example.json](agent-card.example.json)）。
+（智能体注册与能力声明网络）结合。**通用领单客户端与模拟
+服务端已实现**（`src/open_ai_coworker/tasknet.py`、
+`scripts/mock_tasknet_server.py`），**未与任何真实任务网/
+AgentNet 实例联调**；能力卡片示例见
+[agent-card.example.json](agent-card.example.json)。
 
 ## 三层分工
 
@@ -85,18 +87,56 @@ coworker 主动向任务网的**公开网关**发起出站连接（长连接或
 （不 fork 内网版）：公网出站领单、只接脱敏任务；
 内网直连 AgentNet/任务网、数据不出内网。模式差异、
 私有覆盖层与分期落地见
-[DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md)（设计，未实现）。
+[DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md)。
+
+## 领单客户端（已实现）
+
+`tasknet.py` 实现 [DEPLOYMENT-MODES.md](DEPLOYMENT-MODES.md)
+的协议抽象：`register(card)` / `poll()` / `progress(task_id, note)` /
+`receipt(task_id, result)` / `heartbeat()`。公网出站轮询与内网直连
+是同一 HTTP 协议的两种传输（`OutboundPollTransport` /
+`DirectTransport`），端点为通用协议：
+
+| 端点 | 用途 |
+|---|---|
+| `POST /v1/agents/register` | 注册能力卡片 |
+| `POST /v1/agents/heartbeat` | 保活 |
+| `POST /v1/tasks/poll` | 领单（带 capabilities，含数据分级上限） |
+| `POST /v1/tasks/{id}/progress` | 报进度 |
+| `POST /v1/tasks/{id}/receipt` | 交回执（带幂等键） |
+
+治理映射已落地：档案未 active 不领单；数据分级超上限拒绝并
+回执、审计（`task.reject`）；L1 自动执行、默认执行器只起草不
+外发（真实执行由部署方注入回调）；L2 进草稿队列，人工批准后
+`tasknet submit-approved` 才回执，未批准零回执；幂等键去重
+落盘（`tasknet.json`），重复投递只执行一次、重发同一回执；
+领单/执行/回执失败有上限重试与退避，超限回执标 `failed`。
+审计事件：`task.register`、`task.claim`、`task.progress`、
+`task.draft`、`task.approve`、`task.receipt`、`task.reject`。
+
+本地自测：先起模拟服务端（预置 L1、L2、超分级、重复投递
+虚构任务各一例），再把网关地址指向它：
+
+```bash
+python3 scripts/mock_tasknet_server.py --port 8766
+COWORKER_TASK_GATEWAY_URL=http://127.0.0.1:8766 \
+  python3 -m open_ai_coworker tasknet run-once
+```
 
 ## 分期
 
-- **本期**：架构文档 + 能力卡片 JSON 示例；飞书通道先行。
-- **第二期**：领单客户端（出站轮询 + 回执，桥 A）、
-  1 个业务系统 MCP 连接器、企微智能机器人通道。
+- **已实现**：架构 + 能力卡片示例 + 通用领单客户端与模拟
+  服务端（双部署模式第一期）；飞书通道先行。
+- **第二期**：与真实任务网/AgentNet 联调（内网单实例 L1
+  试跑）、1 个业务系统 MCP 连接器、企微智能机器人通道。
 - **第三期**：多同事分工（协调员 + 专业智能体）、
-  签名回调桥 B、技能共享。
+  签名回调桥 B、技能共享、L2 与用量计量。
 
 ## 未实现项（如实标注）
 
-- 未实现领单/回执客户端，未与任何任务网/AgentNet 实例联调。
-- 能力卡片为示例格式，真实注册协议以接入时对方公开规范为准。
-- L1/L2 分级目前只在权限判定与本文档中体现，未与任务网对齐。
+- 未与任何真实任务网/AgentNet 实例联调；端点与卡片为通用
+  示例格式，真实注册/领单协议以接入时对方公开规范为准。
+- 默认执行器只起草整理文本，不调用模型、不读业务系统；
+  真实执行回调与业务连接器未实现。
+- L1/L2 分级未与真实任务网对齐；内网模式未部署，
+  身份对接（统一认证）未实现。
