@@ -80,6 +80,23 @@ class StoreTest(ProposalCase):
         self.assertTrue(self.decide(request_id).approved)
         self.assertEqual(len(self.store.memory.list()), 1)
 
+    def test_reject_after_interrupted_approval_withdraws_memory(self):
+        proposal = self.propose()
+        request_id = self.request(proposal)
+        write = "open_ai_coworker.proposals.write_json"
+        with mock.patch(write, side_effect=OSError), self.assertRaises(OSError):
+            self.decide(request_id)
+        with mock.patch(write, side_effect=OSError), self.assertRaises(OSError):
+            self.decide(request_id, "reject")  # 撤回后又中断，仍可改为批准
+        self.assertEqual(self.store.memory.list(), [])
+        with mock.patch(write, side_effect=OSError), self.assertRaises(OSError):
+            self.decide(request_id)
+        self.assertEqual(len(self.store.memory.list()), 1)
+        self.assertTrue(self.decide(request_id, "reject").decided)
+        self.assertEqual(self.store.memory.list(), [])
+        kept = self.store.memory.list(include_superseded=True)
+        self.assertEqual([e["status"] for e in kept], ["withdrawn", "withdrawn"])
+
 
 class DecideTest(ProposalCase):
     def test_not_effective_until_supervisor_approves(self):

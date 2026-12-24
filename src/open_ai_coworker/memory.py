@@ -185,7 +185,8 @@ class MemoryStore:
             entries = self._load()
             if proposal_id is not None:
                 for existing in entries:
-                    if existing.get("proposal_id") == proposal_id:
+                    if (existing.get("proposal_id") == proposal_id
+                            and existing["status"] != "withdrawn"):
                         return existing
             version = 1
             old = None
@@ -231,6 +232,15 @@ class MemoryStore:
             entries.append(entry)
             self._save(entries)
             return entry
+
+    def withdraw_proposal(self, proposal_id: str) -> None:
+        """批准中途中断、已写入的条目，提议改为拒绝时撤回：标记 withdrawn，不删除。"""
+        with file_lock(self.path):
+            entries = self._load()
+            for entry in entries:
+                if entry.get("proposal_id") == proposal_id and entry["status"] == "active":
+                    entry["status"] = "withdrawn"
+                    self._save(entries)
 
     def correct(
         self,

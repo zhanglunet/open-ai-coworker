@@ -143,7 +143,7 @@ class MemoryProposals:
         """裁决一条提议。批准时写入团队记忆，来源群为提出时所在的群。
 
         identity 原样写入审计。先写记忆再改提议状态：中途中断后重新批准，
-        memory.add 按提议 ID 去重，不会记两条。
+        memory.add 按提议 ID 去重，不会记两条；改为拒绝则撤回已写入的那条。
         """
         if not actor.strip():
             raise ValueError("裁决人不能为空")
@@ -159,6 +159,8 @@ class MemoryProposals:
                     source_group=proposal["group_id"], proposal_id=proposal_id,
                 )
                 proposal["entry_id"] = entry["id"]
+            else:
+                self.memory.withdraw_proposal(proposal_id)
             proposal.update(
                 status=APPROVED if approved else REJECTED,
                 decided_by=actor, decided_at=utc_now_iso(),
