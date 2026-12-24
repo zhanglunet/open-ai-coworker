@@ -25,7 +25,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 
 ### 需求文档（生成）
 

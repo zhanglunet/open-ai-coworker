@@ -236,9 +236,8 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         return _resend_pending(store, args.actor)
     store.load_onboarding()
     try:
-        result = store.coworker.handover(
-            args.actor, store.people, store.drafts,
-            allow_same_approver=args.allow_same_approver, **changes)
+        result = store.approvals.handover(
+            args.actor, allow_same_approver=args.allow_same_approver, **changes)
     except ValueError as exc:
         print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
         return 1

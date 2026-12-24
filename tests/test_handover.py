@@ -181,6 +181,26 @@ class CardTest(HandoverCase, FeishuCase):
         self.assertEqual(self.store.requirements.text(), "简短")
         self.assertIn("没有要补发", self.handover("--resend"))
 
+    def test_old_cards_stay_void_after_switching_back(self):
+        draft_id, proposal = self.draft(), self.propose_memory()
+        self.store.requirements.propose("简短", "王经理")
+        old_cards = []
+        for args in (("feishu", "request-approval", draft_id),
+                     ("memory", "request-approval", proposal),
+                     ("requirements", "request-approval")):
+            self.assertEqual(self.cli(*args), 0)
+            old_cards.append(self.pop_card()[0])
+        self.assertIn("尚未绑定", self.handover("--supervisor", "钱经理", code=1))
+        self.assertEqual([r["status"] for r in self.store.approvals.list()][-3:],
+                         ["pending"] * 3)  # 交接失败不影响卡片
+        self.handover("--supervisor", "李小明")
+        self.sent.clear()
+        self.handover("--supervisor", "王经理")
+        self.approve_onboarding("ou_wang")
+        for value in old_cards:
+            self.assertIn("已作废", self.decide(value, "ou_wang").message)
+        self.assertEqual(self.status(draft_id), "pending")
+
     def test_handover_during_onboarding_voids_old_card(self):
         self.handover("--supervisor", "李小明")
         old, _ = self.pop_card("ou_li")
