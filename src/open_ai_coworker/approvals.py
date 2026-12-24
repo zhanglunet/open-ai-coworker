@@ -328,9 +328,11 @@ class Approvals:
             raise ValueError(f"当前状态 {onboarding.status}，没有待审批的入职环节")
         approvers = self._approvers(kind, onboarding, None)
         profile = onboarding.profile
+        lines = _profile_lines(profile)
+        if kind == KIND_SUPERVISOR and self.requirements.text():
+            lines.append("起草时沿用现有的工作要求；私聊机器人发「工作要求」可查看和修改")
         return self._create(
-            kind, profile.name, _onboarding_digest(onboarding), _profile_lines(profile),
-            approvers, actor,
+            kind, profile.name, _onboarding_digest(onboarding), lines, approvers, actor,
         )
 
     def _create(

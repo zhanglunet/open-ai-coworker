@@ -13,9 +13,9 @@
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_schedule(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
-- `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写与认证模式切换。
-  - `CoworkerStore`, `pin_approvers(profile, people)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_schedule(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+- `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
+  - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
   - `Reply`, `format_time(timestamp)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
@@ -78,6 +78,7 @@
 - `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_handover.py`：`LocalTest`, `CardTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_ontology_memory.py`：`OntologyMemoryTest`

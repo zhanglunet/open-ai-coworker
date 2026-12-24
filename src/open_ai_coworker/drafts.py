@@ -131,7 +131,7 @@ class DraftQueue:
         return self._decide(draft_id, actor, REJECTED, "draft.reject", identity)
 
     def revoke_approvals(self, actor: str) -> int:
-        """把已批准未发送的草稿全部退回待审批，返回条数（切换认证模式时用）。
+        """把已批准未发送的草稿全部退回待审批，返回条数（切换认证模式和交接时用）。
 
         先拿发送锁，等正在进行的发送结束，避免发出后状态又被退回。
         """

@@ -15,8 +15,9 @@
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - 类 `InvalidTransition`
   - 类 `Onboarding`：`submit(self, actor)`, `approve_supervisor(self, actor, **identity)`, `approve_department(self, actor, **identity)`, `reject(self, actor, **identity)`, `suspend(self, actor)`, `reinstate(self, actor)`, `is_active(self)`
-- `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写与认证模式切换。
-  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`
+- `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
+  - 类 `Handover`
+  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver)`
   - 函数 `pin_approvers(profile, people)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
@@ -36,6 +37,7 @@
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
+- `tests/test_handover.py`：`LocalTest`, `CardTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -51,4 +53,5 @@
 - `tests/test_open_ai_coworker.py`
 - `tests/test_people.py`
 - `tests/test_approvals.py`
+- `tests/test_handover.py`
 <!-- kb:generated:end -->

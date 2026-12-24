@@ -49,8 +49,9 @@ REQUIREMENTS: list[dict] = [
             "tests/test_open_ai_coworker.py",
             "tests/test_people.py",
             "tests/test_approvals.py",
+            "tests/test_handover.py",
         ],
-        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。auth_mode=feishu 时两道审批只接受本人点击飞书卡片，审批人固定为名册人员 ID；默认 local 模式身份自报。加锁顺序见 coworker 模块，方案见 docs/AUTH-DESIGN.md。改这块先读 profile 与 onboarding 两个模块及对应测试类。",
+        "manual": "需求出处：PRD 第一期范围第 1 条。档案（姓名/部门/直属上级/scopes/群白名单/敏感群）与入职状态机 draft→pending_supervisor→pending_department→active；上级审批须本人；停用恢复须重新审批。auth_mode=feishu 时两道审批只接受本人点击飞书卡片，审批人固定为名册人员 ID；默认 local 模式身份自报。加锁顺序见 coworker 模块，方案见 docs/AUTH-DESIGN.md。改这块先读 profile 与 onboarding 两个模块及对应测试类。换上级、部门或审批人用 CoworkerStore.handover（CLI handover）：保留其余字段、旧批准作废、重新提交入职审批，规则见 docs/AUTH-DESIGN.md「交接」。",
     },
     {
         "id": "permissions",

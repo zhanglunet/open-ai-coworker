@@ -1,4 +1,4 @@
-"""AI 同事状态文件 coworker.json 的读写与认证模式切换。
+"""AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
 
 全局加锁顺序：approvals → coworker → 发送锁 → drafts，不得反向；
 群里提出的记忆为 approvals → coworker → proposals → memory；
@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from .audit import AuditLog
 from .drafts import DraftQueue
-from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, Onboarding
+from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, SUSPENDED, Onboarding
 from .people import PeopleStore
 from .profile import CoworkerProfile
 from .requirements import RequirementStore
@@ -34,6 +35,48 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
     if missing:
         raise ValueError(f"以下审批人尚未绑定飞书账号：{missing}，先运行 people invite")
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
+
+
+@dataclass(frozen=True)
+class Handover:
+    """一次交接的结果。revoked 是退回待审批的草稿数。"""
+
+    before: CoworkerProfile
+    onboarding: Onboarding
+    revoked: int
+
+
+def _handover_profile(
+    old: CoworkerProfile, supervisor: str | None, department: str | None,
+    department_approver: str | None, draft_approvers: list[str] | None,
+    allow_same_approver: bool,
+) -> CoworkerProfile:
+    """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
+    data = old.to_dict()
+    for key, value in (("supervisor", supervisor), ("department", department),
+                       ("department_approver", department_approver)):
+        if value is not None:
+            data[key] = value.strip()
+    if data["department"] != old.department and old.department_approver and not department_approver:
+        raise ValueError(
+            f"换部门须写明部门审批人（现在是 {old.department_approver}），请加 --department-approver")
+    if old.department_approver and not data["department_approver"]:
+        raise ValueError("部门审批人不能清空")
+    if draft_approvers is None:
+        # 原上级不因为也在名单里而留下批准权；新上级本来就能批
+        gone = {data["supervisor"]}
+        if data["supervisor"] != old.supervisor:
+            gone.add(old.supervisor)
+        draft_approvers = [name for name in old.draft_approvers if name not in gone]
+    # 上次放开的是原来那一对审批人，不沿用
+    data.update(draft_approvers=draft_approvers, allow_same_approver=allow_same_approver)
+    new = CoworkerProfile.from_dict(data)
+    if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
+        raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
+    fields = ("supervisor", "department", "department_approver", "draft_approvers")
+    if all(getattr(new, f) == getattr(old, f) for f in fields):
+        raise ValueError("和现在的档案一样，没有要交接的")
+    return new
 
 
 class CoworkerStore:
@@ -97,3 +140,46 @@ class CoworkerStore:
             f"{current.auth_mode} -> {mode} status={current.status} -> {onboarding.status}",
         )
         return onboarding
+
+    def handover(
+        self, actor: str, people: PeopleStore, drafts: DraftQueue, *,
+        supervisor: str | None = None, department: str | None = None,
+        department_approver: str | None = None, draft_approvers: list[str] | None = None,
+        allow_same_approver: bool = False,
+    ) -> Handover:
+        """换上级、部门或审批人，并重新提交入职审批；群、授权、记忆等都保留。
+
+        已批准未发送的草稿退回待审批。停用中的同事只改档案，不会因此恢复。
+        飞书认证模式下新审批人须已绑定，否则什么都不改。
+        """
+        if not actor.strip():
+            raise ValueError("操作人不能为空")
+        with self.locked():
+            current = self.load()
+            old = current.profile
+            new = _handover_profile(
+                old, supervisor, department, department_approver, draft_approvers,
+                allow_same_approver)
+            if current.auth_mode == AUTH_FEISHU:
+                pin_approvers(new, people)
+            revoked = drafts.revoke_approvals(actor)
+            suspended = current.status == SUSPENDED
+            onboarding = Onboarding(
+                new, audit=self.audit, status=SUSPENDED if suspended else DRAFT,
+                auth_mode=current.auth_mode)
+            self.save(onboarding)
+            self.audit.append(
+                actor, "coworker.handover", new.name,
+                f"supervisor={old.supervisor} -> {new.supervisor} "
+                f"department={old.department} -> {new.department} "
+                f"department_approver={old.department_approver or '-'} -> "
+                f"{new.department_approver or '-'} "
+                f"draft_approvers={','.join(old.draft_approvers) or '-'} -> "
+                f"{','.join(new.draft_approvers) or '-'} "
+                f"allow_same_approver={new.allow_same_approver} "
+                f"status={current.status} revoked_drafts={revoked}",
+            )
+            if not suspended:
+                onboarding.submit(actor)
+                self.save(onboarding)
+        return Handover(old, onboarding, revoked)

@@ -180,6 +180,8 @@ python3 -m open_ai_coworker onboard submit --actor admin
   待审批。
 - 卡片没送达时运行 `onboard request-approval --actor admin` 重发。
 - 审批人换账号后，重新运行 `auth set feishu` 并重新入职。
+- 换直属上级或部门用 `handover`，新上级须先完成第 6 节的绑定，规则见
+  [AUTH-DESIGN.md](AUTH-DESIGN.md#交接换上级或部门)。
 - `--draft-approvers` 可增加批准草稿的人，`--allow-same-approver` 允许
   两道审批由同一人执行。
 - 服务器管理员可以改数据文件，也可以切回 `local`（会写审计），
@@ -308,6 +310,12 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 - [ ] 其他人私聊「工作要求」看不到内容
 - [ ] 外部群的草稿不受工作要求影响
 - [ ] 在群里问「你的工作要求是什么」，草稿不复述内容
+
+换直属上级（`handover`）时另加：
+
+- [ ] 新上级收到入职卡片；两道审批通过后恢复接收群消息
+- [ ] 原上级再点旧的草稿卡片，提示不能批准，群里没有消息
+- [ ] `handover --resend` 后，新上级收到没处理完的草稿，批准后能发出
 
 启用自动起草时另加：
 

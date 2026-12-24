@@ -45,6 +45,7 @@
   - 类 `Store`：`load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
   - 函数 `cmd_onboard(store, args)`
+  - 函数 `cmd_handover(store, args)`
   - 函数 `cmd_auth(store, args)`
   - 函数 `cmd_memory(store, args)`
   - 函数 `cmd_requirements(store, args)`
