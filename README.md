@@ -4,7 +4,7 @@
 
 **当前版本：v0.3.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)。
 
-> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
+> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
 
 ## 现在能做什么
 
@@ -16,7 +16,7 @@
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
-| 任务网领单客户端 + 模拟服务端 | 已实现，未与真实任务网/AgentNet 联调 |
+| 任务网领单客户端 + 模拟服务端 | 已实现，默认只整理文本、不调用模型；未与真实任务网/AgentNet 联调 |
 | 其他 IM、业务系统连接器、主动工作 | 未实现，见[路线图](#mvp-范围与路线图) |
 
 ## 与豆包「AI 同事」的差异
@@ -114,7 +114,7 @@ python3 -m open_ai_coworker audit tail
 
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `usage.jsonl` / `jobs.json` / `tasknet.json` 及 `.lock` 锁文件），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 
