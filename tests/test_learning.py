@@ -162,6 +162,26 @@ class LearnerTest(LearnerCase):
         self.assertEqual(self.learned.list("g1")[0]["kind"], "分工")
         self.assertEqual(len(self.learned.list("g1", include_old=True)), 3)
 
+    def test_same_moment_not_split(self):
+        for _ in range(101):
+            self.say("同一时刻")
+        self.say("下一条", age=500)
+        self.step()
+        self.step(60)
+        self.assertEqual([len(self.material(i)["新消息"]) for i in (0, 1)], [101, 1])
+
+    def test_confirmation_extends_life(self):
+        self.say("a")
+        self.client.answers = [added(), {"确认": [{"编号": 1, "依据": [1]}]}]
+        self.step()
+        self.say("还是李小明负责", age=-179 * 86400)
+        self.step(179 * 86400)
+        self.now += 2 * 86400
+        self.assertEqual(self.contents(), ["李小明负责官网改版"])
+        self.assertEqual(len(self.learned.list("g1")[0]["sources"]), 2)
+        self.now += NOTE_DAYS * 86400
+        self.assertEqual(self.contents(), [])
+
     def test_rejects_unsafe_or_unsupported(self):
         self.say("a")
         items = [added(text)["新增"][0] for text in (
