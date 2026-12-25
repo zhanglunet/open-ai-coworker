@@ -149,6 +149,10 @@
 | B. Encrypt Key + 签名 | 高：密钥不随请求传输，可拒绝过期请求 | 需要 AES，引入可选依赖 `cryptography` |
 | C. 长连接 | 高：飞书 SDK 封装鉴权，无需公网入口 | 文档只给出 SDK 用法，引入 SDK 依赖 |
 
+C 已实现为 `serve-ws`，适合没有公网入口的服务器，用法见
+[FEISHU.md](FEISHU.md#12-长连接不需要公网入口)。来源由建立连接时的 App Secret 保证，
+收到事件后再核对 `app_id`，不需要 Verification Token。
+
 **建议**：先用 A 完成测试租户验收，正式使用前切到 B。B 做成可选
 安装项，不用飞书认证的人仍是零依赖。不建议自己手写 AES。
 

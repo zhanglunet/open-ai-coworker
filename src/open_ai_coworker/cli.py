@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -45,6 +46,7 @@ from .feishu import (
     process_webhook,
     toast_response,
 )
+from .feishu_ws import LongConnection, LongConnectionError, uses_proxy
 from .im import strip_mentions
 from .inbox import Inbox
 from .memory import KINDS, MemoryStore
@@ -241,7 +243,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
     except (FeishuError, OSError, ValueError) as exc:
         print(f"审批卡片未发出，排除问题后运行 onboard request-approval：{exc}", file=sys.stderr)
         return 1
-    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
 
 
@@ -387,7 +389,7 @@ def _memory_proposals(store: Store, args: argparse.Namespace) -> int:
     except (FeishuError, OSError, ValueError, KeyError) as exc:
         print(f"发起审批失败：{exc}", file=sys.stderr)
         return 1
-    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
 
 
@@ -482,7 +484,7 @@ def cmd_practice(store: Store, args: argparse.Namespace) -> int:
         elif action == "request-approval":
             names = _deliver(store, FeishuAdapter.from_env(),
                              store.approvals.create_practice(args.practice_id, args.by))
-            print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+            print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
         elif action == "list":
             items = (store.practices.for_group(args.group, store.load_onboarding().profile)
                      if args.group else store.practices.list(PRACTICE_ACTIVE))
@@ -521,7 +523,7 @@ def _submit_requirements(store: Store, actor: str) -> int:
               file=sys.stderr)
         return 1
     print(f"确认卡片已私聊发给 {names}，批准后才生效；24 小时内有效，"
-          "须运行 serve-webhook 才能接收点击结果")
+          "须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
 
 
@@ -892,7 +894,7 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
         return 0
     if args.feishu_action == "request-approval":
         return _request_approval(store, args)
-    return _serve_webhook(store, args)
+    return _serve(store, args)
 
 
 def _request_approval(store: Store, args: argparse.Namespace) -> int:
@@ -902,7 +904,7 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     except (FeishuError, OSError, ValueError, KeyError) as exc:
         print(f"发起审批失败：{exc}", file=sys.stderr)
         return 1
-    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
 
 
@@ -976,18 +978,21 @@ def _quote(proposal: dict) -> str:
     return f"你提出的「{strip_mentions(content[:30])}{'…' if len(content) > 30 else ''}」"
 
 
-def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
-    """标准库 http.server 接收飞书事件回调。
+def _serve(store: Store, args: argparse.Namespace) -> int:
+    """接收飞书事件：serve-webhook 用标准库 http.server，serve-ws 用长连接。
 
-    公网部署须放在 HTTPS 反向代理之后（飞书回调要求公网 HTTPS），
-    本进程只监听本机/内侧端口。白名单群消息追加落盘 inbox.jsonl
+    webhook 须放在 HTTPS 反向代理之后（飞书回调要求公网 HTTPS），
+    本进程只监听本机/内侧端口；长连接由本进程主动连出去，不需要入口。
+    两种方式只有收发不同，处理流程相同。白名单群消息追加落盘 inbox.jsonl
     （按 message_id 去重），白名单外忽略。每次回调都按当前档案判定，
     未在职或已停用时不接收任何消息。详见 docs/FEISHU.md。
     """
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+    long_connection = args.feishu_action == "serve-ws"
     try:
-        adapter = FeishuAdapter.from_env(require_verification_token=True)
+        adapter = FeishuAdapter.from_env(
+            require_verification_token=not long_connection, long_connection=long_connection)
     except FeishuConfigError as exc:
         print(f"飞书未配置：{exc}", file=sys.stderr)
         return 1
@@ -1203,6 +1208,63 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         else:
             print("[approval] 入职审批全部通过，同事已在职")
 
+    def process(payload) -> tuple:
+        """处理一个已通过来源校验的事件，返回（状态, 响应体, 响应之后要做的事）。"""
+        pending, taught, asked = [], [], []
+
+        def on_private(message) -> bool:
+            if requirements_command(message, asked):
+                return True
+            check = store.people.bind(message.text, message.sender_id)
+            if check is None:
+                return False
+            pending.append((message.sender_id, check))
+            print("[people] 收到一个绑定请求，待核对（people list）")
+            return True
+
+        decided = []
+
+        def on_card(action) -> dict:
+            outcome = store.approvals.decide(
+                str(action.value.get("request_id", "")),
+                str(action.value.get("decision", "")),
+                action.open_id, action.event_id,
+            )
+            if not outcome.decided:
+                return toast_response(outcome.message)
+            decided.append(outcome)
+            note = {
+                (KIND_DRAFT, True): "发送失败时会另行通知。",
+                (KIND_DRAFT, False): "这条草稿不会发送。",
+                (KIND_MEMORY, True): "已记入团队记忆。",
+                (KIND_MEMORY, False): "不会记入团队记忆。",
+                (KIND_PRACTICE, True): "这套做法已启用。",
+                (KIND_PRACTICE, False): "这套做法不会启用，原有的版本不受影响。",
+                (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
+                (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
+                (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
+                (KIND_DEPARTMENT, True): "入职审批全部通过。",
+            }.get((outcome.request["kind"], outcome.approved), "同事退回 draft，修改后可重新提交。")
+            return decision_response(
+                f"{outcome.message}（{outcome.person['name']}）",
+                [*outcome.lines, note], outcome.approved,
+            )
+
+        status, body = process_webhook(
+            payload, adapter, store.readable_groups(only),
+            lambda message: sink(message, taught), on_ignored,
+            on_private, on_card,
+        )
+
+        def after() -> None:
+            send_check_codes(pending)
+            request_memory_approval(taught)
+            answer_requirements(asked)
+            for outcome in decided:
+                after_decision(outcome)
+
+        return status, body, after
+
     class Handler(BaseHTTPRequestHandler):
         timeout = WEBHOOK_IDLE_SECONDS
 
@@ -1221,59 +1283,11 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             except (ValueError, RecursionError):  # 后者是嵌套过深的 JSON
                 self._reply(400, {"error": "invalid json"})
                 return
-            pending, taught, asked = [], [], []
-
-            def on_private(message) -> bool:
-                if requirements_command(message, asked):
-                    return True
-                check = store.people.bind(message.text, message.sender_id)
-                if check is None:
-                    return False
-                pending.append((message.sender_id, check))
-                print("[people] 收到一个绑定请求，待核对（people list）")
-                return True
-
-            decided = []
-
-            def on_card(action) -> dict:
-                outcome = store.approvals.decide(
-                    str(action.value.get("request_id", "")),
-                    str(action.value.get("decision", "")),
-                    action.open_id, action.event_id,
-                )
-                if not outcome.decided:
-                    return toast_response(outcome.message)
-                decided.append(outcome)
-                note = {
-                    (KIND_DRAFT, True): "发送失败时会另行通知。",
-                    (KIND_DRAFT, False): "这条草稿不会发送。",
-                    (KIND_MEMORY, True): "已记入团队记忆。",
-                    (KIND_MEMORY, False): "不会记入团队记忆。",
-                    (KIND_PRACTICE, True): "这套做法已启用。",
-                    (KIND_PRACTICE, False): "这套做法不会启用，原有的版本不受影响。",
-                    (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
-                    (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
-                    (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
-                    (KIND_DEPARTMENT, True): "入职审批全部通过。",
-                }.get((outcome.request["kind"], outcome.approved), "同事退回 draft，修改后可重新提交。")
-                return decision_response(
-                    f"{outcome.message}（{outcome.person['name']}）",
-                    [*outcome.lines, note], outcome.approved,
-                )
-
-            status, body = process_webhook(
-                payload, adapter, store.readable_groups(only),
-                lambda message: sink(message, taught), on_ignored,
-                on_private, on_card,
-            )
+            status, body, after = process(payload)
             try:
                 self._reply(status, body)  # 飞书要求 3 秒内响应，先响应再发消息
             finally:  # 裁决已落盘，对方提前断开也要照常发送
-                send_check_codes(pending)
-                request_memory_approval(taught)
-                answer_requirements(asked)
-                for outcome in decided:
-                    after_decision(outcome)
+                after()
 
         def _reply(self, status: int, body: dict) -> None:
             data = json.dumps(body).encode("utf-8")
@@ -1286,14 +1300,27 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         def log_message(self, *a):  # 不打访问日志，避免刷屏
             pass
 
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
-          f"（可接收群 {len(store.readable_groups(only))} 个；公网须经 HTTPS 反代暴露）")
-    if adapter.encrypted:
-        print("加密回调已启用：校验签名，拒绝明文请求")
+    groups = len(store.readable_groups(only))
+    if long_connection:
+        try:
+            server = LongConnection(
+                os.environ["FEISHU_APP_ID"], os.environ["FEISHU_APP_SECRET"], process)
+        except LongConnectionError as exc:
+            print(f"无法使用长连接：{exc}", file=sys.stderr)
+            return 1
+        print(f"正在用长连接连接飞书（可接收群 {groups} 个；不需要公网入口）")
+        if uses_proxy():
+            print("注意：本机配置了 HTTPS 代理，但飞书 SDK 建立长连接时不走代理；"
+                  "连不上时请让防火墙放行直连，见 docs/FEISHU.md")
     else:
-        print("注意：回调未加密，只靠 Verification Token 校验来源；"
-              "正式使用前请配置 FEISHU_ENCRYPT_KEY，见 docs/FEISHU.md")
+        server = ThreadingHTTPServer((args.host, args.port), Handler)
+        print(f"飞书 webhook 监听 http://{args.host}:{args.port} "
+              f"（可接收群 {groups} 个；公网须经 HTTPS 反代暴露）")
+        if adapter.encrypted:
+            print("加密回调已启用：校验签名，拒绝明文请求")
+        else:
+            print("注意：回调未加密，只靠 Verification Token 校验来源；"
+                  "正式使用前请配置 FEISHU_ENCRYPT_KEY，见 docs/FEISHU.md")
     if onboarding.auth_mode == AUTH_LOCAL:
         print("注意：认证模式 local，操作人身份自报、未认证；正式使用请先 auth set feishu")
     if not onboarding.is_active:
@@ -1327,9 +1354,12 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
               "不对请设置环境变量 TZ 后重启")
         drafter.start()
     try:
-        server.serve_forever()
+        server.run() if long_connection else server.serve_forever()
     except KeyboardInterrupt:
         pass
+    except LongConnectionError as exc:
+        print(f"[ws] {exc}", file=sys.stderr)
+        return 1
     finally:
         if drafter is not None:
             drafter.stop()
@@ -1553,14 +1583,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve = feishu_sub.add_parser("serve-webhook", help="接收飞书事件回调（公网须 HTTPS 反代）")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)
-    p_serve.add_argument("--groups", default="",
-                         help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
-    p_serve.add_argument("--auto-draft", action="store_true",
-                         help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
-    p_serve.add_argument("--schedule", action="store_true",
-                         help="运行定时任务：到点自动起草并送审（授权要求同 --auto-draft）")
-    p_serve.add_argument("--teach", action="store_true",
-                         help="群里 @ 机器人说「记住……」时，送直属上级审批后写入团队记忆")
+    p_ws = feishu_sub.add_parser(
+        "serve-ws", help="用长连接接收飞书事件：主动连出去，不需要公网入口（须装 requirements-ws.txt）")
+    for p in (p_serve, p_ws):
+        p.add_argument("--groups", default="",
+                             help="群白名单 ID，逗号分隔；只能缩小档案 group_allowlist，缺省用全部")
+        p.add_argument("--auto-draft", action="store_true",
+                             help="群里 @ 机器人时自动起草并送审（须先在档案里授权模型外发）")
+        p.add_argument("--schedule", action="store_true",
+                             help="运行定时任务：到点自动起草并送审（授权要求同 --auto-draft）")
+        p.add_argument("--teach", action="store_true",
+                             help="群里 @ 机器人说「记住……」时，送直属上级审批后写入团队记忆")
     p_feishu.set_defaults(func=cmd_feishu)
 
     p_tasknet = sub.add_parser(

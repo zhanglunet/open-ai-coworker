@@ -34,7 +34,7 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
@@ -45,6 +45,11 @@
   - 函数 `sign(timestamp, nonce, encrypt_key, raw)`
   - 函数 `verify_signature(headers, raw, encrypt_key, now)`
   - 函数 `decrypt(encrypted, encrypt_key)`
+- `src/open_ai_coworker/feishu_ws.py` — 飞书长连接：主动连到飞书接收事件和卡片点击，不需要公网入口。
+  - 类 `LongConnectionError`
+  - 类 `_Bridge`
+  - 类 `LongConnection`：`connected(self)`, `stop(self)`, `run(self)`
+  - 函数 `uses_proxy()`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - 类 `Store`：`load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
@@ -75,6 +80,7 @@
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
+- `tests/test_feishu_ws.py`：`LongConnectionAdapterTest`, `ServeWsTest`, `GiveUpTest`
 - `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
@@ -92,10 +98,12 @@
 - `src/open_ai_coworker/storage.py`
 - `src/open_ai_coworker/feishu.py`
 - `src/open_ai_coworker/feishu_crypto.py`
+- `src/open_ai_coworker/feishu_ws.py`
 - `src/open_ai_coworker/cli.py`
 - `tests/test_approvals.py`
 - `tests/test_feishu.py`
 - `tests/test_feishu_crypto.py`
+- `tests/test_feishu_ws.py`
 - `tests/test_hardening.py`
 - `tests/test_governance.py`
 - `tests/test_open_ai_coworker.py`

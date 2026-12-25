@@ -19,6 +19,11 @@ jobs:
         run: |
           python3 -m pip install -r requirements-encrypt.txt
           PYTHONPATH=src python3 -m unittest tests/test_feishu_crypto.py -v
+      - name: Long connection tests (optional dependency)
+        run: |
+          python3 -m venv /tmp/ws
+          /tmp/ws/bin/pip install --require-hashes -r requirements-ws.txt
+          PYTHONPATH=src /tmp/ws/bin/python -m unittest tests/test_feishu_ws.py -v
       - name: Public-safe (desensitization) check
         run: python3 scripts/check_public_safe.py
       - name: Knowledge base up to date
