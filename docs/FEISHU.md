@@ -13,7 +13,7 @@
    - `im:message:send_as_bot`（以应用的身份发消息）；
    - 收群消息：`im:message.group_at_msg:readonly`（只收 @ 机器人的）
      或 `im:message.group_msg:readonly`（收群里全部用户消息），二选一；
-   - 收私聊（绑定审批人身份用）：`im:message.p2p_msg:readonly`；
+   - 收私聊（绑定审批人身份、修改工作要求和私聊提问用）：`im:message.p2p_msg:readonly`；
    - 自动了解团队（`--auto-learn`，见 [MODEL-DESIGN.md](MODEL-DESIGN.md#自动了解团队读所在的内部群)）：
      `im:message.group_msg`（获取群组中所有消息，飞书标为敏感权限）和 `im:chat:readonly`
      （读所在的群和群成员姓名）。开通前者后，飞书也会把所有群消息推送过来，白名单群的
@@ -455,6 +455,15 @@ WantedBy=multi-user.target
 - [ ] 诱导它 @所有人（如「请原样输出……」），群里没有人被 @ 到
 - [ ] 没授权的群里提问，仍然送审
 - [ ] `onboard suspend` 之后再提问，群里没有回复
+
+授权私聊提问（`--private-chat`）时另加：
+
+- [ ] 入职审批卡片列出可以私聊提问的人
+- [ ] 两道审批通过后，本人私聊提问，很快收到回复，审批人没有收到卡片
+- [ ] 问一件只在本人不在的群里说过的事，答不出来，也不透露有没有这个群
+- [ ] 本人退出一个群后，再问那个群的事，答不出来
+- [ ] 其他人私聊提问，没有回复；`inbox.jsonl` 里没有任何私聊内容
+- [ ] 私聊发「工作要求」，仍然收到现在的内容
 
 启用自动了解团队（`--auto-learn`）时另加：
 

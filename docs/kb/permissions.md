@@ -17,6 +17,9 @@
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
+  - 函数 `private_chat_groups(profile)`
+  - 函数 `authorize_private_chat(onboarding, person)`
+  - 函数 `authorize_private_reply(onboarding, person, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
   - 函数 `authorize_learning(onboarding, group_id, host, model)`
