@@ -45,9 +45,8 @@ Field-level linking is implemented in `src/open_ai_coworker/memory.py`
 - CLI: `memory add --about-person/--about-project` (ID or raw spelling),
   `memory list --about-person/--about-project/--history`.
 
-Not yet connected, honestly: the identity registry is still the alias
-table — a real deployment resolves against the organization's identity
-system in its private overlay. No live cross-repo query against
+The alias table can be exported from ontology-core's identity registry (see
+below). It has only been tried with fictional data. No live cross-repo query against
 ontology-core; the link is by shared ID convention and the `ontology/`
 manifest, validated by the probes in `tests/test_ontology_memory.py`.
 
@@ -62,6 +61,30 @@ manifest, validated by the probes in `tests/test_ontology_memory.py`.
 4. Probes in `ontology/probes.json` answered correctly, including
    sensitive-group withholding (count reported, content withheld).
 5. Validator from ontology-core passes on `ontology/`.
+
+## Using the identity registry
+
+The registry (format: ontology-core `spec/identity.md`) lists every name and
+account of a person or project under one stable ID. It lives in a private
+repository. On the deployment machine, check it and export the alias table
+into the data directory, which is not committed:
+
+```bash
+python3 <ontology-core>/tools/identity.py check <private>/identity.json &&
+python3 <ontology-core>/tools/identity.py aliases <private>/identity.json \
+  --type Person --type Project > /tmp/aliases.json &&
+mv /tmp/aliases.json .coworker/aliases.json
+```
+
+- Repeat this after every registry change, then restart `serve-webhook` if
+  the file is new. Without the file, the fictional `ontology/aliases.json`
+  applies and real names stay unresolved.
+- A name shared by two people is not exported. A memory that uses it keeps the
+  raw text and is flagged unresolved.
+- After a merge, `memory list --about-person` finds entries under the old and
+  the new ID; stored entries are not rewritten. After a split nothing is
+  guessed: entries keep the old ID and are found only by it, until a person
+  corrects them.
 
 ## Checking real memory data
 

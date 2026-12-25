@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from open_ai_coworker import CoworkerProfile, MemoryStore, PermissionPolicy, entry_urn  # noqa: E402
-from open_ai_coworker.cli import build_parser  # noqa: E402
+from open_ai_coworker.cli import Store, build_parser  # noqa: E402
 from open_ai_coworker.memory import AliasResolver  # noqa: E402
 
 PERSON = "urn:onto:core:Person:example-001"
@@ -227,6 +227,30 @@ class OntologyMemoryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "别名表"):
                 store.add("fact", "按原文关联", source="s", about_person_ref="某人")
             self.assertEqual(len(store.list()), count)
+
+    def test_recall_follows_merged_ids(self):
+        """注册表把旧编号合并进新编号后，两边的记忆都查得到，存的编号不变。"""
+        old = "urn:onto:core:Person:example-002"
+        self.store.add("fact", "合并前", source="s", about_person=old)
+        self.store.add("fact", "合并后", source="s", about_person=PERSON)
+        self.assertEqual(len(self.store.recall(about_person=PERSON)["entries"]), 1)
+        merged = MemoryStore(self.path, aliases={**ALIASES, old: PERSON})
+        for urn in (old, PERSON):
+            entries = merged.recall(about_person=urn)["entries"]
+            self.assertEqual([e["about_person"] for e in entries], [old, PERSON])
+        alias_file = Path(self.tmp.name) / "aliases.json"
+        alias_file.write_text("{bad", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "别名表"):
+            MemoryStore(self.path, alias_file=alias_file).recall(about_person=PERSON)
+
+    def test_private_alias_table_in_data_dir_wins(self):
+        data = Path(self.tmp.name) / "data"
+        data.mkdir()
+        self.assertIsNone(Store(data).memory._resolver().resolve("chat-aaa", "Person"))
+        (data / "aliases.json").write_text(
+            json.dumps({"aliases": {"chat-aaa": PERSON}}), encoding="utf-8")
+        entry = Store(data).memory.add("fact", "c", source="s", about_person_ref="chat-aaa")
+        self.assertEqual(entry["about_person"], PERSON)
 
     def test_history_chain_oldest_to_newest(self):
         v1 = self.store.add("rule", "v1", source="s", about_person=PERSON)

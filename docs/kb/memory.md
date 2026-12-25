@@ -4,14 +4,14 @@
 - 当前状态：已实现（v1）
 
 <!-- kb:manual:start -->
-需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。本体关联 about_person/about_project 存稳定编号（urn:onto:...），写入时原文引用经别名表解析、解析不了保留原文标记未解析；recall 按人/项目查、敏感群只报数量，history 看纠正链，link_rate 报关联率分母，见 docs/ontology-pilot.md。群里说「记住……」先存为提议（proposals），直属上级在卡片上批准后才写入（serve-webhook --teach 启用，默认关），见 docs/FEISHU.md 第 10 节。
+需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。本体关联 about_person/about_project 存稳定编号（urn:onto:...），写入时原文引用经别名表解析、解析不了保留原文标记未解析；真实别名表由身份注册表导出到数据目录的 aliases.json，合并过的旧编号查询时视同新编号；recall 按人/项目查、敏感群只报数量，history 看纠正链，link_rate 报关联率分母，见 docs/ontology-pilot.md。群里说「记住……」先存为提议（proposals），直属上级在卡片上批准后才写入（serve-webhook --teach 启用，默认关），见 docs/FEISHU.md 第 10 节。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
-  - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`
+  - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `current(self, urn, entity)`
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
