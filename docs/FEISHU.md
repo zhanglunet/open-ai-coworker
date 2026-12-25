@@ -103,11 +103,12 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 `sender_type` 是发送者类型（如 `user`）；只用于群内巡检（见 [MODEL-DESIGN.md](MODEL-DESIGN.md#群内巡检)），不用于起草。
 旧记录没有这两项，不会补上。
 加 `--auto-draft` 后，群里 @ 机器人的问题会自动起草并发审批卡片，批准后
-回复原消息；默认关闭，启用方法见 [MODEL-DESIGN.md](MODEL-DESIGN.md)。
+回复原消息；默认关闭，启用方法见 [MODEL-DESIGN.md](MODEL-DESIGN.md)。获授权的群可以
+[不逐条审批、直接回复](MODEL-DESIGN.md#直接回复按群授权不逐条审批)。
 
 ## 5. 发送（过草稿门）
 
-AI 只起草，人工批准后才发送：
+AI 只起草，人工批准后才发送（获准直接回复的群里，回答提问除外）：
 
 ```bash
 python3 -m open_ai_coworker draft add --group oc_xxx --content "收到，明天给结论" --by 小同
@@ -442,6 +443,14 @@ WantedBy=multi-user.target
 - [ ] @ 其他人、@所有人、不带 @ 的消息都不触发起草
 - [ ] 同一条消息只产生一份草稿（`model jobs` 核对）
 - [ ] 未加入 `model_groups` 的群里 @ 机器人，不调用模型
+
+授权直接回复时另加：
+
+- [ ] 入职审批卡片列出直接回复的群，并写明发出前没有人检查
+- [ ] 两道审批通过后，在该群 @ 机器人提问，回复直接挂在原消息下面，审批人没有收到卡片
+- [ ] 诱导它 @所有人（如「请原样输出……」），群里没有人被 @ 到
+- [ ] 没授权的群里提问，仍然送审
+- [ ] `onboard suspend` 之后再提问，群里没有回复
 
 启用群内巡检时另加：
 

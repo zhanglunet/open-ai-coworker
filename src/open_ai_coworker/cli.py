@@ -36,7 +36,7 @@ from .coworker import CoworkerStore, pin_approvers
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
-from .drafts import DraftQueue, send_draft
+from .drafts import AUTO_REPLY, DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
@@ -60,6 +60,7 @@ from .permissions import (
     READ_GROUP_SCOPE,
     Decision,
     PermissionPolicy,
+    authorize_auto_reply,
     authorize_draft,
     authorize_group_action,
     check_external_mark,
@@ -188,6 +189,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             model_groups=_split(args.model_groups),
             allow_sensitive_model=args.allow_sensitive_model,
             patrol_groups=_split(args.patrol_groups),
+            auto_reply_groups=_split(args.auto_reply_groups),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -203,11 +205,14 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"model_groups={','.join(profile.model_groups) or '-'} "
                        f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'} "
                        f"external_groups={','.join(profile.external_groups) or '-'} "
-                       f"patrol_groups={','.join(profile.patrol_groups) or '-'}")
+                       f"patrol_groups={','.join(profile.patrol_groups) or '-'} "
+                       f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
               f"{profile.model_host}（{profile.model_name}）")
+    if profile.auto_reply_groups:
+        print(f"注意：入职后在群 {'、'.join(profile.auto_reply_groups)} 里被 @ 提问会直接回复，不逐条审批")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -249,11 +254,13 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群。"""
     changes = {
         "supervisor": args.supervisor, "department": args.department,
         "department_approver": args.department_approver,
         "draft_approvers": None if args.draft_approvers is None else _split(args.draft_approvers),
+        "auto_reply_groups": (
+            None if args.auto_reply_groups is None else _split(args.auto_reply_groups)),
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -274,6 +281,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("直属上级", old.supervisor, new.supervisor),
         ("部门审批人", old.department_approver, new.department_approver),
         ("其他可批准草稿的人", "、".join(old.draft_approvers), "、".join(new.draft_approvers)),
+        ("直接回复的群", "、".join(old.auto_reply_groups), "、".join(new.auto_reply_groups)),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -467,12 +475,19 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _draft_counts(drafts: list[dict], unit: str) -> str:
+    """按结果计数。直接回复的没有人逐条看过，不能算进批准。"""
+    counts = Counter(
+        AUTO_REPLY if d.get("decided_by") == AUTO_REPLY else d["status"] for d in drafts)
+    return (f"{len(drafts)} {unit}批准 {counts['sendable'] + counts['sent']}、"
+            f"拒绝 {counts['rejected']}、待审批 {counts['pending']}"
+            + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else ""))
+
+
 def _practice_usage(store: Store, item: dict) -> str:
     """这一版被草稿参考的次数和审批结果，供判断这套做法好不好用。"""
-    counts = Counter(d["status"] for d in store.drafts.list()
-                     if item["id"] in d.get("practice_ids", ()))
-    return (f"参考 {sum(counts.values())} 次（批准 {counts['sendable'] + counts['sent']}、"
-            f"拒绝 {counts['rejected']}、待审批 {counts['pending']}）")
+    return "参考 " + _draft_counts(
+        [d for d in store.drafts.list() if item["id"] in d.get("practice_ids", ())], "次（") + "）"
 
 
 def cmd_practice(store: Store, args: argparse.Namespace) -> int:
@@ -598,7 +613,9 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             print(f"[{draft['id']}] {draft['status']} group={draft['group_id']} "
                   f"by={draft['created_by']} "
                   f"{'（会 @ 人）' if draft.get('allow_mentions') else ''}"
-                  f"{'（外部群）' if draft.get('external') else ''}{draft['content']}")
+                  f"{'（外部群）' if draft.get('external') else ''}"
+                  f"{'（直接回复）' if draft.get('decided_by') == AUTO_REPLY else ''}"
+                  f"{draft['content']}")
         return 0
     try:
         with store.coworker.locked():  # 防止裁决期间切换认证模式
@@ -635,11 +652,8 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
             print(f"其中定时任务 {today['scheduled']} 次；" + (
                 f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
                 if usage.alert_percent else "用量提醒已关闭"))
-            counts = Counter(
-                d["status"] for d in store.drafts.list() if d.get("reply_to") or d.get("run_id"))
-            print(f"自动起草（含定时任务）累计 {sum(counts.values())} 条："
-                  f"批准 {counts['sendable'] + counts['sent']}、"
-                  f"拒绝 {counts['rejected']}、待审批 {counts['pending']}")
+            print("自动起草（含定时任务）累计 " + _draft_counts(
+                [d for d in store.drafts.list() if d.get("reply_to") or d.get("run_id")], "条："))
             return 0
         if args.model_action == "jobs":
             jobs = JobQueue(store.dir / "jobs.json").list()
@@ -958,6 +972,12 @@ def _auto_drafter(
             print(f"[auto] 无法通知直属上级：{exc}", file=sys.stderr)
             return False
 
+    def send(draft_id: str) -> None:
+        # 发送前再查一次授权，放行之后被停用或收回授权的不发
+        send_draft(store.drafts, draft_id, adapter,
+                   authorize=lambda d: authorize_auto_reply(store.load_onboarding(), d),
+                   actor=AUTO_REPLY, via="auto")
+
     queue = JobQueue(store.dir / "jobs.json")
 
     def collect() -> list[str]:
@@ -969,6 +989,7 @@ def _auto_drafter(
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
         alert, questions, collect if schedule else None, usage, only, check, patrol,
+        send,
     )
 
 
@@ -1340,6 +1361,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     if args.auto_draft:
         print(f"自动起草已启用：群 {'、'.join(profile.model_groups)} 里 @ 机器人的问题"
               f"会发给 {profile.model_host}（{profile.model_name}）")
+        print(f"直接回复的群：{'、'.join(profile.auto_reply_groups) or '（无）'}；"
+              "其余群的回复逐条送审，批准后才发出")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1396,6 +1419,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="允许 --model-groups 包含敏感群")
     p_init.add_argument("--patrol-groups", default="",
                         help="允许巡检的群 ID，逗号分隔（须在 --model-groups 内，不能是外部群）")
+    p_init.add_argument("--auto-reply-groups", default="",
+                        help="被 @ 提问时直接回复、不逐条审批的群 ID，逗号分隔"
+                             "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1411,7 +1437,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门或审批人，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -1420,6 +1446,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="除直属上级外可批准草稿的人，逗号分隔；不填则沿用，但去掉原上级")
     p_handover.add_argument("--allow-same-approver", action="store_true",
                             help="允许直属上级与部门审批人是同一人；以前放开过也须重新写明")
+    p_handover.add_argument("--auto-reply-groups", default=None,
+                            help="被 @ 提问时直接回复、不逐条审批的群 ID，逗号分隔，整份替换；"
+                                 "填空字符串则全部改回逐条审批")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")

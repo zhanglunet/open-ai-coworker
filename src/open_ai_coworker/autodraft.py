@@ -1,6 +1,7 @@
 """自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
-只产出待审批草稿，不直接往群里发任何内容，起草失败时也不发。
+结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
+定时任务、巡检）送审，批准后才发。起草失败时群里不发任何内容。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
 from __future__ import annotations
@@ -15,10 +16,10 @@ from typing import Callable, Collection
 
 from .audit import AuditLog
 from .coworker import CoworkerStore
-from .drafts import PENDING, DraftQueue
+from .drafts import AUTO_REPLY, PENDING, SENDABLE, DraftQueue
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
-from .permissions import DRAFT_REPLY_SCOPE, authorize_group_action
+from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .usage import ALERT_FULL, RateLimited, UsageLog
@@ -177,7 +178,7 @@ class AutoDrafter:
 
     generate(job) 返回回复文字和要随草稿保存的参考做法（DraftQueue.add 的参数）；patrol(job) 做一次巡检，返回提醒文字和所提到的
     消息 ID，没有发现则文字为空，此时不建草稿、不通知任何人。deliver(draft_id, actor) 送审并返回
-    审批人姓名；alert(text) 私聊通知直属上级，返回是否送达。
+    审批人姓名；send(draft_id) 把获准直接回复的草稿发到群里，不给则全部送审；alert(text) 私聊通知直属上级，返回是否送达。
 
     questions 为真才处理被 @ 的问题；collect 给定时才处理定时任务，它把
     到点的任务排入队列并返回要告诉上级的话。usage 给定时检查用量预警。
@@ -200,6 +201,7 @@ class AutoDrafter:
         groups: Collection[str] = (),
         check: Callable[[dict], None] = lambda job: None,
         patrol: Callable[[dict], tuple[str, list[str]]] | None = None,
+        send: Callable[[str], object] | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -214,6 +216,7 @@ class AutoDrafter:
         self._groups = groups
         self._check = check
         self._patrol = patrol
+        self._send = send
         self._collect_error = ""
         self._failures = 0
         self._wake = threading.Event()
@@ -275,17 +278,22 @@ class AutoDrafter:
             self._alert(note)
 
     def process(self, job: dict) -> None:
-        draft_id = ""
+        draft_id, direct = "", False
         try:
             draft = self._draft(job)
             if draft is None:
                 status, reason = DONE, "没有发现需要提醒的事"
             else:
                 draft_id = draft["id"]
-                names = self._send_for_approval(draft)
+                direct = self._release(job, draft)
+                if direct:
+                    self._send(draft_id)
+                    print(f"[auto] 草稿 [{draft_id}] 已直接回复到群里")
+                else:
+                    names = self._send_for_approval(draft)
+                    print(f"[auto] 草稿 [{draft_id}] 已生成"
+                          + (f"，审批卡片已发给 {names}" if names else ""))
                 status, reason = DONE, ""
-                print(f"[auto] 草稿 [{draft_id}] 已生成"
-                      + (f"，审批卡片已发给 {names}" if names else ""))
         except RateLimited as exc:
             if is_scheduled(job):  # 没有人会重新问一次，所以等等再试，直到过时
                 self.queue.postpone(job["message_id"], RATE_LIMIT_WAIT_SECONDS)
@@ -299,7 +307,9 @@ class AutoDrafter:
             status, reason = FAILED, f"{type(exc).__name__}: {exc}"
         if draft_id and status != DONE:
             status = FAILED
-            reason = f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}"
+            reason = (f"直接回复没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
+                      if direct else
+                      f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}")
         self.queue.finish(job["message_id"], status, reason, draft_id)
         if status != DONE:
             print(f"[auto] 任务 {job['message_id']} {status}：{reason}", file=sys.stderr)
@@ -316,11 +326,13 @@ class AutoDrafter:
     def _draft(self, job: dict) -> dict | None:
         """为任务建草稿；巡检没有发现时返回 None。"""
         existing = self.drafts.find_reply(job["message_id"])
-        if existing is not None and existing["status"] != PENDING:
+        # 已放行、还没发出就中断的，按未处理完对待：没过时就接着发
+        unsent = existing is not None and self._is_released(existing)
+        if existing is not None and existing["status"] != PENDING and not unsent:
             return existing  # 中断前已送审并有结论
         if self.queue.is_stale(job):
             raise ValueError(("定时任务" if is_scheduled(job) else "消息") + "已过时，" + (
-                f"草稿 [{existing['id']}] 保留但不再自动送审" if existing else "不再起草"))
+                f"草稿 [{existing['id']}] 保留但不再自动{'发送' if unsent else '送审'}" if existing else "不再起草"))
         self._check(job)
         if existing is not None:  # 上次存完草稿后中断
             return existing
@@ -352,6 +364,26 @@ class AutoDrafter:
     @staticmethod
     def _run_name(job: dict) -> str:
         return f"「{job['schedule']}」{datetime.fromtimestamp(job['asked_at']):%Y-%m-%d %H:%M}"
+
+    @staticmethod
+    def _is_released(draft: dict) -> bool:
+        return draft["status"] == SENDABLE and draft["decided_by"] == AUTO_REPLY
+
+    def _release(self, job: dict, draft: dict) -> bool:
+        """档案授权直接回复时放行草稿，返回是否应直接发送。"""
+        if self._send is None or is_scheduled(job):
+            return False
+        if self._is_released(draft):
+            return True
+        if draft["status"] != PENDING:
+            return False
+        with self.coworker.locked():  # 生成期间授权可能被收回，收回了就送审
+            onboarding = self.coworker.load()
+            if not authorize_auto_reply(onboarding, draft).allowed:
+                return False
+            self.drafts.approve_auto(
+                draft["id"], f"supervisor={onboarding.profile.supervisor}")
+        return True
 
     def _send_for_approval(self, draft: dict) -> str:
         if draft["status"] != PENDING:

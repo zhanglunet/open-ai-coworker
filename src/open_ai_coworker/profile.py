@@ -49,6 +49,8 @@ class CoworkerProfile:
         含敏感群时须 allow_sensitive_model 显式放开。
     patrol_groups: 允许巡检的群，须已在 model_groups 里。巡检发给模型的消息
         比起草多，所以单独授权；有外部人员的群不能巡检。
+    auto_reply_groups: 被 @ 提问时直接回复、不逐条审批的群，须已在
+        model_groups 里；敏感群和有外部人员的群不能加入。
     """
 
     name: str
@@ -68,6 +70,7 @@ class CoworkerProfile:
     model_groups: list[str] = field(default_factory=list)
     allow_sensitive_model: bool = False
     patrol_groups: list[str] = field(default_factory=list)
+    auto_reply_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -114,6 +117,14 @@ class CoworkerProfile:
         external = [g for g in self.patrol_groups if g in self.external_groups]
         if external:
             raise ValueError(f"有外部人员的群不能巡检: {external}")
+        self.auto_reply_groups = _clean_list(self.auto_reply_groups, "auto_reply_groups")
+        unknown = [g for g in self.auto_reply_groups if g not in self.model_groups]
+        if unknown:
+            raise ValueError(f"直接回复的群须先允许发给模型: {unknown}")
+        guarded = [g for g in self.auto_reply_groups
+                   if g in self.sensitive_groups or g in self.external_groups]
+        if guarded:
+            raise ValueError(f"敏感群和有外部人员的群须逐条审批，不能直接回复: {guarded}")
 
     @property
     def sensitive_model_groups(self) -> list[str]:
@@ -138,6 +149,7 @@ class CoworkerProfile:
             "model_groups": list(self.model_groups),
             "allow_sensitive_model": self.allow_sensitive_model,
             "patrol_groups": list(self.patrol_groups),
+            "auto_reply_groups": list(self.auto_reply_groups),
         }
 
     @classmethod
@@ -162,4 +174,5 @@ class CoworkerProfile:
             model_groups=data.get("model_groups", []),
             allow_sensitive_model=data.get("allow_sensitive_model", False),
             patrol_groups=data.get("patrol_groups", []),
+            auto_reply_groups=data.get("auto_reply_groups", []),
         )
