@@ -1,6 +1,6 @@
 # Open AI Coworker · 开源 AI 同事
 
-给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`）。
+给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`，飞书长连接需要官方 SDK `lark-oapi`）。
 
 **当前版本：v0.8.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
 
@@ -19,6 +19,7 @@
 | 工作要求：直属上级随时修改它的做事方式，起草时按它来 | 已实现，未经真实模型与飞书租户验收 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
+| 飞书长连接：服务器主动连出去，不需要公网入口 | 已实现，须装可选依赖，未经真实租户验收 |
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 定时任务：到点自动起草（如晨报），批准后才发 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 交接：换上级或部门不用重建档案，一条命令改好并重新送审 | 已实现，未经真实飞书租户验收 |
@@ -118,6 +119,7 @@ python3 -m open_ai_coworker feishu send-draft <草稿ID> --by 王经理
 export FEISHU_VERIFICATION_TOKEN=<事件订阅页的 token>
 # 正式使用前请启用加密回调（FEISHU_ENCRYPT_KEY），见 docs/FEISHU.md 第 9 节
 python3 -m open_ai_coworker feishu serve-webhook --port 8765
+# 服务器没有公网入口时改用长连接 feishu serve-ws，见 docs/FEISHU.md 第 12 节
 
 # 加 --teach 后，群成员可以 @ 机器人说「记住……」，直属上级在卡片上批准后写入
 # 团队记忆，见 docs/FEISHU.md 第 10 节

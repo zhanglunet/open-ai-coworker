@@ -68,6 +68,9 @@ export FEISHU_ENCRYPT_KEY=<事件订阅页的 Encrypt Key，启用加密回调�
 
 ## 4. 事件订阅（接收消息）
 
+服务器不方便开公网入口（如内网部署）时，改用[长连接](#12-长连接不需要公网入口)，跳过本节的
+请求地址和第 9 节的加密回调。
+
 1. 开放平台「事件与回调」→ 事件订阅，订阅
    `im.message.receive_v1`（接收消息）。
 2. 请求地址填你公网实例的 HTTPS 回调地址，例如
@@ -303,6 +306,57 @@ python3 -m open_ai_coworker practice request-approval <做法ID>   # 重发审�
 
 用法、规则和命令行写法见 [MODEL-DESIGN.md](MODEL-DESIGN.md#工作要求)。
 
+## 12. 长连接（不需要公网入口）
+
+由本服务主动连到飞书，消息和卡片点击都从这条连接收，内网服务器不用对外开放任何
+端口。白名单、审批、去重等规则与 webhook 相同。**只在本机模拟的服务端上测过，没有
+连过真实飞书。**
+
+1. 安装飞书官方 SDK（可选依赖，版本已固定并校验哈希）：
+   `python3 -m pip install --require-hashes -r requirements-ws.txt`
+2. 先启动服务。只需 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`，不用 Verification Token
+   和 Encrypt Key；`--groups`、`--auto-draft`、`--schedule`、`--teach` 的用法不变：
+
+   ```bash
+   python3 -m open_ai_coworker feishu serve-ws
+   ```
+
+3. 显示「已连上飞书」后，在开放平台「事件与回调」里把**事件订阅**和**回调配置**的
+   方式都改为长连接并保存，再订阅 `im.message.receive_v1` 和 `card.action.trigger`。
+   按飞书文档，保存时长连接必须在线，否则会失败。
+
+部署时注意：
+
+- **出网**：须能访问 `open.feishu.cn` 的 443 端口，以及飞书下发的长连接地址（域名由
+  飞书决定，请在自己的环境实测）。SDK 建立长连接时**不走系统代理**，只能经代理上网的
+  服务器目前用不了。
+- **一个应用只运行一个服务**：飞书把每条消息随机发给其中一个连接，多开会各收到一部分。
+- **断线**：自动重连。凭据被拒绝时立即退出；连续 10 分钟连不上也会退出，退出码非 0，
+  须由 systemd 等自动重启。
+- **数据仍经过飞书**：不开入口不等于数据不出内网，群消息、草稿和审批卡片都经过飞书。
+
+systemd 示例（用独立账号运行；密钥文件只允许该账号读取，权限 `0600`）：
+
+```ini
+[Service]
+User=coworker
+WorkingDirectory=/opt/open-ai-coworker
+Environment=PYTHONPATH=src PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/coworker/feishu.env
+ExecStart=/opt/coworker-venv/bin/python -m open_ai_coworker --data-dir /var/lib/coworker feishu serve-ws
+StateDirectory=coworker
+StateDirectoryMode=0700
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
 ## 真机验收清单（未经真实租户验收，逐项打勾）
 
 - [ ] 自建应用发布成功，机器人能被拉进测试群
@@ -336,6 +390,13 @@ python3 -m open_ai_coworker practice request-approval <做法ID>   # 重发审�
 - [ ] 点击审批卡片照常生效（确认卡片回调也加密并带签名）
 - [ ] 去掉服务端的 `FEISHU_ENCRYPT_KEY` 后，加密请求被 403 拒绝
 - [ ] 后台清空 Encrypt Key、服务端保留时，明文请求被 403 拒绝
+
+使用长连接（`serve-ws`）时另加：
+
+- [ ] 启动后显示「已连上飞书」，后台能保存长连接方式
+- [ ] 群消息照常落盘，审批卡片点击照常生效，卡片变为无按钮的结果
+- [ ] 断网一两分钟再恢复，显示重连，之后的消息能收到；断网期间的消息是否补推
+- [ ] App Secret 填错时服务退出，日志里没有密钥
 
 启用群内记忆（`--teach`）时另加：
 

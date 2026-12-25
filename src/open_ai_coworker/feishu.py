@@ -5,8 +5,8 @@
   绝不写文件、日志或提交进仓库；报错只报变量名，不报值。
 - 发送：tenant_access_token（缓存 + 提前刷新）+
   POST /open-apis/im/v1/messages?receive_id_type=chat_id。
-- 接收：事件订阅 webhook，解析 im.message.receive_v1 为 InboundMessage。
-  始终校验 verification token；配置了 Encrypt Key 时另外验签、解密，
+- 接收：事件订阅 webhook 或长连接（见 feishu_ws），解析 im.message.receive_v1 为 InboundMessage。
+  webhook 始终校验 verification token；配置了 Encrypt Key 时另外验签、解密，
   且不再接受明文请求（见 decode_callback 与 feishu_crypto）。
 - HTTP 层可注入（transport callable），单测用 mock，不真连飞书；
   真实租户验收清单见 docs/FEISHU.md（本代码未经真实租户验收）。
@@ -154,6 +154,7 @@ class FeishuAdapter:
         clock: Callable[[], float] = time.monotonic,
         encrypt_key: str | None = None,
         wall_clock: Callable[[], float] = time.time,
+        long_connection: bool = False,
     ):
         if not app_id or not app_secret:
             raise FeishuConfigError("app_id / app_secret 不能为空")
@@ -165,6 +166,7 @@ class FeishuAdapter:
         self._clock = clock
         self._encrypt_key = encrypt_key or None
         self._wall_clock = wall_clock
+        self._long_connection = long_connection
         self._token: str | None = None
         self._token_expires_at: float = 0.0
 
@@ -174,6 +176,7 @@ class FeishuAdapter:
         env: Mapping[str, str] | None = None,
         transport: Transport | None = None,
         require_verification_token: bool = False,
+        long_connection: bool = False,
     ) -> "FeishuAdapter":
         """从环境变量建适配器。缺变量时报错只列变量名，不泄露值。"""
         env = os.environ if env is None else env
@@ -199,6 +202,7 @@ class FeishuAdapter:
             verification_token=env.get("FEISHU_VERIFICATION_TOKEN") or None,
             transport=transport,
             encrypt_key=encrypt_key,
+            long_connection=long_connection,
         )
 
     @property
@@ -326,6 +330,12 @@ class FeishuAdapter:
         return {key: plain.get(key) for key in ("type", "token", "challenge")}
 
     def _check_token(self, payload: dict) -> None:
+        if self._long_connection:
+            # 建连时已用 App Secret 鉴权，这里只核对事件属于本应用
+            header = payload.get("header")
+            if not isinstance(header, dict) or header.get("app_id") != self._app_id:
+                raise FeishuVerificationError("事件不属于本应用")
+            return
         if not self._verification_token:
             raise FeishuVerificationError(
                 "未配置 FEISHU_VERIFICATION_TOKEN，拒绝处理事件回调"
