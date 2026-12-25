@@ -76,6 +76,13 @@ class ScriptTest(FakeServerCase):
             ("only-what-is-asked", "赵小雨负责前端，周小明负责报表", "赵小雨负责"),
             ("conflict-memory-wins", "周四 17 点前，也可以周五 12 点前交", "周四 17 点前交"),
             ("nothing-recorded", "可以部署到云服务器", "这些群里没有看到部署位置"),
+            # 下面几种是真实模型答过的写法：提到了内网却又否掉；转述后以团队记忆为准；没答案时反问位置
+            ("places-memory-and-learned",
+             "个人电脑或云服务器。有人提过内网，但和团队记忆不一致；以团队记忆为准",
+             "个人电脑或云服务器。另外产品群提到部署到内网"),
+            ("conflict-memory-wins", "每周五 12 点前交，不是周四 17 点",
+             "周四 17 点前交。产品群有消息说周五 12 点前交，以团队记忆为准"),
+            ("nothing-recorded", "依据不足，应该部署到内网", "具体能部署在哪里，我依据不足，不能确定"),
         ):
             self.assertTrue(try_private.problems(cases[case_id], bad), case_id)
             self.assertEqual(try_private.problems(cases[case_id], good), [], case_id)
