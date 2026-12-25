@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Collection
 
 from .audit import AuditLog, utc_now_iso
 from .im import has_mentions, strip_mentions
@@ -51,7 +51,7 @@ class DraftQueue:
     def add(
         self, content: str, group_id: str, created_by: str, allow_mentions: bool = False,
         reply_to: str = "", question: str = "", run_id: str = "", schedule: str = "",
-        external: bool = False,
+        external: bool = False, about: Collection[str] = (),
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -60,6 +60,7 @@ class DraftQueue:
         同一条消息至多一份草稿，已有则原样返回。
         定时任务起草的没有 reply_to，改填 run_id（这次运行的编号，同样
         至多一份草稿）、schedule（任务名称和触发时间），question 为任务要求。
+        about 是巡检提醒所提到的消息 ID，用来避免重复提醒。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
         （见 permissions.check_external_mark）。
         """
@@ -86,6 +87,7 @@ class DraftQueue:
             "run_id": run_id,
             "schedule": schedule,
             "external": external,
+            "about": list(about),
         }
         with file_lock(self.path):
             drafts = self._load()

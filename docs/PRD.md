@@ -62,5 +62,5 @@
 
 ## 路线图（第二/三期）
 
-- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执，已实现、未联调）+ 1 个业务系统 MCP 连接器、例行主动工作（定时起草已实现、未经真机验收，催办与巡检未做）、用量计量与预警（已实现）、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
+- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执，已实现、未联调）+ 1 个业务系统 MCP 连接器、例行主动工作（定时起草与群内巡检已实现、未经真机验收，催办未做）、用量计量与预警（已实现）、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
 - **第三期**：多同事分工、技能市场/共享（沿用上述技能格式）、定制工作台、会中实时互动。

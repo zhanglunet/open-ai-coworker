@@ -13,7 +13,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from open_ai_coworker import InboundMessage, feishu, send_draft  # noqa: E402
+from open_ai_coworker import Inbox, InboundMessage, feishu, send_draft  # noqa: E402
+from open_ai_coworker import inbox as inbox_module  # noqa: E402
 from open_ai_coworker.cli import _auto_drafter  # noqa: E402
 from open_ai_coworker.autodraft import AutoDrafter, JobQueue  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
@@ -187,6 +188,16 @@ class CollectTest(ScheduleCase):
         self.assertEqual(self.job_ids(), [])
         self.collect(groups=["g1"])
         self.assertEqual(len(self.job_ids()), 1)
+
+    def test_patrol_task(self):
+        with self.assertRaisesRegex(ValueError, "巡检"):
+            self.schedules.add("巡检", "g1", "09:00", "1-7", PROMPT, "admin", patrol=True)
+        task = self.schedules.add("巡检", "g1", "09:00", "1-7", "", "admin", patrol=True)
+        self.assertTrue(task["patrol"])
+        self.assertIn("巡检", self.store.audit.tail(1)[0]["detail"])
+        self.now = at("2026-01-05T09:00")
+        self.collect()
+        self.assertEqual([job.get("patrol", False) for job in self.queue.list()], [False, True])
 
     def test_validation(self):
         for name, prompt, actor in (("", "x", "a"), ("n", " ", "a"), ("n", "x", ""),
@@ -473,6 +484,123 @@ class ScheduleEndToEndTest(FeishuCase, FakeServerCase):
         code, text = self.run_cli("feishu", "serve-webhook", "--port", "0", "--schedule")
         self.assertEqual(code, 1)
         self.assertIn("无法启用定时任务", text)
+
+
+class ScheduledPatrolTest(FeishuCase, FakeServerCase):
+    FOUND = '[{"编号": 1, "类型": "问题"}]'
+
+    run_cli = ScheduleEndToEndTest.run_cli
+    wait_for = ScheduleEndToEndTest.wait_for
+
+    def start(self, *texts):
+        """模型依次返回 texts。群里有一条昨天没人回答的问题。"""
+        self.url, self.calls = self.serve(*[reply(text) for text in texts])
+        patcher = mock.patch.dict(os.environ, {"COWORKER_MODEL_BASE_URL": self.url})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.init(*ScheduleEndToEndTest.MODEL, "--patrol-groups", "g1")
+        self.say("测试环境谁来准备？", "om_1")
+
+    def say(self, text, message_id):
+        sent = time.time() - 86400
+        stamp = datetime.fromtimestamp(sent).astimezone().isoformat()
+        with mock.patch.object(inbox_module, "utc_now_iso", return_value=stamp):
+            Inbox(self.dir / "inbox.jsonl").append(InboundMessage(
+                "feishu", "g1", "ou_a", text, message_id, "group", created_at=sent))
+
+    def add_due_patrol(self):
+        self.assertEqual(self.run_cli("schedule", "add", "--name", "傍晚巡检", "--group", "g1",
+                                      "--time", "16:30", "--patrol")[0], 0)
+        path = self.dir / "schedules.json"
+        tasks = json.loads(path.read_text(encoding="utf-8"))
+        now = time.time()
+        tasks[-1].update(time=f"{datetime.fromtimestamp(now):%H:%M}", handled_until=now - 120)
+        path.write_text(json.dumps(tasks), encoding="utf-8")
+        return tasks[-1]["id"]
+
+    def run_once(self):
+        """新建一个到点的巡检并处理，返回队列里的结果。"""
+        self.add_due_patrol()
+        worker = _auto_drafter(
+            self.store, feishu.FeishuAdapter.from_env(), Inbox(self.dir / "inbox.jsonl"),
+            lambda *args: self.alerts.append(args) or True, False, True, [])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            worker._collect_due()
+            worker.process(worker.queue.claim())
+        return worker.queue.list()[-1]
+
+    def setUp(self):
+        super().setUp()
+        self.alerts = []
+
+    def test_reminder_approved_then_sent_to_same_group(self):
+        self.start(self.FOUND)
+        self.add_due_patrol()
+        with self.running_server("--schedule") as post:
+            self.wait_for(lambda: self.sent)
+            card = json.dumps(self.sent[-1][3], ensure_ascii=False)
+            self.assertIn("定时巡检：「傍晚巡检」", card)
+            self.assertIn("先确认", card)
+            self.assertNotIn("任务要求", card)
+            approve, _ = self.pop_card()
+            self.assertEqual(self.sent, [])  # 批准前群里没有任何消息
+            post("", payload=self.click(approve))
+            self.wait_for(lambda: self.sent)
+        kind, target, _, body = self.sent[0]
+        self.assertEqual((kind, target, len(self.sent)), ("chat_id", "g1", 1))
+        self.assertIn("有人问：“测试环境谁来准备？”", body["text"])
+        self.assertIn("其中定时任务 1 次", self.run_cli("model", "usage")[1])
+
+    def test_nothing_found_disturbs_nobody(self):
+        self.start("[]")
+        job = self.run_once()
+        self.assertEqual((job["status"], job["draft_id"]), ("done", ""))
+        self.assertIn("没有发现", job["reason"])
+        self.assertEqual((self.store.drafts.list(), self.sent, self.alerts), ([], [], []))
+
+    def test_same_message_reminded_once_even_if_rejected(self):
+        self.start(self.FOUND)
+        draft_id = self.run_once()["draft_id"]
+        self.assertEqual(self.store.drafts.get(draft_id)["about"], ["om_1"])
+        self.store.drafts.reject(draft_id, "王经理")
+        self.assertEqual(self.run_once()["draft_id"], "")
+        self.assertEqual(len(self.store.drafts.list()), 1)
+        self.assertIn("已经提醒过", self.run_cli("patrol", "try", "--group", "g1")[1])
+
+    def test_failure_reported(self):
+        self.start("不是清单")
+        self.assertEqual(self.run_once()["status"], "failed")
+        self.assertIn("清单", self.alerts[0][1])
+
+    def test_authorization_withdrawn(self):
+        self.start(self.FOUND)
+        self.add_due_patrol()
+        self.init(*ScheduleEndToEndTest.MODEL)
+        worker = _auto_drafter(
+            self.store, feishu.FeishuAdapter.from_env(), Inbox(self.dir / "inbox.jsonl"),
+            lambda *args: self.alerts.append(args) or True, False, True, [])
+        with contextlib.redirect_stderr(io.StringIO()):
+            worker._collect_due()
+            worker.process(worker.queue.claim())
+        self.assertIn("未授权巡检", self.alerts[0][1])
+        self.assertEqual(self.calls, [])
+
+    def test_commands(self):
+        self.start(self.FOUND)
+        self.init(*ScheduleEndToEndTest.MODEL, "--model-groups", "g1,g2", "--patrol-groups", "g1")
+        add = ("schedule", "add", "--name", "x", "--time", "16:30", "--group")
+        code, text = self.run_cli(*add, "g2", "--patrol")
+        self.assertEqual(code, 1)
+        self.assertIn("未授权巡检", text)
+        for extra in ((), ("--patrol", "--prompt", "y")):  # 二者必选其一
+            with self.assertRaises(SystemExit):
+                self.run_cli(*add, "g1", *extra)
+        task_id = self.add_due_patrol()
+        self.assertIn("群内巡检", self.run_cli("schedule", "list")[1])
+        code, text = self.run_cli("schedule", "try", task_id)
+        self.assertEqual(code, 0)
+        self.assertIn("有人问", text)
+        self.assertEqual(self.store.drafts.list(), [])
 
 
 if __name__ == "__main__":
