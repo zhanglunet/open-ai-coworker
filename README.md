@@ -2,7 +2,7 @@
 
 给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`，飞书长连接需要官方 SDK `lark-oapi`）。
 
-**当前版本：v0.7.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
+**当前版本：v0.8.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
 
 > **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
 
@@ -81,7 +81,7 @@
 需要 Python 3.11+ 和 git，无需安装其他依赖。
 
 ```bash
-git clone --branch v0.7.0 https://github.com/zhanglunet/open-ai-coworker.git
+git clone --branch v0.8.0 https://github.com/zhanglunet/open-ai-coworker.git
 cd open-ai-coworker
 export PYTHONPATH=src
 
