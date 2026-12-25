@@ -16,7 +16,8 @@
 CI 在推送之后才运行，那时内容已经公开；提交前检查请先运行一次：
   git config core.hooksPath .githooks
 
-用法：python3 scripts/check_public_safe.py [根目录，默认当前目录]
+用法：python3 scripts/check_public_safe.py [--staged] [根目录，默认当前目录]
+--staged 只查暂存区里将要提交的内容，而不是磁盘上的文件，供提交前检查使用。
 命中打印 文件:行号 规则名（不回显命中内容，避免二次泄漏），退出码 1。
 """
 from __future__ import annotations
@@ -129,8 +130,30 @@ def iter_text_files(root: Path):
             continue
         if path.resolve() == self_path:
             continue  # 脚本自身含规则模式文本，不自检
-        if path.suffix in TEXT_SUFFIXES or path.name in TEXT_NAMES or path.name.startswith(".env"):
+        if _is_text(path):
             yield path
+
+
+def _is_text(path: Path) -> bool:
+    return (path.suffix in TEXT_SUFFIXES or path.name in TEXT_NAMES
+            or path.name.startswith(".env"))
+
+
+def scan_staged(root: Path) -> list[tuple[Path, int, str]]:
+    """检查暂存区的内容。暂存后又在磁盘上改过的文件，提交的仍是暂存的那份。"""
+    def git(*args: str) -> bytes:
+        return subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, check=True).stdout
+
+    names = git("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
+    findings: list[tuple[Path, int, str]] = []
+    for name in filter(None, names.decode("utf-8").split("\0")):
+        path = root / name
+        if path.resolve() == Path(__file__).resolve() or not _is_text(path):
+            continue
+        text = git("show", f":{name}").decode("utf-8", "replace")
+        findings += [(path, lineno, rule) for lineno, rule in scan_text(text)]
+    return findings
 
 
 def scan(root: Path) -> list[tuple[Path, int, str]]:
@@ -147,8 +170,10 @@ def scan(root: Path) -> list[tuple[Path, int, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    staged = "--staged" in argv
+    argv = [arg for arg in argv if arg != "--staged"]
     root = Path(argv[0]) if argv else Path.cwd()
-    findings = scan(root)
+    findings = scan_staged(root) if staged else scan(root)
     if findings:
         print(f"脱敏检查未通过：{len(findings)} 处命中（不回显内容）")
         for path, lineno, rule_name in findings:

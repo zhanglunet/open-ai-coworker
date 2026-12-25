@@ -13,6 +13,7 @@
 - `scripts/check_public_safe.py` — 公开仓库脱敏检查：拦截不该进开源仓的内容。
   - 函数 `scan_text(text)`
   - 函数 `iter_text_files(root)`
+  - 函数 `scan_staged(root)`
   - 函数 `scan(root)`
   - 函数 `main(argv)`
 - `scripts/build_kb.py` — 代码+需求知识库生成器（docs/kb/），纯标准库。

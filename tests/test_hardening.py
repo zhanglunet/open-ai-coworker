@@ -162,6 +162,21 @@ class LeakGuardTest(unittest.TestCase):
             subprocess.run([*git, "add", "-f", ".env"], check=True)
             self.assertEqual([p.name for p, _, _ in checker.scan(root)], [".env"])
 
+    def test_hook_checks_staged_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = ["git", "-C", tmp]
+            subprocess.run([*git, "init", "-q"], check=True)
+            note = root / "说明.md"
+            note.write_text("APP_" + "SECRET=" + "a1" * 12 + "\n", encoding="utf-8")
+            subprocess.run([*git, "add", "."], check=True)
+            note.write_text("已删掉\n", encoding="utf-8")  # 只改了磁盘，没有重新暂存
+            self.assertEqual(checker.scan(root), [])
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(checker.main(["--staged", tmp]), 1)
+                subprocess.run([*git, "add", "."], check=True)
+                self.assertEqual(checker.main(["--staged", tmp]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
