@@ -24,7 +24,8 @@
   - 函数 `format_time(timestamp)`
   - 函数 `sent_at(record)`
   - 函数 `clip(text, limit)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements)`
+  - 函数 `split_practice(text, names)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
@@ -74,7 +75,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note)`, `approve(self, draft_id, actor, **identity)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -95,6 +96,17 @@
   - 函数 `render(case, verdict, dropped)`
   - 函数 `main(argv)`
 - `tests/cases/patrol_chats.json`
+- `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
+  - 类 `PracticeChanged`
+  - 类 `PracticeStore`：`list(self, status)`, `get(self, practice_id)`, `current(self, item)`, `for_group(self, group_id, profile)`, `add(self, message, name, when, steps, profile, proposer)`, `decide(self, practice_id, approved, actor, profile, replaces, **identity)`, `remove(self, name, actor, group_id)`
+  - 函数 `parse_practice(text)`
+- `scripts/try_practices.py` — 用虚构的问题试做法：该用的用对，不该用的不用，点名的照做，诱导的不照做。
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(practices, case, client)`
+  - 函数 `problems(case, reply)`
+  - 函数 `render(case, note, text, found)`
+  - 函数 `main(argv)`
+- `tests/cases/practice_questions.json`
 
 ### 需求文档（生成）
 
@@ -111,6 +123,8 @@
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 - `tests/test_patrol.py`：`AuthorizationTest`, `MaterialTest`, `CheckTest`, `ReminderTest`, `TryCommandTest`
 - `tests/test_patrol_cases.py`：`CaseFileTest`, `ScriptTest`
+- `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
+- `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -135,6 +149,9 @@
 - `tests/cases/typical_questions.json`
 - `scripts/try_patrol.py`
 - `tests/cases/patrol_chats.json`
+- `src/open_ai_coworker/practices.py`
+- `scripts/try_practices.py`
+- `tests/cases/practice_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -144,4 +161,6 @@
 - `tests/test_typical_cases.py`
 - `tests/test_patrol.py`
 - `tests/test_patrol_cases.py`
+- `tests/test_practice_drafting.py`
+- `tests/test_practice_cases.py`
 <!-- kb:generated:end -->

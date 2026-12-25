@@ -261,9 +261,11 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 2. 材料里没有订单号，就请对方补充
 ```
 
-**目前只保存和审批，还不用于起草。**
+批准后，起草时由模型按「什么时候用」选用，也可以在问题里点名：
+`@小同 按「客诉回复」回一下这位客户`。草稿卡片会写明参考了哪套。规则见
+[MODEL-DESIGN.md](MODEL-DESIGN.md#做法)。
 
-- 按固定格式识别，不调用模型。缺了哪一项，机器人会私聊回一份可以照抄的模板。
+- 教的时候按固定格式识别，不调用模型。缺了哪一项，机器人会私聊回一份可以照抄的模板。
 - 名称最多 20 字，什么时候用 80 字，步骤 600 字。24 小时内最多 20 套待审。
 - 更新：在来源群里用同一名称再教一次。卡片会对照新旧内容；批准前旧版继续有效，
   批准后旧版仍保留记录。
@@ -273,7 +275,7 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 - 每个群最多能用 10 套。满了就不能再批准新的，须先停用一套。
 
 ```bash
-python3 -m open_ai_coworker practice list                 # 启用中和待审批的
+python3 -m open_ai_coworker practice list                 # 启用中和待审批的，含使用次数
 python3 -m open_ai_coworker practice list --group <群ID>   # 该群能用的
 python3 -m open_ai_coworker practice show 客诉回复
 python3 -m open_ai_coworker practice history 客诉回复       # 全部版本
@@ -346,6 +348,8 @@ python3 -m open_ai_coworker practice request-approval <做法ID>   # 重发审�
       步骤齐全、不串行；批准后 `practice show` 看到的内容一致
 - [ ] 只发「记住做法：客诉回复」时，提出人私聊收到模板
 - [ ] 同一群再教同名做法，卡片同时显示新旧内容
+- [ ] 问一个符合做法场景的问题，草稿卡片写明参考了哪套；问不相关的，写「无」
+- [ ] 问题里用「」点名，草稿按步骤来写，卡片写明「点名」
 
 使用外部群标记（`--external-groups`）时另加：
 

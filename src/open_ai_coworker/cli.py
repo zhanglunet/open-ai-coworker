@@ -464,6 +464,14 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _practice_usage(store: Store, item: dict) -> str:
+    """这一版被草稿参考的次数和审批结果，供判断这套做法好不好用。"""
+    counts = Counter(d["status"] for d in store.drafts.list()
+                     if item["id"] in d.get("practice_ids", ()))
+    return (f"参考 {sum(counts.values())} 次（批准 {counts['sendable'] + counts['sent']}、"
+            f"拒绝 {counts['rejected']}、待审批 {counts['pending']}）")
+
+
 def cmd_practice(store: Store, args: argparse.Namespace) -> int:
     """群里教的做法：查看、停用、重发审批卡片。教和更新只能在群里（见 docs/FEISHU.md）。"""
     action = args.practice_action
@@ -481,7 +489,7 @@ def cmd_practice(store: Store, args: argparse.Namespace) -> int:
             pending = [] if args.group else store.practices.list(PRACTICE_PENDING)
             for item in items:
                 print(f"「{item['name']}」第 {item['version']} 版 group={item['group_id']} "
-                      f"什么时候用：{item['when']}")
+                      f"什么时候用：{item['when']} {_practice_usage(store, item)}")
             for item in pending:
                 print(f"[{item['id']}] 待审批「{item['name']}」group={item['group_id']} "
                       f"提出人={item['proposer'] or item['proposer_open_id']}")
@@ -496,7 +504,7 @@ def cmd_practice(store: Store, args: argparse.Namespace) -> int:
                 print(f"[{item['id']}] {item['status']} 第 {item['version'] or '-'} 版 "
                       f"group={item['group_id']} {item['created_at']} "
                       f"提出人 {item['proposer'] or item['proposer_open_id']} "
-                      f"裁决 {item['decided_by'] or '-'}\n"
+                      f"裁决 {item['decided_by'] or '-'} {_practice_usage(store, item)}\n"
                       f"什么时候用：{item['when']}\n步骤：\n{item['steps']}")
     except (FeishuError, OSError, ValueError, KeyError) as exc:
         print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
@@ -657,17 +665,20 @@ def _try_model(
         reply = generate_reply(
             store.load_onboarding, group, content, client,
             Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
-            scheduled=scheduled, requirements=store.requirements,
+            scheduled=scheduled, requirements=store.requirements, practices=store.practices,
         )
         result = f"ok messages={reply.message_count} memories={reply.memory_count}"
     finally:
         store.audit.append(actor, "schedule.try" if scheduled else "model.try", group,
                            f"model={client.host}/{client.model} result={result}")
     print(reply.completion.text)
+    if reply.practice_note:
+        print(f"\n参考做法：{reply.practice_note}")
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
           f"{'任务要求' if scheduled else '问题'}、"
           f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆"
-          f"{'、直属上级的工作要求' if reply.used_requirements else ''}；"
+          f"{'、直属上级的工作要求' if reply.used_requirements else ''}"
+          f"{f'、{reply.practice_count} 套做法' if reply.practice_count else ''}；"
           f"{'触发' if scheduled else '提问'}时间按 {format_time(asked_at)} 告诉模型）")
     return 0
 
@@ -907,16 +918,19 @@ def _auto_drafter(
         raise ValueError("配置的模型服务与档案授权的不一致")
     usage = UsageLog.from_env(store.dir / "usage.jsonl")
 
-    def generate(job: dict) -> str:
+    def generate(job: dict) -> tuple[str, dict]:
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
-        return generate_reply(
+        reply = generate_reply(
             store.coworker.load, job["group_id"], job["question"],
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job), requirements=store.requirements,
-        ).completion.text
+            practices=store.practices,
+        )
+        return reply.completion.text, {
+            "practice_ids": reply.practice_ids, "practice_note": reply.practice_note}
 
     def patrol(job: dict) -> tuple[str, list[str]]:
         current = store.coworker.load().profile

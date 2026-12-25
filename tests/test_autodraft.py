@@ -101,11 +101,12 @@ class WorkerTest(ApprovalCase):
         self.queue = JobQueue(self.dir / "jobs.json", clock=lambda: self.now)
         self.generated, self.delivered, self.alerts = [], [], []
         self.answer = lambda job: "下周三"
+        self.practice = {}
         self.deliver = lambda draft_id: "王经理"
 
         def generate(job):
             self.generated.append(job["message_id"])
-            return self.answer(job)
+            return self.answer(job), self.practice
 
         def deliver(draft_id, actor):
             self.delivered.append(draft_id)
@@ -130,6 +131,12 @@ class WorkerTest(ApprovalCase):
         self.assertEqual((draft["content"], draft["created_by"], draft["reply_to"],
                           draft["question"], draft["status"]),
                          ("下周三", "小同", "om_1", "问题", "pending"))
+
+    def test_practice_saved_with_draft(self):
+        self.practice = {"practice_ids": ["p1"], "practice_note": "客诉回复（第 1 版，模型自选）"}
+        draft = self.store.drafts.get(self.run_one()["draft_id"])
+        self.assertEqual((draft["practice_ids"], draft["practice_note"]),
+                         (["p1"], "客诉回复（第 1 版，模型自选）"))
 
     def test_same_message_queued_once(self):
         self.run_one()

@@ -17,7 +17,7 @@
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `split_practice(text, names)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -91,6 +91,8 @@
 - `tests/test_patrol.py`：`AuthorizationTest`, `MaterialTest`, `CheckTest`, `ReminderTest`, `TryCommandTest`
 - `tests/test_patrol_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
+- `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
+- `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
 - `tests/test_practices.py`：`ParseTest`, `StoreTest`, `ApprovalTest`, `EndToEndTest`
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`

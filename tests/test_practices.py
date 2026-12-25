@@ -210,6 +210,8 @@ class ApprovalTest(PracticeCase):
                   "--model-name", "m")
         lines = self.store.approvals.create_practice(self.teach()["id"], "x").lines
         self.assertIn("model.example", lines[-1])
+        lines = self.store.approvals.create_practice(self.teach("g2", name="另一套")["id"], "x").lines
+        self.assertIn("起草时不会使用", lines[-1])
 
     def test_update_shows_old_and_new(self):
         self.approve(self.teach())
