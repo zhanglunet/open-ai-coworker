@@ -301,7 +301,8 @@ class FeishuAdapter:
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
-        """以机器人身份向群 chat_id 发文本。调用方须先过草稿门。
+        """以机器人身份向群 chat_id 发文本。调用方须先过草稿门；
+        唯一例外是进新群时的固定说明（learning.NOTICE）。
 
         dedup_key 作为飞书的 uuid：相同值 1 小时内至多成功发送一次。
         reply_to 给定时回复该消息，发到原消息所在的群。

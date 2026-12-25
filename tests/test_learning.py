@@ -38,6 +38,12 @@ def added(content="李小明负责官网改版", basis=(1,), kind="分工"):
 class FakeAdapter:
     def __init__(self):
         self.chats, self.messages, self.error = [chat()], {}, None
+        self.notices, self.muted = [], set()
+
+    def send_text(self, chat_id, content, dedup_key="", reply_to=""):
+        if chat_id in self.muted:
+            raise FeishuError("群内禁言")
+        self.notices.append((chat_id, content, dedup_key))
 
     def joined_chats(self):
         if self.error:
@@ -257,6 +263,33 @@ class ScopeTest(LearnerCase):
         self.assertEqual(set(self.learned.groups()), {"g1", "g-new"})
         self.assertEqual(len(self.alerts), 1)
         self.assertTrue(self.store.load_onboarding().is_active)
+        (group, text, key), = self.adapter.notices  # 只在新加入的群说明一次
+        self.assertEqual(group, "g-new")
+        self.assertIn("小同", text)
+        self.assertIn("最近 30 天", text)
+        self.assertLessEqual(len(key), 50)  # 飞书 uuid 的长度上限
+
+    def test_not_read_until_notice_sent(self):
+        self.adapter.chats = [chat("g-muted"), chat("g-new")]
+        self.adapter.muted = {"g-muted"}
+        for group in ("g-muted", "g-new"):
+            self.say("内容", group)
+        for _ in range(3):
+            self.step(600)
+        self.assertEqual(self.profile().model_groups, ["g1", "g-new"])  # 一个失败不影响另一个
+        self.assertNotIn("g-muted", self.store.readable_groups())
+        self.assertEqual(set(self.learned.groups()), {"g-new"})
+        self.assertIn("禁言", self.alerts[-1])
+        self.adapter.muted = set()
+        self.step(600)
+        self.step(60)
+        self.assertEqual(set(self.learned.groups()), {"g-new", "g-muted"})
+
+    def test_suspended_while_sending_notice(self):
+        self.adapter.chats = [chat("g-new")]
+        self.adapter.send_text = lambda *a, **k: self.cli("onboard", "suspend", "--actor", "admin")
+        self.step()
+        self.assertNotIn("g-new", self.profile().group_allowlist)
 
     def test_group_turned_external_not_read(self):
         self.adapter.chats = [chat(external=True)]
@@ -272,7 +305,7 @@ class ScopeTest(LearnerCase):
         self.init(*MODEL, "--auto-learn")
         self.cli("onboard", "suspend", "--actor", "admin")
         self.step()
-        self.assertEqual((self.client.sent, self.learned.groups()), ([], {}))
+        self.assertEqual((self.client.sent, self.learned.groups(), self.adapter.notices), ([], {}, []))
         self.assertNotIn("g-new", self.profile().group_allowlist)
 
     def test_withdrawn_while_calling_model(self):
