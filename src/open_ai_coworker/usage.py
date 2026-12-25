@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from .storage import file_lock
+from .storage import file_lock, private_opener
 
 DAILY_LIMIT_ENV = "COWORKER_MODEL_DAILY_LIMIT"
 MINUTE_LIMIT_ENV = "COWORKER_MODEL_GROUP_MINUTE_LIMIT"
@@ -88,7 +88,7 @@ class UsageLog:
         now = self._clock()
         stamp = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
         line = json.dumps({"time": now, "at": stamp, **record}, ensure_ascii=False) + "\n"
-        with self.path.open("ab+") as fh:
+        with open(self.path, "ab+", opener=private_opener) as fh:
             if fh.seek(0, os.SEEK_END):
                 fh.seek(-1, os.SEEK_END)
                 if fh.read(1) != b"\n":  # 上次写入中断，另起一行

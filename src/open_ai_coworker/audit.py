@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .storage import make_private_dir, private_opener
 
 SELF_ASSERTED = "self_asserted"
 VERIFIED = "verified"
@@ -50,8 +51,8 @@ class AuditLog:
         }
         optional = {"actor_id": actor_id, "request_id": request_id, "event_id": event_id}
         entry.update({key: value for key, value in optional.items() if value})
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as fh:
+        make_private_dir(self.path.parent)
+        with open(self.path, "a", encoding="utf-8", opener=private_opener) as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return entry
 

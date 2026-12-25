@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .audit import utc_now_iso
 from .im import TEXT_TYPES, InboundMessage
-from .storage import file_lock
+from .storage import file_lock, private_opener
 
 # 取近期消息时最多回看的字节数，避免收件箱变大后整个读入
 TAIL_BYTES = 4 * 1024 * 1024
@@ -76,7 +76,7 @@ class Inbox:
             line = json.dumps(record, ensure_ascii=False) + "\n"
             if self._torn_tail:
                 line = "\n" + line
-            with self.path.open("ab") as fh:
+            with open(self.path, "ab", opener=private_opener) as fh:
                 fh.write(line.encode("utf-8"))
         return True
 

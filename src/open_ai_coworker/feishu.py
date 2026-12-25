@@ -331,6 +331,8 @@ class FeishuAdapter:
                 "未配置 FEISHU_VERIFICATION_TOKEN，拒绝处理事件回调"
             )
         header = payload.get("header") or {}
+        if not isinstance(header, dict):
+            raise FeishuVerificationError("事件 header 格式错误")
         token = header.get("token") or payload.get("token")
         if not isinstance(token, str) or not hmac.compare_digest(
             token.encode("utf-8"), self._verification_token.encode("utf-8")

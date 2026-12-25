@@ -99,6 +99,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_approvals.py",
             "tests/test_feishu.py",
             "tests/test_feishu_crypto.py",
+            "tests/test_hardening.py",
             "tests/test_governance.py",
             "tests/test_open_ai_coworker.py",
         ],
@@ -211,7 +212,7 @@ REQUIREMENTS: list[dict] = [
             "scripts/check_public_safe.py",
             "scripts/build_kb.py",
         ],
-        "tests": ["tests/test_public_safe.py", "tests/test_build_kb.py"],
+        "tests": ["tests/test_public_safe.py", "tests/test_hardening.py", "tests/test_build_kb.py"],
         "manual": "开源仓脱敏：无公司名/真实人名/私有仓链接，示例虚构；check_public_safe.py 通用模式拦截，CI 把关。本知识库由 build_kb.py 生成、CI --check 防过期；开发日志 docs/devlog/ 是时间线，不进 context.jsonl 需求清单。",
     },
 ]
