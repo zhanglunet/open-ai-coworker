@@ -126,6 +126,15 @@
   - 函数 `render(case, note, text, found)`
   - 函数 `main(argv)`
 - `tests/cases/practice_questions.json`
+- `scripts/try_private.py` — 用虚构的问题试私聊问答：材料里有几条相关的，回答有没有漏；无关或没有的，有没有乱说。
+  - 类 `_People`：`find_active(self, **_)`
+  - 类 `_Chats`：`joined_chats(self)`, `chat_members(self, group_id)`
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client, in_group)`
+  - 函数 `problems(case, text)`
+  - 函数 `render(case, answers)`
+  - 函数 `main(argv)`
+- `tests/cases/private_questions.json`
 
 ### 需求文档（生成）
 
@@ -147,6 +156,7 @@
 - `tests/test_patrol_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
+- `tests/test_private_cases.py`：`ScriptTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -176,6 +186,8 @@
 - `src/open_ai_coworker/practices.py`
 - `scripts/try_practices.py`
 - `tests/cases/practice_questions.json`
+- `scripts/try_private.py`
+- `tests/cases/private_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -190,4 +202,5 @@
 - `tests/test_patrol_cases.py`
 - `tests/test_practice_drafting.py`
 - `tests/test_practice_cases.py`
+- `tests/test_private_cases.py`
 <!-- kb:generated:end -->

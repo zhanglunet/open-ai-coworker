@@ -103,6 +103,7 @@
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
 - `tests/test_practices.py`：`ParseTest`, `StoreTest`, `ApprovalTest`, `EndToEndTest`
+- `tests/test_private_cases.py`：`ScriptTest`
 - `tests/test_private_chat.py`：`PolicyTest`, `EndToEndTest`
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
