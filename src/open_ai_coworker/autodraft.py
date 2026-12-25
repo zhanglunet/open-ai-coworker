@@ -2,6 +2,7 @@
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
 定时任务、巡检）送审，批准后才发。起草失败时群里不发任何内容。
+私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .drafts import AUTO_REPLY, PENDING, SENDABLE, DraftQueue
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
+from .private_chat import PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .usage import ALERT_FULL, RateLimited, UsageLog
@@ -60,6 +62,10 @@ def is_scheduled(job: dict) -> bool:
     return bool(job.get("schedule_id"))
 
 
+def is_private(job: dict) -> bool:
+    return bool(job.get("private_to"))
+
+
 class JobQueue:
     def __init__(self, path: str | Path, clock: Callable[[], float] = time.time):
         self.path = Path(path)
@@ -76,12 +82,16 @@ class JobQueue:
     def list(self) -> list[dict]:
         return self._load()
 
-    def add(self, message: InboundMessage, question: str) -> bool:
-        """排入一条任务；同一条消息已有任务时返回 False。"""
+    def add(self, message: InboundMessage, question: str, private_to: str = "") -> bool:
+        """排入一条任务；同一条消息已有任务时返回 False。
+
+        private_to 是私聊提问人的名册人员 ID，群里的提问不填。
+        """
         now = self._clock()
         # 平台可能延迟推送，按消息本身的时间判断是否过时
         asked_at = min(message.created_at or now, now)
-        return self._add(message.message_id, message.chat_id, question, asked_at)
+        extra = {"private_to": private_to} if private_to else {}
+        return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
 
     def add_scheduled(self, task: dict, due: float) -> bool:
         """排入一次定时运行；同一任务当天已排过时返回 False。"""
@@ -184,6 +194,7 @@ class AutoDrafter:
     到点的任务排入队列并返回要告诉上级的话。usage 给定时检查用量预警。
     groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
     存下的草稿前调用，任务已不该继续时抛 ValueError。
+    private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     """
 
     def __init__(
@@ -202,6 +213,7 @@ class AutoDrafter:
         check: Callable[[dict], None] = lambda job: None,
         patrol: Callable[[dict], tuple[str, list[str]]] | None = None,
         send: Callable[[str], object] | None = None,
+        private: PrivateChat | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -217,6 +229,7 @@ class AutoDrafter:
         self._check = check
         self._patrol = patrol
         self._send = send
+        self._private = private
         self._collect_error = ""
         self._failures = 0
         self.busy = threading.Lock()  # 处理任务期间占用，见 learning
@@ -246,6 +259,7 @@ class AutoDrafter:
                     if not recovered:
                         for job in self.queue.recover():
                             self._report_scheduled(job, job["status"], job["reason"])
+                            self._report_private(job, job["status"])
                         recovered = True
                     self._collect_due()
                     job = self.queue.claim(self._wanted)
@@ -259,6 +273,8 @@ class AutoDrafter:
 
     def _wanted(self, job: dict) -> bool:
         """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
+        if is_private(job):
+            return self._questions and self._private is not None
         if self._groups and job["group_id"] not in self._groups:
             return False
         return self._collect is not None if is_scheduled(job) else self._questions
@@ -280,7 +296,7 @@ class AutoDrafter:
             self._alert(note)
 
     def process(self, job: dict) -> None:
-        draft_id, direct = "", False
+        draft_id, direct, error = "", False, None
         try:
             draft = self._draft(job)
             if draft is None:
@@ -290,7 +306,7 @@ class AutoDrafter:
                 direct = self._release(job, draft)
                 if direct:
                     self._send(draft_id)
-                    print(f"[auto] 草稿 [{draft_id}] 已直接回复到群里")
+                    print(f"[auto] 草稿 [{draft_id}] 已直接回复")
                 else:
                     names = self._send_for_approval(draft)
                     print(f"[auto] 草稿 [{draft_id}] 已生成"
@@ -300,16 +316,17 @@ class AutoDrafter:
             if is_scheduled(job):  # 没有人会重新问一次，所以等等再试，直到过时
                 self.queue.postpone(job["message_id"], RATE_LIMIT_WAIT_SECONDS)
                 return
-            status, reason = SKIPPED, str(exc)
+            status, reason, error = SKIPPED, str(exc), exc
         except ValueError as exc:  # 未授权、超限、过时等，属正常跳过
-            status, reason = SKIPPED, str(exc)
+            status, reason, error = SKIPPED, str(exc), exc
         except ModelError as exc:
             status, reason = FAILED, str(exc)
         except Exception as exc:
             status, reason = FAILED, f"{type(exc).__name__}: {exc}"
         if draft_id and status != DONE:
             status = FAILED
-            reason = (f"直接回复没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
+            reason = (f"私聊回复没有发出：{reason}" if is_private(job) else
+                      f"直接回复没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
                       if direct else
                       f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}")
         self.queue.finish(job["message_id"], status, reason, draft_id)
@@ -323,6 +340,7 @@ class AutoDrafter:
             self._report_scheduled(job, status, reason)
         else:
             self._track(status)
+        self._report_private(job, status, error)
         self._check_usage()
 
     def _draft(self, job: dict) -> dict | None:
@@ -337,6 +355,8 @@ class AutoDrafter:
                 f"草稿 [{existing['id']}] 保留但不再自动{'发送' if unsent else '送审'}" if existing else "不再起草"))
         self._check(job)
         if existing is not None:  # 上次存完草稿后中断
+            if is_private(job):
+                self._private.recheck(existing)
             return existing
         # 生成前读取：生成期间才标为外部群的，草稿不带标记，之后批准会被拒绝
         external = job["group_id"] in self.coworker.load().profile.external_groups
@@ -346,11 +366,14 @@ class AutoDrafter:
             content, about = self._patrol(job)
             if not content:
                 return None
+        elif is_private(job):
+            content, practice = self._private.generate(job)
         else:
             content, practice = self._generate(job)
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
-            decision = authorize_group_action(onboarding, job["group_id"], DRAFT_REPLY_SCOPE)
+            decision = (self._private.authorize(onboarding, job["private_to"]) if is_private(job)
+                        else authorize_group_action(onboarding, job["group_id"], DRAFT_REPLY_SCOPE))
             if not decision.allowed:
                 raise ValueError(decision.reason)
             if is_scheduled(job):
@@ -381,7 +404,11 @@ class AutoDrafter:
             return False
         with self.coworker.locked():  # 生成期间授权可能被收回，收回了就送审
             onboarding = self.coworker.load()
-            if not authorize_auto_reply(onboarding, draft).allowed:
+            if is_private(job):
+                decision = self._private.authorize_reply(onboarding, draft)
+                if not decision.allowed:  # 私聊从不送审，直接作罢
+                    raise ValueError(decision.reason)
+            elif not authorize_auto_reply(onboarding, draft).allowed:
                 return False
             self.drafts.approve_auto(
                 draft["id"], f"supervisor={onboarding.profile.supervisor}")
@@ -406,6 +433,11 @@ class AutoDrafter:
         """定时任务没有提问人会发现它没跑，所以每次没成都告诉上级。"""
         if is_scheduled(job) and status != DONE:
             self._alert(f"定时任务{self._run_name(job)} 这次没有完成：{reason}")
+
+    def _report_private(self, job: dict, status: str, error: Exception | None = None) -> None:
+        """私聊里只有提问人在等，没答成就告诉本人。"""
+        if is_private(job) and status != DONE and self._private is not None:
+            self._private.report_failure(job, error)
 
     def _check_usage(self) -> None:
         """每日用量到预警线、到上限时各通知一次；没送达则下个任务后再试。"""

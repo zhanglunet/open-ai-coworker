@@ -23,7 +23,7 @@ SENDABLE = "sendable"
 REJECTED = "rejected"
 SENT = "sent"
 
-AUTO_REPLY = "auto_reply"  # decided_by 取此值：按群授权放行，没有人逐条看过
+AUTO_REPLY = "auto_reply"  # decided_by 取此值：按档案授权放行，没有人逐条看过
 
 
 class DraftQueue:
@@ -55,6 +55,7 @@ class DraftQueue:
         reply_to: str = "", question: str = "", run_id: str = "", schedule: str = "",
         external: bool = False, about: Collection[str] = (),
         practice_ids: Collection[str] = (), practice_note: str = "",
+        private_to: str = "", source_groups: Collection[str] = (),
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -65,6 +66,8 @@ class DraftQueue:
         至多一份草稿）、schedule（任务名称和触发时间），question 为任务要求。
         about 是巡检提醒所提到的消息 ID，用来避免重复提醒。
         practice_ids 是起草时参考的做法版本，practice_note 是给审批人看的说明。
+        private_to 是私聊提问人的名册人员 ID，此时 group_id 是私聊会话的 ID；
+        source_groups 是起草时可以用到内容的群。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
         （见 permissions.check_external_mark）。
         """
@@ -94,6 +97,8 @@ class DraftQueue:
             "about": list(about),
             "practice_ids": list(practice_ids),
             "practice_note": practice_note,
+            "private_to": private_to,
+            "source_groups": list(source_groups),
         }
         with file_lock(self.path):
             drafts = self._load()
@@ -103,7 +108,9 @@ class DraftQueue:
             self._save(drafts)
         if self.audit is not None:
             detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "") + (
-                " external=1" if external else "")
+                " external=1" if external else "") + (
+                f" private_to={private_to} source_groups={','.join(source_groups) or '-'}"
+                if private_to else "")
             self.audit.append(created_by, "draft.add", draft["id"], detail,
                               via="auto" if reply_to or run_id else "cli")
         return draft
@@ -138,7 +145,8 @@ class DraftQueue:
         return self._decide(draft_id, actor, SENDABLE, "draft.approve", identity)
 
     def approve_auto(self, draft_id: str, detail: str) -> dict:
-        """按档案的群授权放行。调用方须先通过 permissions.authorize_auto_reply。
+        """按档案的授权放行。调用方须先通过 permissions.authorize_auto_reply
+        （私聊为 authorize_private_reply）。
 
         裁决人记为 AUTO_REPLY 而不是某个人，以免看上去像有人看过这一条。
         """

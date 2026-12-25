@@ -43,7 +43,7 @@ class CoworkerProfile:
     department_approver: 部门审批人；默认不能与直属上级是同一人，
         须 allow_same_approver 显式放开。
     draft_approvers: 除直属上级外可批准草稿的人。
-    approver_ids: 审批人姓名 -> 名册人员 ID，启用飞书认证时固定。
+    approver_ids: 审批人和可私聊提问的人：姓名 -> 名册人员 ID，启用飞书认证时固定。
     model_host / model_name: 允许调用的模型服务主机名和模型名。
     model_groups: 允许把消息发给该模型的群；白名单只表示可以读。
         含敏感群时须 allow_sensitive_model 显式放开。
@@ -53,6 +53,8 @@ class CoworkerProfile:
         model_groups 里；敏感群和有外部人员的群不能加入。
     auto_learn: 自动读取所在的内部群来了解团队（见 learning）。被拉进的新内部群会
         自动加入 group_allowlist 和 model_groups，不加入 auto_reply_groups。
+    private_chat_users: 可以私聊提问的人的姓名，直接回复、不逐条审批（见 private_chat）。
+        启用飞书认证时与审批人一起固定人员 ID。
     """
 
     name: str
@@ -74,6 +76,7 @@ class CoworkerProfile:
     patrol_groups: list[str] = field(default_factory=list)
     auto_reply_groups: list[str] = field(default_factory=list)
     auto_learn: bool = False
+    private_chat_users: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -131,6 +134,9 @@ class CoworkerProfile:
 
         if self.auto_learn and not self.model_host:
             raise ValueError("自动了解团队须写明模型主机名和模型名")
+        self.private_chat_users = _clean_list(self.private_chat_users, "private_chat_users")
+        if self.private_chat_users and not self.model_host:
+            raise ValueError("私聊问答须写明模型主机名和模型名")
 
     @property
     def sensitive_model_groups(self) -> list[str]:
@@ -157,6 +163,7 @@ class CoworkerProfile:
             "patrol_groups": list(self.patrol_groups),
             "auto_reply_groups": list(self.auto_reply_groups),
             "auto_learn": self.auto_learn,
+            "private_chat_users": list(self.private_chat_users),
         }
 
     @classmethod
@@ -183,4 +190,5 @@ class CoworkerProfile:
             patrol_groups=data.get("patrol_groups", []),
             auto_reply_groups=data.get("auto_reply_groups", []),
             auto_learn=data.get("auto_learn", False),
+            private_chat_users=data.get("private_chat_users", []),
         )

@@ -71,6 +71,7 @@ from .permissions import (
 from .practices import ACTIVE as PRACTICE_ACTIVE
 from .practices import PENDING as PRACTICE_PENDING
 from .practices import PracticeStore, parse_practice
+from .private_chat import PrivateChat, private_question
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals, name_mentions, parse_remember
@@ -196,6 +197,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             patrol_groups=_split(args.patrol_groups),
             auto_reply_groups=_split(args.auto_reply_groups),
             auto_learn=args.auto_learn,
+            private_chat_users=_split(args.private_chat),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -213,7 +215,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"external_groups={','.join(profile.external_groups) or '-'} "
                        f"patrol_groups={','.join(profile.patrol_groups) or '-'} "
                        f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'} "
-                       f"auto_learn={profile.auto_learn}")
+                       f"auto_learn={profile.auto_learn} "
+                       f"private_chat_users={','.join(profile.private_chat_users) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -222,6 +225,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后在群 {'、'.join(profile.auto_reply_groups)} 里被 @ 提问会直接回复，不逐条审批")
     if profile.auto_learn:
         print("注意：入职后会自动读取所在的内部群来了解团队，包括以后被拉进的新群")
+    if profile.private_chat_users:
+        print(f"注意：入职后 {'、'.join(profile.private_chat_users)} 可以私聊提问，直接回复，不逐条审批")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -263,7 +268,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群和自动了解团队。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队和可私聊提问的人。"""
     changes = {
         "supervisor": args.supervisor, "department": args.department,
         "department_approver": args.department_approver,
@@ -271,6 +276,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "auto_reply_groups": (
             None if args.auto_reply_groups is None else _split(args.auto_reply_groups)),
         "auto_learn": None if args.auto_learn is None else args.auto_learn == "on",
+        "private_chat_users": None if args.private_chat is None else _split(args.private_chat),
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -293,6 +299,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("其他可批准草稿的人", "、".join(old.draft_approvers), "、".join(new.draft_approvers)),
         ("直接回复的群", "、".join(old.auto_reply_groups), "、".join(new.auto_reply_groups)),
         ("自动了解团队", *("开" if p.auto_learn else "关" for p in (old, new))),
+        ("可私聊提问的人", "、".join(old.private_chat_users), "、".join(new.private_chat_users)),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -319,9 +326,9 @@ def _resend_pending(store: Store, actor: str) -> int:
     if not onboarding.is_active:
         print(f"同事当前状态 {onboarding.status}，入职审批通过后再补发", file=sys.stderr)
         return 1
-    # 任务网的草稿不发到群里，走 tasknet submit-approved
+    # 任务网的草稿不发到群里，走 tasknet submit-approved；私聊的从不送审
     drafts = [d for d in store.drafts.list(status=DRAFT_PENDING)
-              if not (d.get("reply_to") or "").startswith("task:")]
+              if not d.get("private_to") and not (d.get("reply_to") or "").startswith("task:")]
     recent = [d for d in drafts if time.time() - datetime.fromisoformat(
         d["created_at"]).timestamp() < RESEND_MAX_AGE_SECONDS]
     items = [(f"草稿 [{d['id']}]", store.approvals.create_draft, (d["id"],)) for d in recent]
@@ -625,6 +632,7 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
                   f"by={draft['created_by']} "
                   f"{'（会 @ 人）' if draft.get('allow_mentions') else ''}"
                   f"{'（外部群）' if draft.get('external') else ''}"
+                  f"{'（私聊）' if draft.get('private_to') else ''}"
                   f"{'（直接回复）' if draft.get('decided_by') == AUTO_REPLY else ''}"
                   f"{draft['content']}")
         return 0
@@ -973,7 +981,8 @@ def _alert(store: Store, notify, text: str) -> bool:
 
 def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
-    questions: bool, schedule: bool, only: list[str], bot_id: Callable[[], str] = str,
+    questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
+    bot_id: Callable[[], str] = str,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -1015,8 +1024,11 @@ def _auto_drafter(
 
     def send(draft_id: str) -> None:
         # 发送前再查一次授权，放行之后被停用或收回授权的不发
-        send_draft(store.drafts, draft_id, adapter,
-                   authorize=lambda d: authorize_auto_reply(store.load_onboarding(), d),
+        def authorize(draft: dict) -> Decision:
+            check = private.authorize_reply if draft.get("private_to") else authorize_auto_reply
+            return check(store.load_onboarding(), draft)
+
+        send_draft(store.drafts, draft_id, adapter, authorize=authorize,
                    actor=AUTO_REPLY, via="auto")
 
     queue = JobQueue(store.dir / "jobs.json")
@@ -1030,7 +1042,7 @@ def _auto_drafter(
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
         lambda text: _alert(store, notify, text), questions, collect if schedule else None, usage, only, check, patrol,
-        send,
+        send, private,
     )
 
 
@@ -1160,6 +1172,17 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 asked.append((person, ""))
         return True
 
+    def ask_privately(message) -> bool:
+        """档案点名的人私聊提问，排队回答。其他人不回应，也不留记录。"""
+        question = private_question(message) if private is not None else ""
+        person = private.asker(message.sender_id) if question else None
+        if person is None:
+            return False
+        if drafter.queue.add(message, question, person["id"]):
+            print(f"[private] 收到私聊提问 {message.message_id}")
+            drafter.wake()
+        return True
+
     def answer_requirements(asked: list) -> None:
         for person, text in asked:
             if not text:
@@ -1193,7 +1216,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
             return False
 
-    drafter, learner, bot_id, schedules = None, None, "", []
+    drafter, learner, private, bot_id, schedules = None, None, None, "", []
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1202,8 +1225,13 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return 1
     if args.auto_draft or args.schedule:
         try:
+            if args.auto_draft:
+                private = PrivateChat(
+                    store.coworker, store.people, store.drafts, store.memory, store.learned,
+                    store.requirements, UsageLog.from_env(store.dir / "usage.jsonl"), adapter,
+                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
-                store, adapter, inbox, notify, args.auto_draft, args.schedule, only,
+                store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
                 lambda: bot_id)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
@@ -1288,7 +1316,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
-                return False
+                return ask_privately(message)
             pending.append((message.sender_id, check))
             print("[people] 收到一个绑定请求，待核对（people list）")
             return True
@@ -1411,6 +1439,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
               f"会发给 {profile.model_host}（{profile.model_name}）")
         print(f"直接回复的群：{'、'.join(profile.auto_reply_groups) or '（无）'}；"
               "其余群的回复逐条送审，批准后才发出")
+        if profile.private_chat_users:
+            print(f"可以私聊提问的人：{'、'.join(profile.private_chat_users)}"
+                  "（直接回复，只用提问人也在的内部群的内容）")
     if args.auto_draft and profile.auto_learn:
         print("自动了解团队已启用：每小时读取所在的内部群（learned list 查看整理出的内容）")
     if profile.external_groups:
@@ -1478,6 +1509,8 @@ def build_parser() -> argparse.ArgumentParser:
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--auto-learn", action="store_true",
                         help="自动读取所在的内部群来了解团队，包括以后被拉进的新群")
+    p_init.add_argument("--private-chat", default="",
+                        help="可以私聊提问的人的姓名，逗号分隔；直接回复，不逐条审批")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1493,7 +1526,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -1507,6 +1540,9 @@ def build_parser() -> argparse.ArgumentParser:
                                  "填空字符串则全部改回逐条审批")
     p_handover.add_argument("--auto-learn", choices=["on", "off"], default=None,
                             help="是否自动读取所在的内部群来了解团队，包括以后被拉进的新群")
+    p_handover.add_argument("--private-chat", default=None,
+                            help="可以私聊提问的人的姓名，逗号分隔，整份替换；填空字符串则全部收回；"
+                                 "不填则沿用，但换上级时去掉原上级")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
