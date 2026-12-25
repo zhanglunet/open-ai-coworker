@@ -245,6 +245,13 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             f"允许巡检的群（每次最多把最近 {PATROL_LOOKBACK_DAYS} 天的 {PATROL_MAX_MESSAGES} 条"
             f"消息发给模型）：{joined(profile.patrol_groups)}"
         )
+    if profile.auto_reply_groups:
+        lines.append(
+            "注意：这些群里 @ 它提问，由 AI 直接回复，发出前没有人检查；请确认群里没有外部人员："
+            f"{joined(profile.auto_reply_groups)}"
+        )
+    elif profile.model_groups:
+        lines.append("所有回复都要逐条批准后才发出")
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

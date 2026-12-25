@@ -1,4 +1,4 @@
-"""回复草稿队列：AI 只起草，人工 approve 后才标记 sendable。
+"""回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
 
 发送必须过草稿门 send_draft()：只发 sendable 草稿（pending /
 rejected / 已 sent 一律拒绝，防重复发），且发送时须通过授权检查，
@@ -22,6 +22,8 @@ PENDING = "pending"
 SENDABLE = "sendable"
 REJECTED = "rejected"
 SENT = "sent"
+
+AUTO_REPLY = "auto_reply"  # decided_by 取此值：按群授权放行，没有人逐条看过
 
 
 class DraftQueue:
@@ -107,7 +109,8 @@ class DraftQueue:
         return draft
 
     def _decide(
-        self, draft_id: str, actor: str, status: str, action: str, identity: dict
+        self, draft_id: str, actor: str, status: str, action: str, identity: dict,
+        detail: str = "",
     ) -> dict:
         if not actor.strip():
             raise ValueError("裁决人不能为空")
@@ -123,7 +126,8 @@ class DraftQueue:
             draft["decided_at"] = utc_now_iso()
             self._save(drafts)
         if self.audit is not None:
-            self.audit.append(actor, action, draft_id, f"group={draft['group_id']}", **identity)
+            self.audit.append(actor, action, draft_id,
+                              f"group={draft['group_id']} {detail}".strip(), **identity)
         return draft
 
     def approve(self, draft_id: str, actor: str, **identity) -> dict:
@@ -132,6 +136,14 @@ class DraftQueue:
         identity 原样写入审计（via / auth / actor_id 等），下同。
         """
         return self._decide(draft_id, actor, SENDABLE, "draft.approve", identity)
+
+    def approve_auto(self, draft_id: str, detail: str) -> dict:
+        """按档案的群授权放行。调用方须先通过 permissions.authorize_auto_reply。
+
+        裁决人记为 AUTO_REPLY 而不是某个人，以免看上去像有人看过这一条。
+        """
+        return self._decide(draft_id, AUTO_REPLY, SENDABLE, "draft.auto_approve",
+                            {"via": "auto"}, detail)
 
     def reject(self, draft_id: str, actor: str, **identity) -> dict:
         return self._decide(draft_id, actor, REJECTED, "draft.reject", identity)

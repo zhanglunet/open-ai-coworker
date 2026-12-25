@@ -63,7 +63,7 @@ REQUIREMENTS: list[dict] = [
             "src/open_ai_coworker/profile.py",
         ],
         "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py", "tests/test_external_groups.py"],
-        "manual": "需求出处：PRD 第一期范围第 2 条。群白名单、敏感群与外部群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。收消息/起草/发送统一走 authorize_group_action（在职+scope+白名单）。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。",
+        "manual": "需求出处：PRD 第一期范围第 2 条。群白名单、敏感群与外部群记忆隔离、写操作默认人工审批（write:auto 免审批）、未声明 scope 拒绝。回答提问可按群授权免逐条审批（authorize_auto_reply）。收消息/起草/发送统一走 authorize_group_action（在职+scope+白名单）。L1/L2 分级与任务网的对应见 tasknet-agentnet 页。",
     },
     {
         "id": "memory",
@@ -105,7 +105,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_governance.py",
             "tests/test_open_ai_coworker.py",
         ],
-        "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）；serve-ws 用官方 SDK 的长连接收事件（feishu_ws，可选依赖 requirements-ws.txt，版本固定），与 webhook 共用处理流程。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。",
+        "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批（例外：档案 auto_reply_groups 里的群回答提问时按授权放行，decided_by 记 auto_reply），send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）；serve-ws 用官方 SDK 的长连接收事件（feishu_ws，可选依赖 requirements-ws.txt，版本固定），与 webhook 共用处理流程。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。",
     },
     {
         "id": "model",
@@ -140,6 +140,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_mentions.py",
             "tests/test_drafting.py",
             "tests/test_autodraft.py",
+            "tests/test_auto_reply.py",
             "tests/test_schedules.py",
             "tests/test_requirements.py",
             "tests/test_typical_cases.py",
@@ -148,7 +149,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_practice_drafting.py",
             "tests/test_practice_cases.py",
         ],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。做法（practices，群里教、上级批准）随起草发给模型，由模型自选或按「名称」点名，草稿的 practice_ids / practice_note 记下参考了哪版，改指令前后用 scripts/try_practices.py 试；外部群和巡检不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；auto_reply_groups 里的群不送审、直接回复，判定在 permissions.authorize_auto_reply；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。做法（practices，群里教、上级批准）随起草发给模型，由模型自选或按「名称」点名，草稿的 practice_ids / practice_note 记下参考了哪版，改指令前后用 scripts/try_practices.py 试；外部群和巡检不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
     },
     {
         "id": "im-wechat",

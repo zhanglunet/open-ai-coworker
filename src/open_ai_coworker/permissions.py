@@ -3,6 +3,7 @@
 默认策略：不在白名单的群不可读；敏感群的记忆不跨群使用；
 外部群只使用该群自己的记忆，连未标注来源群的通用记忆也不用；
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
+被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批。
 """
 from __future__ import annotations
 
@@ -104,6 +105,25 @@ def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:
     """能否批准或发送这条草稿。"""
     decision = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)
     return check_external_mark(onboarding.profile, draft) if decision.allowed else decision
+
+
+def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:
+    """能否不经逐条审批就发送：只限在获授权的群里，由 AI 同事自己起草、回复群成员提问的草稿。
+
+    定时任务、巡检和任务网的草稿，以及会 @ 人的草稿，一律逐条审批。
+    """
+    decision = authorize_draft(onboarding, draft)
+    if not decision.allowed:
+        return decision
+    profile = onboarding.profile
+    if draft["group_id"] not in profile.auto_reply_groups:
+        return Decision(False, f"档案未授权在群 {draft['group_id']} 直接回复")
+    source = draft.get("reply_to") or ""
+    if not source or source.startswith("task:") or draft.get("run_id"):
+        return Decision(False, "只有回复群成员提问才能免逐条审批")
+    if draft["created_by"] != profile.name or draft.get("allow_mentions"):
+        return Decision(False, "人工录入或会 @ 人的草稿须逐条审批")
+    return Decision(True, "档案已授权在该群直接回复")
 
 
 def authorize_model_use(
