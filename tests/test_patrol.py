@@ -95,11 +95,11 @@ class PatrolCase(TempDirCase, FakeServerCase):
                 sender_type=kwargs.pop("sender_type", "user"), created_at=sent, **kwargs))
         return f"om_{self.count}"
 
-    def run_patrol(self, *responses, answered=()):
+    def run_patrol(self, *responses, answered=(), reminded=()):
         url, self.calls = self.serve(*responses)
         return patrol.run_patrol(
             lambda: self.onboarding, "g1", ModelClient(url, "m"), self.inbox, self.usage,
-            answered=answered, now=NOW)
+            answered=answered, reminded=reminded, now=NOW)
 
     def sent(self):
         system, user = json.loads(self.calls[0][2])["messages"]
@@ -193,6 +193,13 @@ class CheckTest(PatrolCase):
         asked = self.say(QUESTION, DAY)
         self.assertEqual(self.kept((1,), answered={asked}), [])
 
+    def test_never_reminds_twice(self):
+        first, second = self.say(QUESTION, 2 * DAY), self.say("谁有账号？", DAY)
+        self.assertEqual(self.kept((1,), (2,), reminded={first}), [second])
+        system, items = self.sent()
+        self.assertEqual([item.get("已提醒") for item in items], [True, None])
+        self.assertIn("已提醒", system)
+
     def test_promise_day_must_be_over(self):
         late = self.say("周三前给初稿", 2 * DAY)
         self.say("今天给初稿", 2 * DAY)
@@ -223,6 +230,7 @@ class CheckTest(PatrolCase):
                      '[{"编号": 1, "类型": []}]', "[" * 1900):
             with self.subTest(text=text[:40]), self.assertRaisesRegex(ModelError, "清单"):
                 self.run_patrol(reply(text))
+        self.assertEqual(self.usage.today()["succeeded"], 0)  # 用量里也不能算成功
 
     def test_code_fence_is_accepted(self):
         asked = self.say(QUESTION, DAY)

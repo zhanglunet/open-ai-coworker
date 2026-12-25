@@ -139,7 +139,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_patrol.py",
             "tests/test_patrol_cases.py",
         ],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，目前只有 patrol try 手动试跑）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
     },
     {
         "id": "im-wechat",

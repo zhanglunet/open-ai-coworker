@@ -115,7 +115,10 @@ def _draft_lines(draft: dict) -> list[str]:
     lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
-    if draft.get("run_id"):
+    if draft.get("about"):
+        lines += [f"定时巡检：{draft['schedule']}",
+                  "以下引用群成员的原话，由 AI 挑选。批准前请先确认事情还没有处理："]
+    elif draft.get("run_id"):
         lines += [f"定时任务：{draft['schedule']}", f"任务要求：{draft['question']}",
                   "以下为 AI 生成的内容："]
     lines.append(draft["content"])

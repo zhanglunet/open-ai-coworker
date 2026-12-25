@@ -35,7 +35,7 @@
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - `InvalidTransition`, `Onboarding`
 - `src/open_ai_coworker/patrol.py` — 群内巡检：找出没人回答的问题和到期未办的承诺，拼成一条提醒（方案见 docs/MODEL-DESIGN.md）。
-  - `Finding`, `PatrolResult`, `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, now)`, `reminder(findings, now)`
+  - `Finding`, `PatrolResult`, `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, scheduled)`, `reminder(findings, now)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
@@ -48,7 +48,7 @@
   - `RequirementStore`, `parse_command(text)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - `_NoRedirect`, `build_opener(use_proxy)`
-- `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，仍须人工批准后才发送。
+- `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - `ScheduleStore`, `parse_time(text)`, `parse_days(text)`, `describe(task)`, `due_times(task, after, until)`, `next_time(task, now)`, `run_id(task, due)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - `file_lock(path, suffix)`, `write_json(path, data)`
@@ -91,7 +91,7 @@
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
-- `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`
+- `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`

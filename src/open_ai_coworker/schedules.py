@@ -1,4 +1,5 @@
-"""定时任务：到点让模型按固定要求起草一条群消息，仍须人工批准后才发送。
+"""定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
+两种都仍须人工批准后才发送。
 
 任务存 schedules.json，到点后排入自动起草队列（见 autodraft）。时间按
 服务器本地时区，每个任务每天至多一次。
@@ -118,10 +119,13 @@ class ScheduleStore:
 
     def add(
         self, name: str, group_id: str, at: str, days: str, prompt: str, actor: str,
+        patrol: bool = False,
     ) -> dict:
-        """新建任务。从现在起算，今天已过的时刻不补跑。"""
+        """新建任务。从现在起算，今天已过的时刻不补跑。patrol 为真是巡检，没有任务要求。"""
         name, prompt = " ".join(name.split()), prompt.strip()
-        if not name or not prompt or not actor.strip():
+        if patrol and prompt:
+            raise ValueError("巡检不接受任务要求")
+        if not name or not (prompt or patrol) or not actor.strip():
             raise ValueError("名称、任务要求与操作人不能为空")
         if len(name) > MAX_NAME_CHARS:
             raise ValueError(f"名称超过 {MAX_NAME_CHARS} 字")
@@ -134,6 +138,7 @@ class ScheduleStore:
             "time": parse_time(at),
             "days": parse_days(days),
             "prompt": prompt,
+            "patrol": patrol,
             "enabled": True,
             "created_by": actor,
             "created_at": utc_now_iso(),
@@ -141,7 +146,7 @@ class ScheduleStore:
         }
         with file_lock(self.path):
             write_json(self.path, [*self._load(), task])
-        self._record(actor, "schedule.add", task, describe(task))
+        self._record(actor, "schedule.add", task, describe(task) + (" 巡检" if patrol else ""))
         return task
 
     def set_enabled(self, task_id: str, enabled: bool, actor: str) -> dict:

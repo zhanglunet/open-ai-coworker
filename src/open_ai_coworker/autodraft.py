@@ -86,7 +86,7 @@ class JobQueue:
         """排入一次定时运行；同一任务当天已排过时返回 False。"""
         return self._add(
             run_id(task, due), task["group_id"], task["prompt"], due,
-            schedule_id=task["id"], schedule=task["name"],
+            schedule_id=task["id"], schedule=task["name"], patrol=task.get("patrol", False),
         )
 
     def _add(
@@ -175,7 +175,8 @@ class JobQueue:
 class AutoDrafter:
     """后台线程：一次只处理一条任务。
 
-    generate(job) 返回回复文字；deliver(draft_id, actor) 送审并返回
+    generate(job) 返回回复文字；patrol(job) 做一次巡检，返回提醒文字和所提到的
+    消息 ID，没有发现则文字为空，此时不建草稿、不通知任何人。deliver(draft_id, actor) 送审并返回
     审批人姓名；alert(text) 私聊通知直属上级，返回是否送达。
 
     questions 为真才处理被 @ 的问题；collect 给定时才处理定时任务，它把
@@ -198,6 +199,7 @@ class AutoDrafter:
         usage: UsageLog | None = None,
         groups: Collection[str] = (),
         check: Callable[[dict], None] = lambda job: None,
+        patrol: Callable[[dict], tuple[str, list[str]]] | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -211,6 +213,7 @@ class AutoDrafter:
         self._usage = usage
         self._groups = groups
         self._check = check
+        self._patrol = patrol
         self._collect_error = ""
         self._failures = 0
         self._wake = threading.Event()
@@ -275,10 +278,14 @@ class AutoDrafter:
         draft_id = ""
         try:
             draft = self._draft(job)
-            draft_id = draft["id"]
-            names = self._send_for_approval(draft)
-            status, reason = DONE, ""
-            print(f"[auto] 草稿 [{draft_id}] 已生成" + (f"，审批卡片已发给 {names}" if names else ""))
+            if draft is None:
+                status, reason = DONE, "没有发现需要提醒的事"
+            else:
+                draft_id = draft["id"]
+                names = self._send_for_approval(draft)
+                status, reason = DONE, ""
+                print(f"[auto] 草稿 [{draft_id}] 已生成"
+                      + (f"，审批卡片已发给 {names}" if names else ""))
         except RateLimited as exc:
             if is_scheduled(job):  # 没有人会重新问一次，所以等等再试，直到过时
                 self.queue.postpone(job["message_id"], RATE_LIMIT_WAIT_SECONDS)
@@ -306,7 +313,8 @@ class AutoDrafter:
             self._track(status)
         self._check_usage()
 
-    def _draft(self, job: dict) -> dict:
+    def _draft(self, job: dict) -> dict | None:
+        """为任务建草稿；巡检没有发现时返回 None。"""
         existing = self.drafts.find_reply(job["message_id"])
         if existing is not None and existing["status"] != PENDING:
             return existing  # 中断前已送审并有结论
@@ -318,7 +326,13 @@ class AutoDrafter:
             return existing
         # 生成前读取：生成期间才标为外部群的，草稿不带标记，之后批准会被拒绝
         external = job["group_id"] in self.coworker.load().profile.external_groups
-        content = self._generate(job)
+        about: list[str] = []
+        if job.get("patrol"):
+            content, about = self._patrol(job)
+            if not content:
+                return None
+        else:
+            content = self._generate(job)
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
             decision = authorize_group_action(onboarding, job["group_id"], DRAFT_REPLY_SCOPE)
@@ -330,7 +344,7 @@ class AutoDrafter:
                 source = {"reply_to": job["message_id"]}
             return self.drafts.add(
                 content, job["group_id"], onboarding.profile.name,
-                question=job["question"], external=external, **source,
+                question=job["question"], external=external, about=about, **source,
             )
 
     @staticmethod

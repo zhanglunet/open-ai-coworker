@@ -49,7 +49,7 @@ from .inbox import Inbox
 from .memory import KINDS, MemoryStore
 from .model import ModelClient, ModelError
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
-from .patrol import reminder, run_patrol
+from .patrol import PatrolResult, reminder, run_patrol
 from .people import INVITE_TTL_SECONDS, PeopleStore
 from .permissions import (
     DRAFT_REPLY_SCOPE,
@@ -625,14 +625,16 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
                 print("（没有定时任务）")
             for task in tasks:
                 _print_schedule(task)
-                print(f"  任务要求：{task['prompt']}")
+                print("  群内巡检" if task.get("patrol") else f"  任务要求：{task['prompt']}")
         elif action == "add":
             profile = store.load_onboarding().profile
             if args.group not in profile.model_groups:
                 raise ValueError(f"档案未授权把群 {args.group} 的消息发给模型，"
                                  "见 docs/MODEL-DESIGN.md")
-            task = store.schedules.add(
-                args.name, args.group, args.time, args.days, args.prompt, args.actor)
+            if args.patrol and args.group not in profile.patrol_groups:
+                raise ValueError(f"档案未授权巡检群 {args.group}，见 docs/MODEL-DESIGN.md")
+            task = store.schedules.add(args.name, args.group, args.time, args.days,
+                                       args.prompt or "", args.actor, args.patrol)
             _print_schedule(task)
             if args.group in profile.external_groups:
                 print("注意：该群有外部人员，任务要求里不要写内部信息")
@@ -640,6 +642,8 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
                   "须用 feishu serve-webhook --schedule 运行服务")
         elif action == "try":
             task = store.schedules.get(args.schedule_id)
+            if task.get("patrol"):
+                return _try_patrol(store, task["group_id"], args.actor, scheduled=True)
             return _try_model(store, task["group_id"], task["prompt"], args.actor,
                               UsageLog.from_env(store.dir / "usage.jsonl"), scheduled=True)
         elif action == "remove":
@@ -654,7 +658,22 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _patrol(store: Store, client: ModelClient, inbox: Inbox, usage: UsageLog,
+            group_id: str, now: float, scheduled: bool) -> PatrolResult:
+    """巡检一次。AI 同事回复过的、以前起草过提醒的（不论批没批准）都不再提。"""
+    drafts = store.drafts.list()
+    return run_patrol(
+        store.coworker.load, group_id, client, inbox, usage,
+        answered={d["reply_to"] for d in drafts if d["status"] == DRAFT_SENT and d.get("reply_to")},
+        reminded={message_id for d in drafts for message_id in d.get("about", [])},
+        now=now, scheduled=scheduled)
+
+
 def cmd_patrol(store: Store, args: argparse.Namespace) -> int:
+    return _try_patrol(store, args.group, args.actor)
+
+
+def _try_patrol(store: Store, group_id: str, actor: str, scheduled: bool = False) -> int:
     """巡检一次并打印结果，不建草稿、不发消息。"""
     now, detail = time.time(), "result=error"
     try:
@@ -662,15 +681,13 @@ def cmd_patrol(store: Store, args: argparse.Namespace) -> int:
         if not profile.model_host:
             raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
         client = ModelClient.from_env(profile.model_name)
-        answered = {d["reply_to"] for d in store.drafts.list()
-                    if d["status"] == DRAFT_SENT and d.get("reply_to")}
         try:
-            result = run_patrol(
-                store.load_onboarding, args.group, client, Inbox(store.dir / "inbox.jsonl"),
-                UsageLog.from_env(store.dir / "usage.jsonl"), answered, now)
+            result = _patrol(
+                store, client, Inbox(store.dir / "inbox.jsonl"),
+                UsageLog.from_env(store.dir / "usage.jsonl"), group_id, now, scheduled)
             detail = f"result=ok messages={result.message_count} findings={len(result.findings)}"
         finally:
-            store.audit.append(args.actor, "patrol.try", args.group,
+            store.audit.append(actor, "patrol.try", group_id,
                                f"model={client.host}/{client.model} {detail}")
     except (ValueError, ModelError) as exc:
         print(f"巡检失败：{exc}", file=sys.stderr)
@@ -840,6 +857,16 @@ def _auto_drafter(
             scheduled=is_scheduled(job), requirements=store.requirements,
         ).completion.text
 
+    def patrol(job: dict) -> tuple[str, list[str]]:
+        current = store.coworker.load().profile
+        if not current.model_host:
+            raise ValueError("档案未授权使用模型")
+        now = time.time()
+        findings = _patrol(store, ModelClient.from_env(current.model_name), inbox, usage,
+                           job["group_id"], now, True).findings
+        return (reminder(findings, now) if findings else "",
+                [finding.message_id for finding in findings])
+
     def check(job: dict) -> None:
         if is_scheduled(job) and not any(
             task["enabled"] for task in store.schedules.list() if task["id"] == job["schedule_id"]
@@ -863,7 +890,7 @@ def _auto_drafter(
         queue, store.coworker, store.drafts, store.audit, generate,
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
-        alert, questions, collect if schedule else None, usage, only, check,
+        alert, questions, collect if schedule else None, usage, only, check, patrol,
     )
 
 
@@ -1349,7 +1376,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_sched_add.add_argument("--time", required=True, help="24 小时制，如 09:00")
     p_sched_add.add_argument("--days", default="1-7",
                              help="星期几，如 1-5 或 1,3,5；1 是周一、7 是周日，默认每天")
-    p_sched_add.add_argument("--prompt", required=True, help="任务要求，会原样发给模型")
+    kind = p_sched_add.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--prompt", help="任务要求，会原样发给模型")
+    kind.add_argument("--patrol", action="store_true",
+                      help="群内巡检，没有发现就不起草（该群须在档案里授权巡检）")
     schedule_sub.add_parser("list", help="全部任务和下次触发时间")
     for verb, text in (
         ("try", "现在试写一次：会真的调用模型并计入用量，但不建草稿、不发消息"),
