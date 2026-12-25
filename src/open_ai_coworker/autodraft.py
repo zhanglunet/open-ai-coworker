@@ -175,7 +175,7 @@ class JobQueue:
 class AutoDrafter:
     """后台线程：一次只处理一条任务。
 
-    generate(job) 返回回复文字；patrol(job) 做一次巡检，返回提醒文字和所提到的
+    generate(job) 返回回复文字和要随草稿保存的参考做法（DraftQueue.add 的参数）；patrol(job) 做一次巡检，返回提醒文字和所提到的
     消息 ID，没有发现则文字为空，此时不建草稿、不通知任何人。deliver(draft_id, actor) 送审并返回
     审批人姓名；alert(text) 私聊通知直属上级，返回是否送达。
 
@@ -191,7 +191,7 @@ class AutoDrafter:
         coworker: CoworkerStore,
         drafts: DraftQueue,
         audit: AuditLog,
-        generate: Callable[[dict], str],
+        generate: Callable[[dict], tuple[str, dict]],
         deliver: Callable[[str, str], str],
         alert: Callable[[str], object],
         questions: bool = True,
@@ -327,12 +327,13 @@ class AutoDrafter:
         # 生成前读取：生成期间才标为外部群的，草稿不带标记，之后批准会被拒绝
         external = job["group_id"] in self.coworker.load().profile.external_groups
         about: list[str] = []
+        practice: dict = {}
         if job.get("patrol"):
             content, about = self._patrol(job)
             if not content:
                 return None
         else:
-            content = self._generate(job)
+            content, practice = self._generate(job)
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
             decision = authorize_group_action(onboarding, job["group_id"], DRAFT_REPLY_SCOPE)
@@ -344,7 +345,8 @@ class AutoDrafter:
                 source = {"reply_to": job["message_id"]}
             return self.drafts.add(
                 content, job["group_id"], onboarding.profile.name,
-                question=job["question"], external=external, about=about, **source,
+                question=job["question"], external=external, about=about,
+                **practice, **source,
             )
 
     @staticmethod

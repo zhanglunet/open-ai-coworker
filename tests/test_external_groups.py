@@ -155,7 +155,7 @@ class FlowTest(TempDirCase, FakeServerCase):
 
         def generate(job):
             self.init("--force", *MARKED, *MODEL, "--model-groups", "g-out")
-            return "内部信息"
+            return "内部信息", {}
 
         def deliver(draft_id, actor):
             self.store.approvals.create_draft(draft_id, actor)
