@@ -24,6 +24,8 @@
   - `CardAction`, `FeishuError`, `FeishuConfigError`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
   - `crypto_available()`, `sign(timestamp, nonce, encrypt_key, raw)`, `verify_signature(headers, raw, encrypt_key, now)`, `decrypt(encrypted, encrypt_key)`
+- `src/open_ai_coworker/feishu_ws.py` — 飞书长连接：主动连到飞书接收事件和卡片点击，不需要公网入口。
+  - `LongConnectionError`, `_Bridge`, `LongConnection`, `uses_proxy()`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
@@ -81,6 +83,7 @@
 - `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
 - `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
+- `tests/test_feishu_ws.py`：`LongConnectionAdapterTest`, `ServeWsTest`, `GiveUpTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_handover.py`：`LocalTest`, `CardTest`
 - `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
