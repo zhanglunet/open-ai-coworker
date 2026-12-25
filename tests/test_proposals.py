@@ -159,7 +159,7 @@ class DecideTest(ProposalCase):
         self.assertFalse(self.decide(self.request(self.propose()), open_id="ou_li").decided)
 
 
-class EndToEndTest(FeishuCase):
+class TeachCase(FeishuCase):
     def setUp(self):
         super().setUp()
         inner = feishu.urllib_transport
@@ -200,6 +200,8 @@ class EndToEndTest(FeishuCase):
     def texts(self):
         return [(s[1], s[3]["text"]) for s in self.sent if s[2] == "text"]
 
+
+class EndToEndTest(TeachCase):
     def test_teach_approve_and_notify(self):
         event = self.event("@_user_1 记住 @_user_2 负责发布")
         with self.running_server("--teach") as post:

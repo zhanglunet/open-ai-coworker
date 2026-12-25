@@ -1,10 +1,10 @@
-"""卡片审批：入职两道审批、草稿、群里提出的记忆和工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements 或 proposals → memory
+加锁顺序：approvals → coworker → drafts、requirements、practices 或 proposals → memory
 （见 coworker 模块）。
 """
 from __future__ import annotations
@@ -37,6 +37,8 @@ from .permissions import (
     authorize_draft,
     authorize_group_action,
 )
+from .practices import PENDING as PRACTICE_PENDING
+from .practices import PracticeStore
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
@@ -52,6 +54,7 @@ KIND_SUPERVISOR = "onboard_supervisor"
 KIND_DEPARTMENT = "onboard_department"
 KIND_MEMORY = "memory"
 KIND_REQUIREMENTS = "requirements"
+KIND_PRACTICE = "practice"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
 
@@ -154,6 +157,34 @@ def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
     return lines
 
 
+def _practice_digest(item: dict, current: dict | None) -> str:
+    """含现行版本，理由同 _requirements_digest。"""
+    return _digest([
+        *(item[key] for key in ("id", "group_id", "name", "when", "steps", "proposer_open_id")),
+        current["id"] if current else "",
+    ])
+
+
+def _practice_lines(item: dict, current: dict | None, profile: CoworkerProfile) -> list[str]:
+    group = item["group_id"]
+    lines = [
+        f"提出人：{item['proposer'] or item['proposer_open_id']}",
+        f"来源群：{group}",
+        f"名称：{item['name']}",
+        f"什么时候用：{item['when']}",
+        "步骤（群成员所写）：",
+        item["steps"],
+    ]
+    if current is not None:
+        lines += [f"批准后替换现在的第 {current['version']} 版：",
+                  f"什么时候用：{current['when']}", current["steps"]]
+    lines.append("来自敏感群，只在该群使用" if group in profile.sensitive_groups
+                 else "批准后，其他非敏感的内部群也可使用")
+    later = f"；以后用于起草时会发给模型服务 {profile.model_host}" if profile.model_groups else ""
+    lines.append("目前只保存，还不用于起草" + later)
+    return lines
+
+
 def _requirements_digest(version: dict, current: dict | None) -> str:
     """含现行版本：卡片上对照的旧内容变了，这张卡片就不能再用。"""
     return _digest([version["id"], version["content"], current["id"] if current else ""])
@@ -222,6 +253,7 @@ class Approvals:
         audit: AuditLog,
         proposals: MemoryProposals,
         requirements: RequirementStore,
+        practices: PracticeStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -231,6 +263,7 @@ class Approvals:
         self.audit = audit
         self.proposals = proposals
         self.requirements = requirements
+        self.practices = practices
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -260,6 +293,7 @@ class Approvals:
             KIND_DEPARTMENT: [profile.department_approver],
             KIND_MEMORY: [profile.supervisor],
             KIND_REQUIREMENTS: [profile.supervisor],
+            KIND_PRACTICE: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -310,6 +344,23 @@ class Approvals:
             self._approvers(KIND_MEMORY, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=proposal["proposer_open_id"])
+
+    def create_practice(self, practice_id: str, actor: str) -> Ticket:
+        """为群里教的做法创建请求，只由直属上级审批。可用来重发。"""
+        item = self.practices.get(practice_id)
+        if item["status"] != PRACTICE_PENDING:
+            raise ValueError(f"做法 {practice_id} 已是 {item['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_group_action(onboarding, item["group_id"], READ_GROUP_SCOPE)
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        current = self.practices.current(item)
+        ticket = self._create(
+            KIND_PRACTICE, practice_id, _practice_digest(item, current),
+            _practice_lines(item, current, onboarding.profile),
+            self._approvers(KIND_PRACTICE, onboarding, None), actor,
+        )
+        return replace(ticket, person_open_id=item["proposer_open_id"])
 
     def create_requirements(self, actor: str) -> Ticket:
         """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
@@ -437,7 +488,7 @@ class Approvals:
                 return Outcome("审批请求已过期，请重新发起")
             apply = {
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
-                KIND_REQUIREMENTS: self._apply_requirements,
+                KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -500,6 +551,26 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.proposals.decide(proposal["id"], decision == APPROVE, person["name"], **identity)
         return _proposal_lines(proposal, onboarding.profile)
+
+    def _apply_practice(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        item = self.practices.get(request["target"])
+        current = self.practices.current(item)
+        if (
+            item["status"] != PRACTICE_PENDING
+            or _practice_digest(item, current) != request["digest"]
+        ):
+            raise _Stale("这套做法已有变化，这张卡片已作废，请让管理员重发")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_group_action(onboarding, item["group_id"], READ_GROUP_SCOPE)
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.practices.decide(
+            item["id"], decision == APPROVE, person["name"], onboarding.profile, **identity)
+        return _practice_lines(item, current, onboarding.profile)
 
     def _apply_requirements(
         self, request: dict, decision: str, person: dict, identity: dict

@@ -15,6 +15,7 @@
 | 外部群标记：有外部人员的群只用本群记忆，审批时提醒 | 已实现，未经真实租户验收 |
 | 团队记忆（可纠正、可追溯、可关联到人员和项目） | 已实现 |
 | 在群里教它记东西：@ 它说「记住……」，上级批准后写入 | 已实现，默认关闭，未经真实租户验收 |
+| 在群里教它一套做法（名称、什么时候用、步骤），上级批准，保留旧版本 | 已实现，默认关闭；还不用于起草，未经真实租户验收 |
 | 工作要求：直属上级随时修改它的做事方式，起草时按它来 | 已实现，未经真实模型与飞书租户验收 |
 | 飞书收发消息、审批人绑定飞书账号、卡片审批 | 已实现，未经真实租户验收 |
 | 飞书加密回调 | 已实现，默认不启用，未经真实租户验收 |
@@ -135,7 +136,7 @@ python3 -m open_ai_coworker audit tail
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

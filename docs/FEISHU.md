@@ -248,6 +248,41 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 提议存在数据目录的 `memory_proposals.json`，审计里有 `memory.propose`、
 `memory.approve`、`memory.reject`，不含记忆正文。
 
+### 教它一套做法
+
+某类事情要分几步写时，教一套有名称的做法。同样由 `--teach` 启用，直属上级批准：
+
+```text
+@小同 记住做法：客诉回复
+什么时候用：有人转来客户投诉，问怎么回
+步骤：
+1. 先用一句话复述客户的问题
+2. 材料里没有订单号，就请对方补充
+```
+
+**目前只保存和审批，还不用于起草。**
+
+- 按固定格式识别，不调用模型。缺了哪一项，机器人会私聊回一份可以照抄的模板。
+- 名称最多 20 字，什么时候用 80 字，步骤 600 字。24 小时内最多 20 套待审。
+- 更新：在来源群里用同一名称再教一次。卡片会对照新旧内容；批准前旧版继续有效，
+  批准后旧版仍保留记录。
+- 敏感群里教的只在该群使用；普通群里教的，其他普通群也能用，所以别的普通群不能
+  再用同一名称。
+- 有外部人员的群不能教做法，也不使用别的群教的。
+- 每个群最多能用 10 套。满了就不能再批准新的，须先停用一套。
+
+```bash
+python3 -m open_ai_coworker practice list                 # 启用中和待审批的
+python3 -m open_ai_coworker practice list --group <群ID>   # 该群能用的
+python3 -m open_ai_coworker practice show 客诉回复
+python3 -m open_ai_coworker practice history 客诉回复       # 全部版本
+python3 -m open_ai_coworker practice remove 客诉回复        # 停用，记录保留
+python3 -m open_ai_coworker practice request-approval <做法ID>   # 重发审批卡片
+```
+
+做法存在数据目录的 `practices.json`，审计里有 `practice.propose`、`practice.approve`、
+`practice.reject`、`practice.remove`，只记名称，不含步骤。
+
 ## 11. 上级私聊修改工作要求
 
 `serve-webhook` 运行时，**直属上级**可以私聊机器人（须先完成第 6、7 节的
@@ -306,6 +341,10 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 - [ ] 提出人收到「已提交」和审批结果的私聊；群里没有机器人消息
 - [ ] 批准前 `memory list` 里没有这条，批准后才有；拒绝的不出现
 - [ ] 敏感群里教的内容，`memory list --group <其他群>` 看不到
+- [ ] 分行发「记住做法：……」（纯文本和带编号的富文本各一次），卡片上名称、场景和
+      步骤齐全、不串行；批准后 `practice show` 看到的内容一致
+- [ ] 只发「记住做法：客诉回复」时，提出人私聊收到模板
+- [ ] 同一群再教同名做法，卡片同时显示新旧内容
 
 使用外部群标记（`--external-groups`）时另加：
 
