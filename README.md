@@ -2,9 +2,9 @@
 
 给团队智能体一个**组织身份**：姓名、部门、直属上级、入职审批、独立权限边界、团队记忆、审计留痕。开源、**公网自托管**（部署在你自己的服务器/VPS 上）、零第三方依赖（纯 Python 3.11+ 标准库；仅飞书加密回调需要可选依赖 `cryptography`，飞书长连接需要官方 SDK `lark-oapi`）。
 
-**当前版本：v0.8.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
+**当前版本：v0.9.0（早期试用版）**，变更见 [CHANGELOG.md](CHANGELOG.md)，下载见 [Releases](https://github.com/zhanglunet/open-ai-coworker/releases)，项目网站：<https://open-ai-coworker.zhanglu-net.workers.dev/>。
 
-> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户和真实模型服务上跑通；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
+> **尚未经过真实环境验证**：飞书接入、卡片审批、加密回调和模型起草的代码均已实现，并有单元测试覆盖，但还没有在真实飞书租户上跑通；模型起草只用虚构用例在一个真实模型上试过；任务网领单只用仓库自带的模拟服务端测过。正式使用前，请先按 [真机验收清单](docs/FEISHU.md#真机验收清单未经真实租户验收逐项打勾) 逐项确认。
 
 ## 现在能做什么
 
@@ -57,7 +57,7 @@
 3. **记忆层**（已实现 v1）：团队记忆（rule/skill/fact），带来源与版本；纠正时旧条目标记 superseded 不删除，可追溯可回滚。条目可关联本体稳定编号（about_person/about_project，见 [docs/ontology-pilot.md](docs/ontology-pilot.md)）。
 4. **运行时**（部分实现）：定时起草与群内巡检已实现（见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#定时任务)）；长程任务、催办、沙箱执行未实现。
 5. **连接层**（已实现飞书）：IM 抽象层（`im.IMAdapter`）+ 飞书企业自建应用机器人真接入（发送过草稿门、事件订阅 webhook 收消息；**代码已实现、mock 单测覆盖，未经真实租户验收**，见 [docs/FEISHU.md](docs/FEISHU.md)）。第二期接其他 IM——企业微信智能机器人长连接优先，个人微信只研究不接入（[docs/WECHAT-RESEARCH.md](docs/WECHAT-RESEARCH.md)）；业务系统走 MCP 连接器（后续期）。
-6. **模型与计费**（部分实现）：BYO 模型接入、外发授权（档案写明哪些群可发给哪个模型，随入职审批）、每日与每群限额、用量记录与预警已实现，**未经真实模型验证**，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)；点数额度与部门成本归集未实现。
+6. **模型与计费**（部分实现）：BYO 模型接入、外发授权（档案写明哪些群可发给哪个模型，随入职审批）、每日与每群限额、用量记录与预警已实现，**只用虚构用例在一个真实模型上试过**，见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md)；点数额度与部门成本归集未实现。
 
 草稿队列贯穿各层：AI 只起草回复，人工 approve 后标记 `sendable`，再经 `feishu send-draft` 发出并标记 `sent`（在飞书卡片上批准则自动发送）；未批准的发不出去。例外是[按群授权的直接回复](docs/MODEL-DESIGN.md#直接回复按群授权不逐条审批)：入职审批时批准一次，之后该群里 @ 它的提问由它直接回答；敏感群和有外部人员的群不能这样授权。
 
@@ -83,7 +83,7 @@
 需要 Python 3.11+ 和 git，无需安装其他依赖。
 
 ```bash
-git clone --branch v0.8.0 https://github.com/zhanglunet/open-ai-coworker.git
+git clone --branch v0.9.0 https://github.com/zhanglunet/open-ai-coworker.git
 cd open-ai-coworker
 export PYTHONPATH=src
 
