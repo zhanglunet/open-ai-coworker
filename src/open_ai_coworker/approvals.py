@@ -30,7 +30,13 @@ from .onboarding import (
     Onboarding,
 )
 from .people import PeopleStore
-from .permissions import READ_GROUP_SCOPE, authorize_draft, authorize_group_action
+from .permissions import (
+    PATROL_LOOKBACK_DAYS,
+    PATROL_MAX_MESSAGES,
+    READ_GROUP_SCOPE,
+    authorize_draft,
+    authorize_group_action,
+)
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
@@ -193,6 +199,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         lines.append("不会把群消息发给模型服务")
     if profile.sensitive_model_groups:
         lines.append(f"注意：其中含敏感群 {joined(profile.sensitive_model_groups)}")
+    if profile.patrol_groups:
+        lines.append(
+            f"允许巡检的群（每次最多把最近 {PATROL_LOOKBACK_DAYS} 天的 {PATROL_MAX_MESSAGES} 条"
+            f"消息发给模型）：{joined(profile.patrol_groups)}"
+        )
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

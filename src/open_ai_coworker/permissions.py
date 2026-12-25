@@ -15,6 +15,10 @@ WRITE_AUTO_SCOPE = "write:auto"
 READ_GROUP_SCOPE = "read:group"
 DRAFT_REPLY_SCOPE = "draft:reply"
 
+# 巡检每次最多发给模型多少消息。审批卡片上写明，所以改大须让各实例重新审批
+PATROL_LOOKBACK_DAYS = 4  # 周一也能看到上周五
+PATROL_MAX_MESSAGES = 100
+
 
 @dataclass(frozen=True)
 class Decision:
@@ -120,3 +124,11 @@ def authorize_model_use(
     if (host, model) != (profile.model_host, profile.model_name):
         return Decision(False, "配置的模型服务与档案授权的不一致")
     return Decision(True, "档案已授权外发")
+
+
+def authorize_patrol(onboarding: Onboarding, group_id: str, host: str, model: str) -> Decision:
+    """能否巡检该群：须能把该群消息发给模型，且档案单独授权了巡检。"""
+    decision = authorize_model_use(onboarding, group_id, host, model)
+    if decision.allowed and group_id not in onboarding.profile.patrol_groups:
+        return Decision(False, f"档案未授权巡检群 {group_id}")
+    return decision

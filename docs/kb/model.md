@@ -4,7 +4,7 @@
 - 当前状态：已实现、默认关闭（未经真实模型与飞书租户验收）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，目前只有 patrol try 手动试跑）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -22,6 +22,8 @@
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
   - 类 `Reply`
   - 函数 `format_time(timestamp)`
+  - 函数 `sent_at(record)`
+  - 函数 `clip(text, limit)`
   - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
@@ -43,6 +45,11 @@
   - 函数 `due_times(task, after, until)`
   - 函数 `next_time(task, now)`
   - 函数 `run_id(task, due)`
+- `src/open_ai_coworker/patrol.py` — 群内巡检：找出没人回答的问题和到期未办的承诺，拼成一条提醒（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `Finding`
+  - 类 `PatrolResult`
+  - 函数 `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, now)`
+  - 函数 `reminder(findings, now)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -50,6 +57,7 @@
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
+  - 函数 `authorize_patrol(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - 类 `InboundMessage`
   - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key, reply_to)`, `parse_event(self, payload)`
@@ -58,7 +66,7 @@
   - 函数 `strip_mentions(content)`
   - 函数 `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
-  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds)`
+  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`
@@ -80,6 +88,12 @@
   - 函数 `render(case, reply, notes)`
   - 函数 `main(argv)`
 - `tests/cases/typical_questions.json`
+- `scripts/try_patrol.py` — 用虚构的群聊试巡检：模型能否找出该提醒的事，又不误报。
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client)`
+  - 函数 `render(case, verdict, dropped)`
+  - 函数 `main(argv)`
+- `tests/cases/patrol_chats.json`
 
 ### 需求文档（生成）
 
@@ -94,6 +108,8 @@
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
+- `tests/test_patrol.py`：`AuthorizationTest`, `MaterialTest`, `CheckTest`, `ReminderTest`, `TryCommandTest`
+- `tests/test_patrol_cases.py`：`CaseFileTest`, `ScriptTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -107,6 +123,7 @@
 - `src/open_ai_coworker/usage.py`
 - `src/open_ai_coworker/autodraft.py`
 - `src/open_ai_coworker/schedules.py`
+- `src/open_ai_coworker/patrol.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -115,6 +132,8 @@
 - `src/open_ai_coworker/approvals.py`
 - `scripts/try_cases.py`
 - `tests/cases/typical_questions.json`
+- `scripts/try_patrol.py`
+- `tests/cases/patrol_chats.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -122,4 +141,6 @@
 - `tests/test_schedules.py`
 - `tests/test_requirements.py`
 - `tests/test_typical_cases.py`
+- `tests/test_patrol.py`
+- `tests/test_patrol_cases.py`
 <!-- kb:generated:end -->

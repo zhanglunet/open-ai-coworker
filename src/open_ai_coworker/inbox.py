@@ -75,8 +75,12 @@ class Inbox:
                 fh.write(line.encode("utf-8"))
         return True
 
-    def recent(self, chat_id: str, limit: int, max_age_seconds: float) -> list[dict]:
-        """某个群最近的文字消息，按时间从早到晚。"""
+    def recent(
+        self, chat_id: str, limit: int, max_age_seconds: float,
+        text_only: bool = True, now: float | None = None,
+    ) -> list[dict]:
+        """某个群最近的消息，按时间从早到晚。默认只取文字；text_only 为假时
+        也带上图片、文件等，它们的 text 为空。now 是计算时限的时刻，默认当前。"""
         if limit <= 0 or not self.path.exists():
             return []
         with file_lock(self.path), self.path.open("rb") as fh:
@@ -85,7 +89,8 @@ class Inbox:
             lines = fh.read().splitlines()
         if size > TAIL_BYTES:
             lines = lines[1:]  # 第一行可能不完整
-        since = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+        end = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
+        since = end - timedelta(seconds=max_age_seconds)
         found: list[dict] = []
         for line in reversed(lines):
             try:
@@ -93,8 +98,9 @@ class Inbox:
                 received = datetime.fromisoformat(record["received_at"])
                 if received < since:
                     break  # 按时间追加，再往前只会更早
-                wanted = record["chat_id"] == chat_id and record["message_type"] == "text"
-                if wanted and record["text"].strip():
+                if record["chat_id"] != chat_id:
+                    continue
+                if record["text"].strip() if record["message_type"] == "text" else not text_only:
                     found.append(record)
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # 半截或格式不符的记录

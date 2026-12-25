@@ -21,7 +21,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
-  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds)`
+  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`
@@ -52,6 +52,7 @@
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_model(store, args)`
   - 函数 `cmd_schedule(store, args)`
+  - 函数 `cmd_patrol(store, args)`
   - 函数 `cmd_tasknet(store, args)`
   - 函数 `cmd_audit(store, args)`
   - 函数 `cmd_people(store, args)`
