@@ -111,6 +111,13 @@ class AliasResolver:
             return None
         return urn
 
+    def current(self, urn: str | None, entity: str) -> str | None:
+        """编号现在代表谁：注册表里合并过的旧编号换成新编号，其他原样返回。
+
+        身份注册表导出的别名表把旧编号也列为一种写法。
+        """
+        return self.resolve(urn, entity) or urn
+
 
 class MemoryStore:
     def __init__(
@@ -352,6 +359,8 @@ class MemoryStore:
         给了 for_group+policy 时，按群隔离规则不能在该群使用的条目
         只计 withheld_count、不露内容（见 split_for_group）。
         两者必须同时给，只给一个抛 ValueError，避免漏传时不隔离。
+        身份合并过的旧编号和新编号视为同一个，条目里存的编号不改写；
+        别名表有误时抛 ValueError，不返回可能漏掉的结果。
         返回 {"entries": [...], "withheld_count": int}。
         """
         if (for_group is None) != (policy is None):
@@ -362,12 +371,17 @@ class MemoryStore:
             about_project = validate_link_urn(about_project, "Project")
         if about_person is None and about_project is None:
             raise ValueError("recall 至少要给 about_person 或 about_project 之一")
+        resolver = self._resolver()
+        about_person = resolver.current(about_person, "Person")
+        about_project = resolver.current(about_project, "Project")
         entries: list[dict] = []
         withheld = 0
         for entry in self.list(kind=kind, include_superseded=include_superseded):
-            if about_person is not None and entry["about_person"] != about_person:
+            if (about_person is not None
+                    and resolver.current(entry["about_person"], "Person") != about_person):
                 continue
-            if about_project is not None and entry["about_project"] != about_project:
+            if (about_project is not None
+                    and resolver.current(entry["about_project"], "Project") != about_project):
                 continue
             entries.append(entry)
         if policy is not None:

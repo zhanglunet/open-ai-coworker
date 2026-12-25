@@ -101,8 +101,12 @@ class Store:
         self.dir = Path(data_dir)
         self.audit = AuditLog(self.dir / "audit.jsonl")
         self.coworker = CoworkerStore(self.dir / "coworker.json", self.audit)
-        self.memory = MemoryStore(self.dir / "memory.json",
-                                  alias_file=Path("ontology/aliases.json"))
+        # 真实别名表（身份注册表的导出）含姓名和账号，放在不入库的数据目录；
+        # 没有时用仓库自带的虚构示例。
+        aliases = self.dir / "aliases.json"
+        self.memory = MemoryStore(
+            self.dir / "memory.json",
+            alias_file=aliases if aliases.exists() else Path("ontology/aliases.json"))
         self.drafts = DraftQueue(self.dir / "drafts.json", audit=self.audit)
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
         self.task_state = TaskStateStore(self.dir / "tasknet.json")
@@ -1306,7 +1310,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--group", default=None,
                            help="来源群 ID（敏感群的记忆不跨群使用）；不填视为内部通用，外部群不使用")
     p_mem_add.add_argument("--about-person", default=None,
-                           help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经 ontology/aliases.json 解析，解析不了保留原文并标记未解析）")
+                           help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经数据目录下的 aliases.json 解析，没有该文件时用 ontology/aliases.json，解析不了保留原文并标记未解析）")
     p_mem_add.add_argument("--about-project", default=None,
                            help="关联的项目：稳定编号 urn:onto:<ns>:Project:<id>，或原文写法（同 --about-person）")
     p_mem_list = mem_sub.add_parser("list")
