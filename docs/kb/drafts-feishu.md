@@ -22,6 +22,7 @@
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
+  - 函数 `has_text(record)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`
@@ -68,7 +69,7 @@
 ### 对应测试（生成）
 
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
-- `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`

@@ -40,6 +40,7 @@ def _add_job(path, barrier):
 class QuestionTest(unittest.TestCase):
     def test_only_direct_questions(self):
         self.assertEqual(question_for(message(), BOT), "什么时候发布？")
+        self.assertEqual(question_for(message(message_type="post"), BOT), "什么时候发布？")
         for item in (
             message(mentions=("ou_other",)), message(mentions=(), mention_keys=()),
             message(chat_type="p2p"), message(message_type="image"), message(sender_type="app"),

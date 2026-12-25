@@ -10,11 +10,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .audit import utc_now_iso
-from .im import InboundMessage
+from .im import TEXT_TYPES, InboundMessage
 from .storage import file_lock
 
 # 取近期消息时最多回看的字节数，避免收件箱变大后整个读入
 TAIL_BYTES = 4 * 1024 * 1024
+
+
+def has_text(record: dict) -> bool:
+    """是否读得到文字。只有图片的富文本没有文字，旧版本存下的富文本也没有。"""
+    return record["message_type"] in TEXT_TYPES and bool(record["text"].strip())
 
 
 class Inbox:
@@ -79,7 +84,7 @@ class Inbox:
         self, chat_id: str, limit: int, max_age_seconds: float,
         text_only: bool = True, now: float | None = None,
     ) -> list[dict]:
-        """某个群最近的消息，按时间从早到晚。默认只取文字；text_only 为假时
+        """某个群最近的消息，按时间从早到晚。默认只取有文字的；text_only 为假时
         也带上图片、文件等，它们的 text 为空。now 是计算时限的时刻，默认当前。"""
         if limit <= 0 or not self.path.exists():
             return []
@@ -100,7 +105,7 @@ class Inbox:
                     break  # 按时间追加，再往前只会更早
                 if record["chat_id"] != chat_id:
                     continue
-                if record["text"].strip() if record["message_type"] == "text" else not text_only:
+                if has_text(record) or (not text_only and record["message_type"] != "text"):
                     found.append(record)
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue  # 半截或格式不符的记录

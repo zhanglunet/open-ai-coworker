@@ -91,6 +91,10 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 只有入职审批通过（active）且 scopes 含 `read:group` 时才接收消息，
 每次回调都按当前档案判定，停用后立即停止接收。
 
+纯文本和富文本消息都会存下文字，富文本去掉加粗等样式，一段一行；@ 它提问、
+「记住……」和私聊指令两种都能用。图片、文件、卡片等只记下收到过，不读内容；
+富文本里夹着的图片标成「（图片）」。
+
 白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
 同一条消息按 `message_id` 去重。记录里的 `reply_to` 是它直接回复的那条消息的 ID，
 `sender_type` 是发送者类型（如 `user`）；只用于群内巡检（见 [MODEL-DESIGN.md](MODEL-DESIGN.md#群内巡检)），不用于起草。
@@ -270,6 +274,9 @@ python3 -m open_ai_coworker memory request-approval <提议ID>
 - [ ] 群里发消息，`inbox.jsonl` 出现对应记录，chat_id/sender/text 正确
 - [ ] 在群里回复某条消息，新记录的 `reply_to` 等于被回复那条的 `message_id`；
       直接发的消息 `reply_to` 为空；`sender_type` 为 `user`
+- [ ] 发一条带加粗、编号列表和图片的富文本消息，`inbox.jsonl` 的 `text` 里文字齐全、
+      换行正确；看编号有没有保留（官方文档没有写明）
+- [ ] 用富文本 @ 机器人提问，能正常起草
 - [ ] 白名单外群发消息不落盘
 - [ ] 停用（suspend）后不再收消息，已批准草稿也发不出去
 - [ ] 私聊发配对码后收到核对码，confirm 后 `people list` 显示 active

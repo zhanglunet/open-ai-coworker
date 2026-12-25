@@ -137,6 +137,13 @@ class MaterialTest(PatrolCase):
         self.assertEqual(items[0]["内容"], "@某人 " + QUESTION)
         self.assertEqual(items[2]["内容"], "（图片）")
 
+    def test_rich_text(self):
+        self.say(QUESTION, DAY, kind="post")
+        self.say("", DAY, kind="post")  # 只有图片，或旧版本没有存下文字
+        asked = self.run_patrol(found((1,), (2,)))
+        self.assertEqual([item["内容"] for item in self.sent()[1]], [QUESTION, "（图文消息）"])
+        self.assertEqual([finding.text for finding in asked.findings], [QUESTION])
+
     def test_limits_keep_the_latest(self):
         for number in range(105):
             self.say(f"{number}-" + "长" * 400, DAY - number)

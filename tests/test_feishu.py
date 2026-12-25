@@ -78,6 +78,50 @@ def message_payload(chat_id="oc_group1", token=VERIFY, text="你好 @_user_1"):
     }
 
 
+def post_text(rows, title=""):
+    """富文本消息解析出的文字。结构按飞书「接收消息内容结构」文档。"""
+    payload = message_payload()
+    payload["event"]["message"].update(
+        message_type="post", content=json.dumps({"title": title, "content": rows}))
+    return make_adapter(FakeTransport([])).parse_event(payload).text
+
+
+class RichTextTest(unittest.TestCase):
+    AT = {"tag": "at", "user_id": "@_user_1", "user_name": "小同"}
+
+    def test_lines_and_mentions(self):
+        text = post_text([
+            [self.AT, {"tag": "text", "text": " 记住方法："}],
+            [{"tag": "text", "text": "1. 先看", "style": ["bold"]}, {"tag": "text", "text": "日志"}],
+            [{"tag": "hr"}],
+            [{"tag": "code_block", "language": "GO", "text": "a\nb"}],
+        ], title="排查")
+        self.assertEqual(text, "排查\n@_user_1 记住方法：\n1. 先看日志\na\nb")
+
+    def test_links_like_plain_text_messages(self):
+        self.assertEqual(post_text([[{"tag": "a", "text": "说明", "href": "https://example.com"}]]),
+                         "[说明](https://example.com)")
+        self.assertEqual(post_text([[{"tag": "a", "text": "https://example.com",
+                                      "href": "https://example.com"}]]), "https://example.com")
+
+    def test_images_marked_only_beside_text(self):
+        image, video = {"tag": "img", "image_key": "k"}, {"tag": "media", "file_key": "f"}
+        self.assertEqual(post_text([[{"tag": "text", "text": "看这个"}], [image], [video]]),
+                         "看这个\n（图片）\n（视频）")
+        self.assertEqual(post_text([[image]]), "")
+        self.assertEqual(post_text([[self.AT], [image]]), "@_user_1")  # 没有写字，不算提问
+
+    def test_malformed_content(self):
+        for rows in (None, "x", [None, "x", {}], [["x", None, {"tag": "text"}]],
+                     [[{"tag": "text", "text": 1}, {"tag": [], "text": None}]]):
+            with self.subTest(rows=rows):
+                self.assertEqual(post_text(rows), "")
+        payload = message_payload()
+        for content in ("[]", "{", '"x"', "null"):
+            payload["event"]["message"].update(message_type="post", content=content)
+            self.assertEqual(make_adapter(FakeTransport([])).parse_event(payload).text, "")
+
+
 class ConfigTest(unittest.TestCase):
     def test_from_env_missing_lists_names_not_values(self):
         with self.assertRaises(FeishuConfigError) as ctx:

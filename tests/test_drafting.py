@@ -84,7 +84,7 @@ class InboxRecentTest(TempDirCase):
     def test_filters_and_order(self):
         self.write((90000, "g1", "太早", "text"), (50, "g1", "一", "text"),
                    (40, "g2", "别的群", "text"), (30, "g1", "图", "image"),
-                   (20, "g1", " ", "text"), (10, "g1", "二", "text"), (5, "g1", "三", "text"))
+                   (20, "g1", " ", "text"), (15, "g1", "", "post"), (10, "g1", "二", "post"), (5, "g1", "三", "text"))
         with (self.dir / "inbox.jsonl").open("a") as fh:
             fh.write('{"received_at"\n[]\n')
         inbox = Inbox(self.dir / "inbox.jsonl")
