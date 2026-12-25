@@ -72,6 +72,7 @@ class Inbox:
                 "chat_type": message.chat_type,
                 "message_type": message.message_type,
                 "mentions": list(message.mentions),
+                "mention_keys": list(message.mention_keys),  # 正文占位符，与 mentions 对应
             }
             line = json.dumps(record, ensure_ascii=False) + "\n"
             if self._torn_tail:

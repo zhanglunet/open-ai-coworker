@@ -42,6 +42,11 @@ def remove_mention(text: str, key: str, replacement: str = "") -> str:
     return re.sub(re.escape(key) + r"(?![0-9])", lambda _: replacement, text) if key else text
 
 
+def readable_mentions(text: str) -> str:
+    """没有姓名可用时，把正文里的 @ 占位符换成看得懂的写法。"""
+    return re.sub(r"@_user_[0-9]+", "@某人", text).replace("@_all", "@所有人")
+
+
 TEXT_TYPES = ("text", "post")  # 能读出文字的消息类型；post 是富文本
 
 

@@ -17,6 +17,7 @@
   - 函数 `mentions_everyone(content)`
   - 函数 `strip_mentions(content)`
   - 函数 `remove_mention(text, key, replacement)`
+  - 函数 `readable_mentions(text)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - 类 `CardAction`
   - 类 `FeishuError`

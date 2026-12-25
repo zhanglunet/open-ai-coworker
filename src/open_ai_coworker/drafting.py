@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable
 
+from .im import readable_mentions, remove_mention
 from .inbox import Inbox
 from .memory import MemoryStore
 from .model import Completion, ModelClient, ModelError
@@ -37,6 +38,12 @@ _KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 
 _INSTRUCTIONS = """你是{name}，{department}的 AI 同事。请为工作群里的问题起草一条回复，\
 由人审批后才会发出。
+
+关于你自己：
+- 「要回复的问题」是群成员 @ 你提的，其中的「你」指的就是你自己，请以「我」的口吻回答；\
+群聊材料里的「@你」也是在叫你。
+- 你能收到问题并起草回复，说明你已经在职、模型已经接通。你只看得到下面给你的材料，\
+回复要经人批准才会发到群里。问到你自己的其他情况，不清楚就直说。
 
 要求：
 - 只输出回复正文，简短直接，一般不超过 200 字，不用 Markdown。
@@ -201,7 +208,17 @@ def split_practice(text: str, names: list[str]) -> tuple[str | None, str]:
     return (name if name in names else None), body
 
 
-def _recent(inbox: Inbox, group_id: str, exclude_id: str) -> list[dict]:
+def _text(record: dict, bot_id: str) -> str:
+    """正文里的 @ 占位符换成「@你」或「@某人」。不写姓名，与发言人只写编号一致。"""
+    text = record["text"]
+    # 旧记录没有 mention_keys，一律写成「@某人」
+    for key, mentioned in zip(record.get("mention_keys") or [], record.get("mentions") or []):
+        if bot_id and mentioned == bot_id:
+            text = remove_mention(text, key, "@你")
+    return readable_mentions(text)
+
+
+def _recent(inbox: Inbox, group_id: str, exclude_id: str, bot_id: str = "") -> list[dict]:
     speakers: dict[str, str] = {}
     messages = []
     records = [
@@ -213,7 +230,7 @@ def _recent(inbox: Inbox, group_id: str, exclude_id: str) -> list[dict]:
         messages.append({
             "时间": format_time(sent_at(record)),
             "发言人": speaker,
-            "内容": clip(record["text"], MAX_MESSAGE_CHARS),
+            "内容": clip(_text(record, bot_id), MAX_MESSAGE_CHARS),
         })
     return messages
 
@@ -231,12 +248,14 @@ def generate_reply(
     scheduled: bool = False,
     requirements: RequirementStore | None = None,
     practices: PracticeStore | None = None,
+    bot_id: str = "",
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
     近期消息里重复出现。asked_at 是提问时间（Unix 秒），不填则用当前时间。
     scheduled 为真时 question 是定时任务的要求，asked_at 是触发时间。
     requirements 是直属上级的工作要求，practices 是群里教的做法，外部群都不使用。
+    bot_id 是本机器人的平台 ID，用来认出近期消息里谁在 @ 它。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
     不在请求期间持有档案锁：调用可能持续数分钟，会挡住紧急停用。
@@ -259,9 +278,9 @@ def generate_reply(
     work_requirements = requirements_text()
     chosen, named = _practices(profile, group_id, practices, question)
     memories = _memories(profile, group_id, memory)
-    recent = _recent(inbox, group_id, message_id)
+    recent = _recent(inbox, group_id, message_id, bot_id)
     instructions = _SCHEDULED_INSTRUCTIONS if scheduled else _INSTRUCTIONS
-    material = {"近期消息": recent} if scheduled else {"近期消息": recent, "要回复的问题": question}
+    material = {"近期消息": recent} if scheduled else {"近期消息": recent, "要回复的问题": readable_mentions(question)}
     messages = [
         {"role": "system", "content": instructions.format(
             task=question, name=profile.name, department=profile.department,

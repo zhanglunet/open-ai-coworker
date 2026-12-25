@@ -18,7 +18,7 @@ from datetime import date, datetime
 from typing import Callable, Collection
 
 from .drafting import clip, format_time, sent_at
-from .im import strip_mentions
+from .im import readable_mentions, strip_mentions
 from .inbox import Inbox, has_text
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
@@ -77,15 +77,10 @@ class PatrolResult:
     message_count: int = 0  # 实际发给模型的条数
 
 
-def _readable(text: str) -> str:
-    """正文里的 @ 只有占位符，没有姓名，换成看得懂的写法。"""
-    return re.sub(r"@_user_[0-9]+", "@某人", text).replace("@_all", "@所有人")
-
-
 def _content(record: dict) -> str:
     if not has_text(record):
         return f"（{_FILE_NAMES.get(record['message_type'], '非文字消息')}）"
-    return clip(_readable(record["text"]), MAX_MESSAGE_CHARS)
+    return clip(readable_mentions(record["text"]), MAX_MESSAGE_CHARS)
 
 
 def _is_from_person(record: dict) -> bool:
@@ -237,7 +232,7 @@ def run_patrol(
 
 
 def _quote(text: str) -> str:
-    text = " ".join(strip_mentions(_readable(text)).split())
+    text = " ".join(strip_mentions(readable_mentions(text)).split())
     return text if len(text) <= MAX_QUOTE_CHARS else text[:MAX_QUOTE_CHARS] + "…"
 
 
