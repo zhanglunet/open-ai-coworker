@@ -27,7 +27,7 @@
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
-  - `Inbox`
+  - `Inbox`, `has_text(record)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - `AliasResolver`, `MemoryStore`, `validate_link_urn(urn, entity)`, `entry_urn(entry)`
 - `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
@@ -77,7 +77,7 @@
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
-- `tests/test_feishu.py`：`ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
+- `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_handover.py`：`LocalTest`, `CardTest`

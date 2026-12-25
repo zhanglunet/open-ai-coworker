@@ -19,7 +19,7 @@ from typing import Callable, Collection
 
 from .drafting import clip, format_time, sent_at
 from .im import strip_mentions
-from .inbox import Inbox
+from .inbox import Inbox, has_text
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import PATROL_LOOKBACK_DAYS, PATROL_MAX_MESSAGES, authorize_patrol
@@ -83,7 +83,7 @@ def _readable(text: str) -> str:
 
 
 def _content(record: dict) -> str:
-    if record["message_type"] != "text":
+    if not has_text(record):
         return f"（{_FILE_NAMES.get(record['message_type'], '非文字消息')}）"
     return clip(_readable(record["text"]), MAX_MESSAGE_CHARS)
 
@@ -141,7 +141,7 @@ def _reject_reason(
     item: dict, record: dict, answered: Collection[str], reminded: Collection[str], now: float
 ) -> str:
     """不该提醒的原因；可以提醒则返回空串。"""
-    if record["message_type"] != "text" or not _is_from_person(record):
+    if not has_text(record) or not _is_from_person(record):
         return "不是群成员发的文字"
     if not record["message_id"]:
         return "消息没有编号"
@@ -210,7 +210,7 @@ def run_patrol(
         raise ValueError(decision.reason)
     records = _latest(inbox.recent(
         group_id, PATROL_MAX_MESSAGES, PATROL_LOOKBACK_DAYS * 86400, text_only=False, now=now))
-    if not any(r["message_type"] == "text" and _is_from_person(r) for r in records):
+    if not any(has_text(r) and _is_from_person(r) for r in records):
         return PatrolResult()
     messages = [
         {"role": "system", "content": _INSTRUCTIONS.format(now=format_time(now))},

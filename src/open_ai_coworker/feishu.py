@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 
 from . import feishu_crypto
-from .im import InboundMessage
+from .im import TEXT_TYPES, InboundMessage
 from .safe_http import build_opener
 
 DEFAULT_BASE_URL = "https://open.feishu.cn"
@@ -385,9 +385,10 @@ class FeishuAdapter:
         sender = (event.get("sender") or {}).get("sender_id") or {}
         message_type = message.get("message_type") or "text"
         text = ""
-        if message_type == "text":
+        if message_type in TEXT_TYPES:
             try:
-                text = json.loads(message.get("content") or "{}").get("text", "")
+                content = json.loads(message.get("content") or "{}")
+                text = _post_text(content) if message_type == "post" else content.get("text", "")
             except (ValueError, AttributeError):
                 text = ""
         mentions, keys, names = [], [], []
@@ -416,6 +417,34 @@ class FeishuAdapter:
             created_at=created_at,
             reply_to=message.get("parent_id") or "",
         )
+
+
+def _post_text(content: dict) -> str:
+    """富文本里的文字，一段一行，标题在最前。
+
+    @ 在这里也是「@_user_1」占位符，与纯文本消息一致。图片、视频只在另有文字时
+    标出位置：只发图片（或只 @ 人加图片）不算写了内容。
+    """
+    lines, written = [str(content.get("title") or "")], False
+    rows = content.get("content")
+    for row in rows if isinstance(rows, list) else []:
+        line = ""
+        for item in row if isinstance(row, list) else []:
+            if not isinstance(item, dict):
+                continue
+            tag, text = item.get("tag"), item.get("text")
+            if tag == "at":
+                line += str(item.get("user_id") or "")
+            elif tag in ("img", "media"):
+                line += "（图片）" if tag == "img" else "（视频）"
+            elif isinstance(text, str):
+                href = item.get("href")
+                line += f"[{text}]({href})" if href and href != text else text
+                written = written or bool(text.strip())
+        lines.append(line)
+    if not written and not lines[0].strip():
+        lines = [line.replace("（图片）", "").replace("（视频）", "") for line in lines]
+    return "\n".join(line for line in lines if line.strip())
 
 
 def process_webhook(

@@ -16,7 +16,7 @@ from typing import Callable, Collection
 from .audit import AuditLog
 from .coworker import CoworkerStore
 from .drafts import PENDING, DraftQueue
-from .im import InboundMessage, remove_mention
+from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
 from .permissions import DRAFT_REPLY_SCOPE, authorize_group_action
 from .schedules import MAX_LATE_SECONDS, run_id
@@ -43,7 +43,7 @@ def question_for(message: InboundMessage, bot_id: str) -> str:
         not bot_id
         or bot_id not in message.mentions
         or message.chat_type != "group"
-        or message.message_type != "text"
+        or message.message_type not in TEXT_TYPES
         or message.sender_type not in ("", "user")  # 不回应其他机器人，避免循环
         or not message.message_id
     ):

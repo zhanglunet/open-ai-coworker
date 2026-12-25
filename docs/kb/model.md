@@ -67,6 +67,7 @@
   - 函数 `remove_mention(text, key, replacement)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
+  - 函数 `has_text(record)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `current(self, urn, entity)`
   - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`

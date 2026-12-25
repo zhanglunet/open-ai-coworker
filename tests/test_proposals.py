@@ -234,6 +234,20 @@ class EndToEndTest(FeishuCase):
         self.assertIn("已提交给 负责人 审批", text)
         self.assertNotIn("王经理", text)
 
+    def test_teach_with_rich_text(self):
+        event = self.event("")
+        event["event"]["message"].update(message_type="post", content=json.dumps({
+            "title": "", "content": [
+                [{"tag": "at", "user_id": "@_user_1"}, {"tag": "text", "text": " 记住方法："}],
+                [{"tag": "text", "text": "1. 先看日志"}],
+                [{"tag": "text", "text": "2. 再找"}, {"tag": "at", "user_id": "@_user_2"}]]}))
+        with self.running_server("--teach") as post:
+            post("", payload=event)
+            self.wait_sent(2)
+        [proposal] = self.store.proposals.list()
+        self.assertEqual((proposal["kind"], proposal["content"]),
+                         ("skill", "1. 先看日志\n2. 再找李小明"))
+
     def test_reject_notifies(self):
         with self.running_server("--teach") as post:
             post("", payload=self.event("@_user_1 记住周五发布"))

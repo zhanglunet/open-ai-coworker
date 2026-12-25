@@ -42,6 +42,9 @@ def remove_mention(text: str, key: str, replacement: str = "") -> str:
     return re.sub(re.escape(key) + r"(?![0-9])", lambda _: replacement, text) if key else text
 
 
+TEXT_TYPES = ("text", "post")  # 能读出文字的消息类型；post 是富文本
+
+
 @dataclass(frozen=True)
 class InboundMessage:
     """一条从 IM 平台收到的消息（平台无关的统一形状）。"""
@@ -49,7 +52,7 @@ class InboundMessage:
     platform: str  # 如 "feishu"
     chat_id: str  # 群/会话 ID（平台原生，如飞书 oc_ 开头）
     sender_id: str  # 发送者 ID（平台原生，如飞书 open_id）
-    text: str  # 纯文本内容；非文本消息为空串
+    text: str  # 文字内容，含富文本里的文字；图片、文件等为空串
     message_id: str = ""
     chat_type: str = ""  # 如 "group" / "p2p"，平台给什么存什么
     message_type: str = "text"
