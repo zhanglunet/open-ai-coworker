@@ -51,6 +51,8 @@ class CoworkerProfile:
         比起草多，所以单独授权；有外部人员的群不能巡检。
     auto_reply_groups: 被 @ 提问时直接回复、不逐条审批的群，须已在
         model_groups 里；敏感群和有外部人员的群不能加入。
+    auto_learn: 自动读取所在的内部群来了解团队（见 learning）。被拉进的新内部群会
+        自动加入 group_allowlist 和 model_groups，不加入 auto_reply_groups。
     """
 
     name: str
@@ -71,6 +73,7 @@ class CoworkerProfile:
     allow_sensitive_model: bool = False
     patrol_groups: list[str] = field(default_factory=list)
     auto_reply_groups: list[str] = field(default_factory=list)
+    auto_learn: bool = False
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -126,6 +129,9 @@ class CoworkerProfile:
         if guarded:
             raise ValueError(f"敏感群和有外部人员的群须逐条审批，不能直接回复: {guarded}")
 
+        if self.auto_learn and not self.model_host:
+            raise ValueError("自动了解团队须写明模型主机名和模型名")
+
     @property
     def sensitive_model_groups(self) -> list[str]:
         return [g for g in self.model_groups if g in self.sensitive_groups]
@@ -150,6 +156,7 @@ class CoworkerProfile:
             "allow_sensitive_model": self.allow_sensitive_model,
             "patrol_groups": list(self.patrol_groups),
             "auto_reply_groups": list(self.auto_reply_groups),
+            "auto_learn": self.auto_learn,
         }
 
     @classmethod
@@ -175,4 +182,5 @@ class CoworkerProfile:
             allow_sensitive_model=data.get("allow_sensitive_model", False),
             patrol_groups=data.get("patrol_groups", []),
             auto_reply_groups=data.get("auto_reply_groups", []),
+            auto_learn=data.get("auto_learn", False),
         )

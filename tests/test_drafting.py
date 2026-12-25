@@ -179,7 +179,7 @@ class UsageTest(TempDirCase):
         self.usage.end(self.start(), "ok", 1.0)
         self.usage.end(self.start("g2"), "error", 1.0)
         self.assertEqual(self.usage.today(), {
-            "calls": 3, "scheduled": 0, "succeeded": 2, "input_tokens": 10, "output_tokens": 2,
+            "calls": 3, "scheduled": 0, "learning": 0, "succeeded": 2, "input_tokens": 10, "output_tokens": 2,
             "unknown_tokens": 1})
 
     def test_concurrent_calls_respect_limit(self):

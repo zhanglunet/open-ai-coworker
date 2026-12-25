@@ -25,14 +25,14 @@
   - 函数 `sent_at(record)`
   - 函数 `clip(text, limit)`
   - 函数 `split_practice(text, names)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
   - 类 `RateLimited`
-  - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
+  - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled, learning)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - 类 `JobQueue`：`list(self)`, `add(self, message, question)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
@@ -51,6 +51,11 @@
   - 类 `PatrolResult`
   - 函数 `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, scheduled)`
   - 函数 `reminder(findings, now)`
+- `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
+  - 类 `BadOutput`
+  - 类 `LearnedStore`：`groups(self)`, `update_group(self, group_id, **fields)`, `list(self, group_id, include_old)`, `for_model(self, group_id)`, `forget(self, note_id, actor)`, `apply(self, group_id, changes, read_until)`
+  - 类 `Learner`：`start(self)`, `stop(self, timeout)`, `step(self)`
+  - 函数 `basis(note)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -60,6 +65,7 @@
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
+  - 函数 `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - 类 `InboundMessage`
   - 类 `IMAdapter`：`send_text(self, chat_id, content, dedup_key, reply_to)`, `parse_event(self, payload)`
@@ -121,6 +127,7 @@
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
+- `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
@@ -142,6 +149,7 @@
 - `src/open_ai_coworker/autodraft.py`
 - `src/open_ai_coworker/schedules.py`
 - `src/open_ai_coworker/patrol.py`
+- `src/open_ai_coworker/learning.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -160,6 +168,7 @@
 - `tests/test_drafting.py`
 - `tests/test_autodraft.py`
 - `tests/test_auto_reply.py`
+- `tests/test_learning.py`
 - `tests/test_schedules.py`
 - `tests/test_requirements.py`
 - `tests/test_typical_cases.py`

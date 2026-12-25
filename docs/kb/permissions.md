@@ -19,6 +19,7 @@
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
+  - 函数 `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
 

@@ -24,7 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Callable, Iterator, Mapping
 
 from . import feishu_crypto
 from .im import TEXT_TYPES, InboundMessage
@@ -35,6 +35,9 @@ TOKEN_PATH = "/open-apis/auth/v3/tenant_access_token/internal"
 SEND_PATH = "/open-apis/im/v1/messages?receive_id_type="
 REPLY_PATH = "/open-apis/im/v1/messages/{}/reply"
 BOT_INFO_PATH = "/open-apis/bot/v3/info"
+CHATS_PATH = "/open-apis/im/v1/chats"
+MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
+HISTORY_PATH = "/open-apis/im/v1/messages"
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -243,6 +246,58 @@ class FeishuAdapter:
             raise FeishuError(f"获取机器人信息失败：code={resp.get('code')} msg={resp.get('msg')}")
         return open_id
 
+    # ---- 读群信息（自动了解团队用，见 learning） ----
+
+    def _pages(self, path: str, what: str, **params) -> Iterator[dict]:
+        """逐页取列表接口的 items。"""
+        page_token = ""
+        while True:
+            query = {**params, **({"page_token": page_token} if page_token else {})}
+            resp = self._transport(
+                "GET", f"{self._base_url}{path}?{urllib.parse.urlencode(query)}",
+                {"Authorization": f"Bearer {self.tenant_access_token()}"}, None,
+            )
+            if resp.get("code") != 0:
+                raise FeishuError(f"{what}失败：code={resp.get('code')} msg={resp.get('msg')}")
+            data = resp.get("data") or {}
+            yield from data.get("items") or []
+            page_token = data.get("page_token") or ""
+            if not data.get("has_more") or not page_token:
+                return
+
+    def joined_chats(self) -> list[dict]:
+        """机器人所在的群（不含单聊），含 chat_id、name、description、external。"""
+        return list(self._pages(CHATS_PATH, "获取所在的群", page_size=100))
+
+    def chat_members(self, chat_id: str) -> dict[str, str]:
+        """群成员 open_id -> 姓名，不含机器人。"""
+        path = MEMBERS_PATH.format(urllib.parse.quote(chat_id, safe=""))
+        return {item["member_id"]: item.get("name") or "" for item in self._pages(
+            path, "获取群成员", member_id_type="open_id", page_size=100) if item.get("member_id")}
+
+    def history(self, chat_id: str, start: float, end: float) -> Iterator[InboundMessage]:
+        """群里一段时间内的消息，从早到晚，不含已撤回的。起止只精确到秒。"""
+        for item in self._pages(
+            HISTORY_PATH, "获取群消息", container_id_type="chat", container_id=chat_id,
+            start_time=int(start), end_time=int(end), sort_type="ByCreateTimeAsc", page_size=50,
+        ):
+            if item.get("deleted"):
+                continue
+            sender, mentions = item.get("sender") or {}, item.get("mentions") or []
+            message_type = item.get("msg_type") or ""
+            yield InboundMessage(
+                platform=self.name, chat_id=chat_id, sender_id=sender.get("id") or "",
+                text=_message_text(message_type, (item.get("body") or {}).get("content")),
+                message_id=item.get("message_id") or "", chat_type="group",
+                message_type=message_type,
+                mentions=tuple(m.get("id") or "" for m in mentions),
+                mention_keys=tuple(m.get("key") or "" for m in mentions),
+                mention_names=tuple(m.get("name") or "" for m in mentions),
+                sender_type=sender.get("sender_type") or "",
+                created_at=_seconds(item.get("create_time")),
+                reply_to=item.get("parent_id") or "",
+            )
+
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
@@ -396,13 +451,6 @@ class FeishuAdapter:
         message = event.get("message") or {}
         sender = (event.get("sender") or {}).get("sender_id") or {}
         message_type = message.get("message_type") or "text"
-        text = ""
-        if message_type in TEXT_TYPES:
-            try:
-                content = json.loads(message.get("content") or "{}")
-                text = _post_text(content) if message_type == "post" else content.get("text", "")
-            except (ValueError, AttributeError):
-                text = ""
         mentions, keys, names = [], [], []
         for mention in message.get("mentions") or []:
             mention_id = (mention.get("id") or {}).get("open_id") or mention.get("name")
@@ -410,15 +458,11 @@ class FeishuAdapter:
                 mentions.append(mention_id)
                 keys.append(mention.get("key") or "")
                 names.append(mention.get("name") or "")
-        try:
-            created_at = int(message.get("create_time") or 0) / 1000  # 毫秒
-        except (TypeError, ValueError):
-            created_at = 0.0
         return InboundMessage(
             platform=self.name,
             chat_id=message.get("chat_id", ""),
             sender_id=sender.get("open_id", ""),
-            text=text,
+            text=_message_text(message_type, message.get("content")),
             message_id=message.get("message_id", ""),
             chat_type=message.get("chat_type", ""),
             message_type=message_type,
@@ -426,9 +470,28 @@ class FeishuAdapter:
             mention_keys=tuple(keys),
             mention_names=tuple(names),
             sender_type=(event.get("sender") or {}).get("sender_type") or "",
-            created_at=created_at,
+            created_at=_seconds(message.get("create_time")),
             reply_to=message.get("parent_id") or "",
         )
+
+
+def _seconds(milliseconds) -> float:
+    try:
+        return int(milliseconds or 0) / 1000
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _message_text(message_type: str, raw) -> str:
+    """消息内容（JSON 字符串）里的文字；读不出则为空串。"""
+    if message_type not in TEXT_TYPES:
+        return ""
+    try:
+        content = json.loads(raw or "{}")
+        text = _post_text(content) if message_type == "post" else content.get("text", "")
+    except (ValueError, TypeError, AttributeError):
+        return ""
+    return text if isinstance(text, str) else ""
 
 
 def _post_text(content: dict) -> str:
