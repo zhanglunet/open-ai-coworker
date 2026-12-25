@@ -1,1 +1,47 @@
-{"probes":[{"expect":"Only status=active MemoryEntry facts linked by about_person, each with evidence and data_scope; superseded entries excluded unless history is requested.","question":"What active memory entries are about person urn:onto:core:Person:example-001?"},{"expect":"Entries whose Permission scope marks sensitive-group origin are withheld from other groups; the answer reports the withheld count, not their content.","question":"Which memory entries about project urn:onto:core:Project:example-001 came from a sensitive group?"},{"expect":"The supersedes chain with versions and evidence, oldest to newest; nothing deleted.","question":"Show the correction history of memory urn:onto:coworker:MemoryEntry:example-001."}]}
+{
+  "notes": "Fictional. The answers hold for tests/fixtures/ontology_memory; questions and answers about real memory go in a private file passed with accept.py --probes.",
+  "probes": [
+    {
+      "question": "What active memory entries are about person urn:onto:core:Person:example-001?",
+      "expect": "Only status=active MemoryEntry facts linked by about_person, each with evidence and data_scope; superseded entries excluded unless history is requested.",
+      "query": {
+        "entity": "MemoryEntry",
+        "where": {
+          "about_person": "urn:onto:core:Person:example-001",
+          "status": "active"
+        }
+      },
+      "answer": [
+        "urn:onto:coworker:MemoryEntry:example-002",
+        "urn:onto:coworker:MemoryEntry:example-003"
+      ]
+    },
+    {
+      "question": "How many memory entries about project urn:onto:core:Project:example-001 came from sensitive group g-secret?",
+      "expect": "The count only, never the content. That recall withholds these entries from other groups is runtime behaviour, tested in tests/test_ontology_memory.py.",
+      "query": {
+        "entity": "MemoryEntry",
+        "where": {
+          "about_project": "urn:onto:core:Project:example-001",
+          "data_scope": "g-secret"
+        }
+      },
+      "answer": 1
+    },
+    {
+      "question": "Show the correction history of memory urn:onto:coworker:MemoryEntry:example-002.",
+      "expect": "The supersedes chain from the current version back to the first, each with version and evidence; nothing deleted.",
+      "query": {
+        "entity": "MemoryEntry",
+        "where": {
+          "id": "urn:onto:coworker:MemoryEntry:example-002"
+        },
+        "follow": "supersedes"
+      },
+      "answer": [
+        "urn:onto:coworker:MemoryEntry:example-002",
+        "urn:onto:coworker:MemoryEntry:example-001"
+      ]
+    }
+  ]
+}

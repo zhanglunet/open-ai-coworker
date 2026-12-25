@@ -81,6 +81,27 @@ repository; share only counts and check names. Person and project references
 are reported as unverified until an identity list is mapped as `core:Person` /
 `core:Project`.
 
+## Running the acceptance probes
+
+CI runs the three questions in `ontology/probes.json` with ontology-core's
+acceptance gate over `tests/fixtures/ontology_memory/memory.json`, a fictional
+sample that a unit test keeps identical to what `MemoryStore` writes:
+
+```bash
+python3 <ontology-core>/tools/accept.py tests/fixtures/ontology_memory --ontology ontology
+```
+
+The gate reads the stored data only. That other groups never see sensitive
+content is runtime behaviour, covered by `tests/test_ontology_memory.py`.
+
+The public answers do not fit real memory. On the deployment machine, write
+questions and answers about real entries in a private file, in the same format,
+and run the gate on a folder that holds only a copy of `memory.json` (as above):
+
+```bash
+python3 <ontology-core>/tools/accept.py /tmp/memory-check --ontology ontology --probes <private>/probes.json
+```
+
 ## Desensitization boundary
 
 Public repo, generic model only: no real names, group IDs, memory contents,
