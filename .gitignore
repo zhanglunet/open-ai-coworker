@@ -25,6 +25,7 @@ usage.jsonl
 jobs.json
 schedules.json
 tasknet.json
+learned.json
 !ontology/aliases.json
 !tests/fixtures/**
 

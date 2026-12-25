@@ -19,6 +19,7 @@ DRAFT_REPLY_SCOPE = "draft:reply"
 # 巡检每次最多发给模型多少消息。审批卡片上写明，所以改大须让各实例重新审批
 PATROL_LOOKBACK_DAYS = 4  # 周一也能看到上周五
 PATROL_MAX_MESSAGES = 100
+LEARN_LOOKBACK_DAYS = 30  # 第一次读一个群时往前读多久，同样写在审批卡片上
 
 
 @dataclass(frozen=True)
@@ -151,4 +152,16 @@ def authorize_patrol(onboarding: Onboarding, group_id: str, host: str, model: st
     decision = authorize_model_use(onboarding, group_id, host, model)
     if decision.allowed and group_id not in onboarding.profile.patrol_groups:
         return Decision(False, f"档案未授权巡检群 {group_id}")
+    return decision
+
+
+def authorize_learning(onboarding: Onboarding, group_id: str, host: str, model: str) -> Decision:
+    """能否自动读取该群来了解团队，以及能否使用读到的内容。"""
+    decision = authorize_model_use(onboarding, group_id, host, model)
+    if not decision.allowed:
+        return decision
+    if not onboarding.profile.auto_learn:
+        return Decision(False, "档案未授权自动了解团队")
+    if group_id in onboarding.profile.external_groups:
+        return Decision(False, f"群 {group_id} 有外部人员，不自动读取")
     return decision

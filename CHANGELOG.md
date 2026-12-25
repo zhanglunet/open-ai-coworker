@@ -4,6 +4,19 @@
 
 ## 未发布
 
+### 自动读取所在的内部群来了解团队（默认关闭，未经真实模型与飞书租户验收）
+
+- `handover --auto-learn on`（新建档案用 `init --auto-learn`）经两道入职审批后，AI 同事每小时
+  读取所在内部群的新消息，整理出分工、项目、约定、术语和常见问题，回答时使用，不逐条审批。
+  以后被拉进的新内部群自动包括在内，外部群不读。
+- 会读没有 @ 它的消息，并把发言人姓名发给模型。应用须另外开通 `im:message.group_msg`
+  （敏感权限）和 `im:chat:readonly`。
+- 整理出的内容只在来源群使用，与人工批准的团队记忆分开；每条带依据，可用 `learned list`
+  查看、`learned forget` 删除。风险和防护见
+  [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。
+- 升级后不启用就和以前一样。升级时还没处理的入职审批卡片会作废，用
+  `onboard request-approval` 重发。
+
 ### 被 @ 提问时可以直接回复，不逐条审批（默认关闭，未经真实飞书租户验收）
 
 - 按群授权：`handover --auto-reply-groups <群ID>`（新建档案用 `init` 的同名参数），两道

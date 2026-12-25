@@ -31,6 +31,7 @@ from .onboarding import (
 )
 from .people import PeopleStore
 from .permissions import (
+    LEARN_LOOKBACK_DAYS,
     PATROL_LOOKBACK_DAYS,
     PATROL_MAX_MESSAGES,
     READ_GROUP_SCOPE,
@@ -252,6 +253,12 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         )
     elif profile.model_groups:
         lines.append("所有回复都要逐条批准后才发出")
+    if profile.auto_learn:
+        lines.append(
+            "注意：它会自动读取所在的内部群来了解团队，包括以后被拉进的新群；没有 @ 它的消息也会读，"
+            f"第一次读最近 {LEARN_LOOKBACK_DAYS} 天。消息和发言人姓名会发给上述模型服务，"
+            "整理出的内容不经人检查，只在来源群里回答时使用。新群里的回复仍要逐条批准"
+        )
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

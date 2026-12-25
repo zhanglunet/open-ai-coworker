@@ -219,6 +219,7 @@ class AutoDrafter:
         self._send = send
         self._collect_error = ""
         self._failures = 0
+        self.busy = threading.Lock()  # 处理任务期间占用，见 learning
         self._wake = threading.Event()
         self._stop = threading.Event()
         # 守护线程：正在调模型时也能退出，未完成的任务下次启动重新排队
@@ -249,7 +250,8 @@ class AutoDrafter:
                     self._collect_due()
                     job = self.queue.claim(self._wanted)
                     if job is not None:
-                        self.process(job)
+                        with self.busy:
+                            self.process(job)
                         continue
                 except Exception as exc:  # 磁盘等故障不能让线程退出
                     print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)

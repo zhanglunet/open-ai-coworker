@@ -17,7 +17,7 @@
   - 类 `Onboarding`：`submit(self, actor)`, `approve_supervisor(self, actor, **identity)`, `approve_department(self, actor, **identity)`, `reject(self, actor, **identity)`, `suspend(self, actor)`, `reinstate(self, actor)`, `is_active(self)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - 类 `Handover`
-  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups)`
+  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups, auto_learn)`
   - 函数 `pin_approvers(profile, people)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`

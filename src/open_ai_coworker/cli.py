@@ -5,6 +5,7 @@ coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json�
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
+learned.json（自动整理的团队情况）、
 jobs.json（自动起草任务）、schedules.json（定时任务）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
@@ -50,6 +51,8 @@ from .feishu import (
 from .feishu_ws import LongConnection, LongConnectionError, uses_proxy
 from .im import strip_mentions
 from .inbox import Inbox
+from .learning import ACTIVE as LEARNED_ACTIVE
+from .learning import Learner, LearnedStore, basis
 from .memory import KINDS, MemoryStore
 from .model import ModelClient, ModelError
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
@@ -91,6 +94,7 @@ STATE_FILES = (
     "coworker.json", "memory.json", "aliases.json", "drafts.json", "audit.jsonl", "inbox.jsonl",
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
+    "learned.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -132,6 +136,7 @@ class Store:
         self.proposals = MemoryProposals(
             self.dir / "memory_proposals.json", self.memory, self.audit)
         self.requirements = RequirementStore(self.dir / "requirements.json", self.audit)
+        self.learned = LearnedStore(self.dir / "learned.json", self.audit)
         self.practices = PracticeStore(self.dir / "practices.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
@@ -190,6 +195,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             allow_sensitive_model=args.allow_sensitive_model,
             patrol_groups=_split(args.patrol_groups),
             auto_reply_groups=_split(args.auto_reply_groups),
+            auto_learn=args.auto_learn,
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -206,13 +212,16 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"sensitive_model_groups={','.join(profile.sensitive_model_groups) or '-'} "
                        f"external_groups={','.join(profile.external_groups) or '-'} "
                        f"patrol_groups={','.join(profile.patrol_groups) or '-'} "
-                       f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'}")
+                       f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'} "
+                       f"auto_learn={profile.auto_learn}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
               f"{profile.model_host}（{profile.model_name}）")
     if profile.auto_reply_groups:
         print(f"注意：入职后在群 {'、'.join(profile.auto_reply_groups)} 里被 @ 提问会直接回复，不逐条审批")
+    if profile.auto_learn:
+        print("注意：入职后会自动读取所在的内部群来了解团队，包括以后被拉进的新群")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -254,13 +263,14 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群和自动了解团队。"""
     changes = {
         "supervisor": args.supervisor, "department": args.department,
         "department_approver": args.department_approver,
         "draft_approvers": None if args.draft_approvers is None else _split(args.draft_approvers),
         "auto_reply_groups": (
             None if args.auto_reply_groups is None else _split(args.auto_reply_groups)),
+        "auto_learn": None if args.auto_learn is None else args.auto_learn == "on",
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -282,6 +292,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("部门审批人", old.department_approver, new.department_approver),
         ("其他可批准草稿的人", "、".join(old.draft_approvers), "、".join(new.draft_approvers)),
         ("直接回复的群", "、".join(old.auto_reply_groups), "、".join(new.auto_reply_groups)),
+        ("自动了解团队", *("开" if p.auto_learn else "关" for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -649,7 +660,7 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                   f"输入 {today['input_tokens']}、输出 {today['output_tokens']} token"
                   + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
                      if today["unknown_tokens"] else ""))
-            print(f"其中定时任务 {today['scheduled']} 次；" + (
+            print(f"其中定时任务 {today['scheduled']} 次、自动了解团队 {today['learning']} 次；" + (
                 f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
                 if usage.alert_percent else "用量提醒已关闭"))
             print("自动起草（含定时任务）累计 " + _draft_counts(
@@ -683,8 +694,10 @@ def _try_model(
             store.load_onboarding, group, content, client,
             Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
             scheduled=scheduled, requirements=store.requirements, practices=store.practices,
+            learned=store.learned.for_model,
         )
-        result = f"ok messages={reply.message_count} memories={reply.memory_count}"
+        result = (f"ok messages={reply.message_count} memories={reply.memory_count} "
+                  f"learned={reply.learned_count}")
     finally:
         store.audit.append(actor, "schedule.try" if scheduled else "model.try", group,
                            f"model={client.host}/{client.model} result={result}")
@@ -694,9 +707,35 @@ def _try_model(
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
           f"{'任务要求' if scheduled else '问题'}、"
           f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆"
+          f"{f'、{reply.learned_count} 条自动整理的团队情况' if reply.learned_count else ''}"
           f"{'、直属上级的工作要求' if reply.used_requirements else ''}"
           f"{f'、{reply.practice_count} 套做法' if reply.practice_count else ''}；"
           f"{'触发' if scheduled else '提问'}时间按 {format_time(asked_at)} 告诉模型）")
+    return 0
+
+
+def cmd_learned(store: Store, args: argparse.Namespace) -> int:
+    """自动从群里整理的团队情况：查看、删除。"""
+    try:
+        if args.learned_action == "forget":
+            note = store.learned.forget(args.note_id, args.by)
+            print(f"[{note['id']}] 已删除，不再使用：{note['content']}")
+            return 0
+        for group_id, state in store.learned.groups().items():
+            if args.group in (None, group_id):
+                read_at = state.get("read_at")
+                print(f"群 {group_id} {state.get('name', '')} "
+                      f"上次读取 {format_time(read_at) if read_at else '-'}")
+        notes = store.learned.list(args.group, args.all)
+        for note in notes:
+            old = "" if note["status"] == LEARNED_ACTIVE else f"（{note['status']}）"
+            print(f"[{note['id']}]{old} group={note['group_id']} {note['kind']}：{note['content']}"
+                  f"（依据 {basis(note)}，{len(note['sources'])} 条消息）")
+        if not notes:
+            print("（还没有整理出内容）")
+    except (ValueError, KeyError) as exc:
+        print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -923,6 +962,15 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _alert(store: Store, notify, text: str) -> bool:
+    """私聊通知直属上级，返回是否送达。"""
+    try:
+        return notify(store.approvals.supervisor(), text)
+    except ValueError as exc:
+        print(f"[auto] 无法通知直属上级：{exc}", file=sys.stderr)
+        return False
+
+
 def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
     questions: bool, schedule: bool, only: list[str], bot_id: Callable[[], str] = str,
@@ -944,7 +992,7 @@ def _auto_drafter(
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job), requirements=store.requirements,
-            practices=store.practices, bot_id=bot_id(),
+            practices=store.practices, bot_id=bot_id(), learned=store.learned.for_model,
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note}
@@ -965,13 +1013,6 @@ def _auto_drafter(
         ):
             raise ValueError("任务已暂停或删除")
 
-    def alert(text: str) -> bool:
-        try:
-            return notify(store.approvals.supervisor(), text)
-        except ValueError as exc:
-            print(f"[auto] 无法通知直属上级：{exc}", file=sys.stderr)
-            return False
-
     def send(draft_id: str) -> None:
         # 发送前再查一次授权，放行之后被停用或收回授权的不发
         send_draft(store.drafts, draft_id, adapter,
@@ -988,7 +1029,7 @@ def _auto_drafter(
         queue, store.coworker, store.drafts, store.audit, generate,
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
-        alert, questions, collect if schedule else None, usage, only, check, patrol,
+        lambda text: _alert(store, notify, text), questions, collect if schedule else None, usage, only, check, patrol,
         send,
     )
 
@@ -1152,7 +1193,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
             return False
 
-    drafter, bot_id, schedules = None, "", []
+    drafter, learner, bot_id, schedules = None, None, "", []
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1167,6 +1208,13 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
+                store.learned.groups()  # 文件损坏时在这里就拒绝启动
+                # 一直运行，每次按当前档案判定，授权后不用重启
+                learner = Learner(
+                    store.learned, store.coworker, store.audit, adapter,
+                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+                    UsageLog.from_env(store.dir / "usage.jsonl"),
+                    lambda text: _alert(store, notify, text), bot_id, only, drafter.busy)
         except (ValueError, ModelError, FeishuError, OSError) as exc:
             feature = "自动起草" if args.auto_draft else "定时任务"
             print(f"无法启用{feature}：{exc}", file=sys.stderr)
@@ -1363,6 +1411,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
               f"会发给 {profile.model_host}（{profile.model_name}）")
         print(f"直接回复的群：{'、'.join(profile.auto_reply_groups) or '（无）'}；"
               "其余群的回复逐条送审，批准后才发出")
+    if args.auto_draft and profile.auto_learn:
+        print("自动了解团队已启用：每小时读取所在的内部群（learned list 查看整理出的内容）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1378,6 +1428,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
               "不对请设置环境变量 TZ 后重启")
         drafter.start()
+    if learner is not None:
+        learner.start()
     try:
         server.run() if long_connection else server.serve_forever()
     except KeyboardInterrupt:
@@ -1386,6 +1438,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"[ws] {exc}", file=sys.stderr)
         return 1
     finally:
+        if learner is not None:
+            learner.stop()
         if drafter is not None:
             drafter.stop()
     return 0
@@ -1422,6 +1476,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--auto-reply-groups", default="",
                         help="被 @ 提问时直接回复、不逐条审批的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
+    p_init.add_argument("--auto-learn", action="store_true",
+                        help="自动读取所在的内部群来了解团队，包括以后被拉进的新群")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1437,7 +1493,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -1449,6 +1505,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--auto-reply-groups", default=None,
                             help="被 @ 提问时直接回复、不逐条审批的群 ID，逗号分隔，整份替换；"
                                  "填空字符串则全部改回逐条审批")
+    p_handover.add_argument("--auto-learn", choices=["on", "off"], default=None,
+                            help="是否自动读取所在的内部群来了解团队，包括以后被拉进的新群")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
@@ -1540,6 +1598,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_jobs = model_sub.add_parser("jobs", help="最近的自动起草任务及失败、跳过原因")
     p_jobs.add_argument("-n", type=int, default=20)
     p_model.set_defaults(func=cmd_model)
+
+    p_learned = sub.add_parser("learned", help="自动从群里整理的团队情况（见 docs/MODEL-DESIGN.md）")
+    learned_sub = p_learned.add_subparsers(dest="learned_action", required=True)
+    p_learned_list = learned_sub.add_parser("list", help="各群的读取时间和整理出的内容")
+    p_learned_list.add_argument("--group", default=None)
+    p_learned_list.add_argument("--all", action="store_true", help="含已更新、已删除和过期的")
+    p_forget = learned_sub.add_parser("forget", help="删除一条，不再使用")
+    p_forget.add_argument("note_id")
+    p_forget.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_learned.set_defaults(func=cmd_learned)
 
     p_schedule = sub.add_parser(
         "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")

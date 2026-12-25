@@ -100,10 +100,11 @@ class UsageLog:
         return (datetime.fromtimestamp(timestamp).date()
                 == datetime.fromtimestamp(self._clock()).date())
 
-    def start(self, group_id: str, host: str, model: str, scheduled: bool = False) -> str:
+    def start(self, group_id: str, host: str, model: str, scheduled: bool = False,
+              learning: bool = False) -> str:
         """占用一次名额并返回调用编号；达到限额抛 QuotaExceeded。
 
-        定时任务与被 @ 的起草共用同一份限额，scheduled 只用于统计。
+        定时任务、自动了解团队与被 @ 的起草共用同一份限额，scheduled 和 learning 只用于统计。
         """
         with file_lock(self.path):
             starts = [r for r in self._read() if r.get("event") == "start"]
@@ -117,6 +118,7 @@ class UsageLog:
             self._append({
                 "event": "start", "id": call_id, "group": group_id, "host": host, "model": model,
                 **({"scheduled": True} if scheduled else {}),
+                **({"learning": True} if learning else {}),
             })
         return call_id
 
@@ -138,6 +140,7 @@ class UsageLog:
         return {
             "calls": sum(r.get("event") == "start" for r in records),
             "scheduled": sum(bool(r.get("scheduled")) for r in records),
+            "learning": sum(bool(r.get("learning")) for r in records),
             "succeeded": len(done),
             "input_tokens": sum(r.get("input_tokens") or 0 for r in done),
             "output_tokens": sum(r.get("output_tokens") or 0 for r in done),
