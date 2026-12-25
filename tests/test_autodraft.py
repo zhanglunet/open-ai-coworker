@@ -330,6 +330,25 @@ class EndToEndTest(FeishuCase, FakeServerCase):
             self.cli("model", "usage")
         self.assertIn("累计 1 条：批准 1", out.getvalue())
 
+    def test_mention_placeholders_are_readable(self):
+        """占位符不发给模型：@ 本机器人写成「@你」，@ 别人不给姓名。"""
+        with self.running_server("--auto-draft") as post:
+            earlier = self.event("@_user_1 @_user_2 你今天入职了吗", message_id="om_0", age=600)
+            question = self.event("@_user_1 你和 @_user_2 谁负责？")
+            for item in (earlier, question):
+                item["event"]["message"]["mentions"].append(
+                    {"key": "@_user_2", "id": {"open_id": "ou_b"}, "name": "李小明"})
+            post("", payload=earlier)
+            self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
+            post("", payload=question)
+            self.wait_for(lambda: [j["status"] for j in self.jobs()] == ["done", "done"])
+        system, user = json.loads(self.calls[-1][2])["messages"]
+        material = json.loads(user["content"])
+        self.assertEqual([m["内容"] for m in material["近期消息"]], ["@你 @某人 你今天入职了吗"])
+        self.assertEqual(material["要回复的问题"], "你和 @某人 谁负责？")
+        self.assertIn("「你」指的就是你自己", system["content"])
+        self.assertNotIn("李小明", user["content"])
+
     def test_unauthorised_group_not_sent_to_model(self):
         with self.running_server("--auto-draft") as post:
             post("", payload=self.event(chat="g2"))

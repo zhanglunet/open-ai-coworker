@@ -18,6 +18,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 from .approvals import (
     KIND_DEPARTMENT,
@@ -910,7 +911,7 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
 
 def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
-    questions: bool, schedule: bool, only: list[str],
+    questions: bool, schedule: bool, only: list[str], bot_id: Callable[[], str] = str,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -929,7 +930,7 @@ def _auto_drafter(
             ModelClient.from_env(current.model_name), inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job), requirements=store.requirements,
-            practices=store.practices,
+            practices=store.practices, bot_id=bot_id(),
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note}
@@ -1140,7 +1141,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     if args.auto_draft or args.schedule:
         try:
             drafter = _auto_drafter(
-                store, adapter, inbox, notify, args.auto_draft, args.schedule, only)
+                store, adapter, inbox, notify, args.auto_draft, args.schedule, only,
+                lambda: bot_id)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
