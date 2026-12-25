@@ -216,7 +216,7 @@ class ScheduledWorkerTest(ScheduleCase):
         def generate(job):
             self.usage.start(job["group_id"], "h", "m", True)
             self.generated.append(job["message_id"])
-            return self.answer()
+            return self.answer(), {}
 
         def alert(text):
             if self.reachable:

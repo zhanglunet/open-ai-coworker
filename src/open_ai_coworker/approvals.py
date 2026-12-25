@@ -107,6 +107,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["reply_to"], draft["question"]]
     if draft.get("run_id"):
         parts += [draft["run_id"], draft["schedule"], draft["question"]]
+    if draft.get("practice_note"):
+        parts += [draft["practice_note"]]
     return _digest(parts)
 
 
@@ -117,6 +119,8 @@ def _onboarding_digest(onboarding: Onboarding) -> str:
 
 def _draft_lines(draft: dict) -> list[str]:
     lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
+    if draft.get("practice_note"):
+        lines.append(f"参考做法：{draft['practice_note']}")
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
     if draft.get("about"):
@@ -181,8 +185,10 @@ def _practice_lines(item: dict, current: dict | None, profile: CoworkerProfile) 
                   f"什么时候用：{current['when']}", current["steps"]]
     lines.append("来自敏感群，只在该群使用" if group in profile.sensitive_groups
                  else "批准后，其他非敏感的内部群也可使用")
-    later = f"；以后用于起草时会发给模型服务 {profile.model_host}" if profile.model_groups else ""
-    lines.append("目前只保存，还不用于起草" + later)
+    if group in profile.model_groups:
+        lines.append(f"批准后用于起草，会发给模型服务 {profile.model_host}，请确认内容可以外发")
+    else:
+        lines.append("来源群没有获准把消息发给模型，批准后只保存，起草时不会使用")
     return lines
 
 

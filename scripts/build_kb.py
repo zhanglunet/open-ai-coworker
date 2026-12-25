@@ -78,7 +78,7 @@ REQUIREMENTS: list[dict] = [
             "src/open_ai_coworker/storage.py",
         ],
         "tests": ["tests/test_open_ai_coworker.py", "tests/test_governance.py", "tests/test_ontology_memory.py", "tests/test_proposals.py", "tests/test_practices.py"],
-        "manual": "需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。本体关联 about_person/about_project 存稳定编号（urn:onto:...），写入时原文引用经别名表解析、解析不了保留原文标记未解析；recall 按人/项目查、敏感群只报数量，history 看纠正链，link_rate 报关联率分母，见 docs/ontology-pilot.md。群里说「记住……」先存为提议（proposals），直属上级在卡片上批准后才写入（serve-webhook --teach 启用，默认关），见 docs/FEISHU.md 第 10 节。「记住做法：……」教的分步骤做法单独存（practices），按来源群隔离、保留旧版本，也由直属上级批准，还不用于起草。",
+        "manual": "需求出处：PRD 第一期范围第 4 条。rule/skill/fact 三类，纠正 supersede 不删旧。source_group 标注来源群；给某群起草时用 list_for_group 取记忆，不要直接用 list。skill 类条目是技能沉淀入口，流程见 docs/SKILLS.md。本体关联 about_person/about_project 存稳定编号（urn:onto:...），写入时原文引用经别名表解析、解析不了保留原文标记未解析；recall 按人/项目查、敏感群只报数量，history 看纠正链，link_rate 报关联率分母，见 docs/ontology-pilot.md。群里说「记住……」先存为提议（proposals），直属上级在卡片上批准后才写入（serve-webhook --teach 启用，默认关），见 docs/FEISHU.md 第 10 节。「记住做法：……」教的分步骤做法单独存（practices），按来源群隔离、保留旧版本，也由直属上级批准，起草时怎么用见模型接入。",
     },
     {
         "id": "drafts-feishu",
@@ -128,6 +128,9 @@ REQUIREMENTS: list[dict] = [
             "tests/cases/typical_questions.json",
             "scripts/try_patrol.py",
             "tests/cases/patrol_chats.json",
+            "src/open_ai_coworker/practices.py",
+            "scripts/try_practices.py",
+            "tests/cases/practice_questions.json",
         ],
         "tests": [
             "tests/test_model.py",
@@ -139,8 +142,10 @@ REQUIREMENTS: list[dict] = [
             "tests/test_typical_cases.py",
             "tests/test_patrol.py",
             "tests/test_patrol_cases.py",
+            "tests/test_practice_drafting.py",
+            "tests/test_practice_cases.py",
         ],
-        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
+        "manual": "需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。做法（practices，群里教、上级批准）随起草发给模型，由模型自选或按「名称」点名，草稿的 practice_ids / practice_note 记下参考了哪版，改指令前后用 scripts/try_practices.py 试；外部群和巡检不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。",
     },
     {
         "id": "im-wechat",
