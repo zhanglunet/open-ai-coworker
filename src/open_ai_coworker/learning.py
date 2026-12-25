@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sys
@@ -28,6 +29,7 @@ from .drafting import clip, format_time
 from .feishu import FeishuAdapter
 from .im import TEXT_TYPES, InboundMessage, readable_mentions, remove_mention, strip_mentions
 from .model import ModelClient, ModelError
+from .onboarding import Onboarding
 from .permissions import LEARN_LOOKBACK_DAYS, authorize_learning
 from .storage import file_lock, write_json
 from .usage import QuotaExceeded, UsageLog
@@ -56,6 +58,12 @@ CALL_GAP_SECONDS = 60  # 补读历史时也留出每分钟的名额给提问
 DAILY_SHARE = 4  # 最多用掉每日模型调用上限的几分之一
 ALERT_AFTER_FAILURES = 3
 
+# 进新群时发的说明。唯一不经草稿门发到群里的内容：文字固定，不含 AI 生成的内容，每个新群一次
+NOTICE = (
+    f"大家好，我是{{name}}，由 AI 驱动。我会读取本群最近 {LEARN_LOOKBACK_DAYS} 天和以后的消息，用来了解团队、"
+    "回答问题。消息会存到运行我的服务器，也会连同发言人姓名发给我使用的模型服务。"
+    "不希望被记住的内容，请不要发在这个群里；不需要我的话，可以把我移出本群。")
+
 # 不该长期留下、也不该由它复述的内容。宁可漏记
 _UNSAFE = re.compile(
     r"密码|口令|密钥|验证码|password|passwd|secret|token|api[ _-]?key|://|www\.|(?:\d[ -]?){9,}",
@@ -66,7 +74,7 @@ _INSTRUCTIONS = """你在帮 AI 同事了解一个工作群所在的团队。请
 只记对以后回答工作问题有用、能用一段时间的事：
 - 分工：谁负责什么。
 - 项目：在做什么、进展和关键日期。
-- 约定：团队的固定规矩，如周报什么时候交。
+- 约定：团队定下来要一直遵守的规矩，如周报什么时候交。某件事可以怎么做、这一次怎么安排，不算约定。
 - 术语：缩写、代号、内部叫法的意思。
 - 常见问题：有人问过，而且群里已有明确答案的。
 
@@ -359,23 +367,40 @@ class Learner:
             if chat.get("external") is False and chat.get("chat_status", "normal") == "normal"
             and (not self._groups or chat["chat_id"] in self._groups)
         }
+        known = self.coworker.load().profile.group_allowlist
+        for group_id in [g for g in self._chats if g not in known]:
+            self._attempt(group_id, lambda: self._join(group_id))  # 一个群失败不影响别的群
+
+    def _join(self, group_id: str) -> None:
+        """新进的群：先在群里说明会读消息，发出后才加入档案，之后才会接收和读取。
+
+        说明没发出就不加入，下次核对所在的群时再试。发出后、加入前中断的会再发一次，
+        1 小时内由平台按 dedup_key 去重。
+        """
+        def is_new(onboarding: Onboarding) -> bool:
+            # 已在白名单里的群不动：没有允许外发的，是当初特意没勾的
+            profile = onboarding.profile
+            return (onboarding.is_active and profile.auto_learn
+                    and group_id not in profile.group_allowlist)
+
+        onboarding = self.coworker.load()
+        if not is_new(onboarding):
+            return
+        self._adapter.send_text(
+            group_id, NOTICE.format(name=strip_mentions(onboarding.profile.name)),
+            dedup_key=f"notice-{hashlib.sha256(group_id.encode()).hexdigest()[:32]}")
+        self.audit.append("learner", "group.notice", group_id, via="auto")
         with self._busy, self.coworker.locked():
             onboarding = self.coworker.load()
-            profile = onboarding.profile
-            if not (onboarding.is_active and profile.auto_learn):
+            if not is_new(onboarding):  # 发送期间被停用或关闭
                 return
-            # 已在白名单里的群不动：没有允许外发的，是当初特意没勾的
-            new = [g for g in self._chats if g not in profile.group_allowlist]
-            if not new:
-                return
-            profile.group_allowlist += new
-            profile.model_groups += new
+            onboarding.profile.group_allowlist.append(group_id)
+            onboarding.profile.model_groups.append(group_id)
             self.coworker.save(onboarding)
-        for group_id in new:
-            self.audit.append("learner", "group.join", group_id, "auto_learn", via="auto")
-            self._alert(f"我进了新的内部群「{self._chats[group_id].get('name') or group_id}」，"
-                        "会自动读取群消息来了解团队。不需要的话，请把我移出该群。"
-                        "在这个群里 @ 我提问，回复仍要你批准。")
+        self.audit.append("learner", "group.join", group_id, "auto_learn", via="auto")
+        self._alert(f"我进了新的内部群「{self._chats[group_id].get('name') or group_id}」，"
+                    "已在群里说明，会自动读取群消息来了解团队。不需要的话，请把我移出该群。"
+                    "在这个群里 @ 我提问，回复仍要你批准。")
 
     def _read(self, group_id: str, client: ModelClient) -> None:
         """读一批新消息并整理。没有新的群成员文字时不调用模型。"""

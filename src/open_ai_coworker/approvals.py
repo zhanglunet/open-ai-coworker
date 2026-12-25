@@ -255,7 +255,7 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         lines.append("所有回复都要逐条批准后才发出")
     if profile.auto_learn:
         lines.append(
-            "注意：它会自动读取所在的内部群来了解团队，包括以后被拉进的新群；没有 @ 它的消息也会读，"
+            "注意：它会自动读取所在的内部群来了解团队，包括以后被拉进的新群（先在群里发一段固定说明，再开始读）；没有 @ 它的消息也会读，"
             f"第一次读最近 {LEARN_LOOKBACK_DAYS} 天。消息和发言人姓名会发给上述模型服务，"
             "整理出的内容不经人检查，只在来源群里回答时使用。新群里的回复仍要逐条批准"
         )
