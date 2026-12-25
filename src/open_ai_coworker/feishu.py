@@ -9,7 +9,7 @@
   webhook 始终校验 verification token；配置了 Encrypt Key 时另外验签、解密，
   且不再接受明文请求（见 decode_callback 与 feishu_crypto）。
 - HTTP 层可注入（transport callable），单测用 mock，不真连飞书；
-  真实租户验收清单见 docs/FEISHU.md（本代码未经真实租户验收）。
+  真实租户的验收清单和结果见 docs/FEISHU.md（webhook 与加密回调未经真实租户验收）。
 
 发送必须过草稿门：用 drafts.send_draft(queue, draft_id, adapter, authorize)，
 只发 sendable 且通过授权检查的草稿，发完标记 sent 并写审计。

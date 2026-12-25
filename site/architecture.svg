@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 850" width="1120" height="850" role="img" aria-labelledby="t d" font-family="'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei','Noto Sans CJK SC','Noto Sans SC',sans-serif" font-size="15" fill="#10233b">
   <title id="t">Open AI Coworker 系统架构图</title>
-  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里，获授权的群不逐条审批。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书、模型和任务网相关部分未经真实环境验证；其他 IM、业务系统连接器、催办、成本归集还没有做。</desc>
+  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里，获授权的群不逐条审批。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书和模型相关部分只在一个测试群走通了基本流程，任务网部分没有联调；其他 IM、业务系统连接器、催办、成本归集还没有做。</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#10233b"/></marker>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c81e26"/></marker>
@@ -11,7 +11,7 @@
   <rect x="20" y="19" width="26" height="16" rx="2" fill="#eaf3fc" stroke="#1c64b4" stroke-width="2"/>
   <text x="54" y="32" font-size="14">已实现，本机可试</text>
   <rect x="200" y="19" width="26" height="16" rx="2" fill="#fff" stroke="#c81e26" stroke-width="2" stroke-dasharray="5 3"/>
-  <text x="234" y="32" font-size="14">代码已写好，未经真实环境验证</text>
+  <text x="234" y="32" font-size="14">代码已写好，未充分验证</text>
   <rect x="470" y="19" width="26" height="16" rx="2" fill="#c81e26"/>
   <text x="504" y="32" font-size="14">由人批准</text>
   <rect x="620" y="19" width="26" height="16" rx="2" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 3"/>

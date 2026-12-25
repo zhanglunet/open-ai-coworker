@@ -70,7 +70,7 @@
 - [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～4 步已实现）
 - [`docs/DEPLOYMENT-MODES.md`](../DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（第一期已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
-- [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未经真机验收）
+- [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未全面真机验收）
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）

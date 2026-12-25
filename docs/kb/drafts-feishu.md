@@ -1,7 +1,7 @@
 # 草稿门与飞书接入
 
 - 需求 ID：`drafts-feishu`
-- 当前状态：已实现（未经真实租户验收）
+- 当前状态：已实现（基本流程已在真实飞书走通，未全面验收）
 
 <!-- kb:manual:start -->
 需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批，send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。
