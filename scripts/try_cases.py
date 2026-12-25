@@ -6,7 +6,7 @@
 档案、记忆和群消息都建在临时目录，不读取也不改动 .coworker，因此
 不需要真实档案授权，也不计入 model usage 的每日限额。
 
-回复好不好由人判断。自动提示只查是否缺少关键事实、过长、像 Markdown，
+回复好不好由人判断。自动提示只查是否缺少关键事实、出现不该有的说法、过长、像 Markdown，
 有提示不等于答错，没提示也不等于答对。
 
 用法（地址和密钥放环境变量，见 docs/MODEL-DESIGN.md）：
@@ -100,6 +100,7 @@ def hints(case: dict, text: str) -> list[str]:
         for options in case.get("include", [])
         if not any(option in text for option in options)
     ]
+    found += [f"出现了：{word}（请看是不是在否认）" for word in case.get("forbid", []) if word in text]
     if len(text) > LONG_REPLY_CHARS:
         found.append(f"共 {len(text)} 字，超过 {LONG_REPLY_CHARS} 字")
     if _MARKDOWN.search(text):

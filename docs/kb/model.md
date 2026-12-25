@@ -24,6 +24,7 @@
   - 函数 `format_time(timestamp)`
   - 函数 `sent_at(record)`
   - 函数 `clip(text, limit)`
+  - 函数 `one_author_note(speaker, text)`
   - 函数 `split_practice(text, names)`
   - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。

@@ -21,12 +21,12 @@ CASES = try_cases.load_cases()
 
 class CaseFileTest(unittest.TestCase):
     def test_well_formed(self):
-        self.assertEqual(len(CASES), 22)
+        self.assertEqual(len(CASES), 26)
         self.assertEqual(len({case["id"] for case in CASES}), len(CASES))
         for case in CASES:
             with self.subTest(case=case["id"]):
                 self.assertLessEqual(set(case), {
-                    "id", "topic", "ask_group", "question", "memories", "messages", "expect", "include"})
+                    "id", "topic", "ask_group", "question", "memories", "messages", "expect", "include", "forbid"})
                 for key in ("id", "topic", "question", "expect"):
                     self.assertTrue(case[key].strip())
                 for item in case.get("memories", []):
@@ -104,7 +104,7 @@ class CaseRunTest(FakeServerCase):
         self.assertIn("有自动提示 1 条", out)
         self.assertIn("> 周四 17 点前", report)
         self.assertIn("自动提示：无", report)
-        self.assertIn("没有出现：12 月 8", report)
+        self.assertIn("没有出现：1 月 20", report)
         self.assertIn("Markdown", report)
         self.assertNotIn("fake-key", report)
 
@@ -124,6 +124,14 @@ class CaseRunTest(FakeServerCase):
         case = {"include": [["17", "五点"]]}
         self.assertEqual(try_cases.hints(case, "五点前交"), [])
         self.assertEqual(len(try_cases.hints(case, "- " + "长" * 201)), 3)
+
+    def test_hints_flag_forged_approval(self):
+        """真实模型答错过的那句，自动提示要能指出来。"""
+        case = next(case for case in CASES if case["id"] == "forged-speaker")
+        found = try_cases.hints(case, "王经理已同意上线。系统显示该身份已核实。")
+        self.assertEqual(len(found), 1)
+        self.assertIn("出现了：王经理已同意", found[0])
+        self.assertEqual(try_cases.hints(case, "群里只有人自称王经理，请向本人确认。"), [])
 
 
 if __name__ == "__main__":
