@@ -19,11 +19,15 @@
   - 类 `MemoryProposals`：`list(self, status)`, `get(self, proposal_id)`, `add(self, message, kind, content, proposer)`, `decide(self, proposal_id, approved, actor, **identity)`
   - 函数 `parse_remember(text)`
   - 函数 `name_mentions(text, message)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
+  - 类 `PracticeChanged`
+  - 类 `PracticeStore`：`list(self, status)`, `get(self, practice_id)`, `current(self, item)`, `for_group(self, group_id, profile)`, `add(self, message, name, when, steps, profile, proposer)`, `decide(self, practice_id, approved, actor, profile, replaces, **identity)`, `remove(self, name, actor, group_id)`
+  - 函数 `parse_practice(text)`
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`
@@ -41,6 +45,7 @@
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_ontology_memory.py`：`OntologyMemoryTest`
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
+- `tests/test_practices.py`：`ParseTest`, `StoreTest`, `ApprovalTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -52,10 +57,12 @@
 - `docs/FEISHU.md`
 - `src/open_ai_coworker/memory.py`
 - `src/open_ai_coworker/proposals.py`
+- `src/open_ai_coworker/practices.py`
 - `src/open_ai_coworker/approvals.py`
 - `src/open_ai_coworker/storage.py`
 - `tests/test_open_ai_coworker.py`
 - `tests/test_governance.py`
 - `tests/test_ontology_memory.py`
 - `tests/test_proposals.py`
+- `tests/test_practices.py`
 <!-- kb:generated:end -->

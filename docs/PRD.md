@@ -26,10 +26,11 @@
    - 纠正时新增新版本，旧条目标记 `superseded` 并保留（可追溯、可回滚）；已 superseded 的条目不能再次被替代。
    - 支持按 kind 查询，默认只看 active。
    - 群成员可在群里 @ 机器人说「记住……」提出，直属上级在飞书卡片上批准后才写入，来源群为提出时所在的群（docs/FEISHU.md 第 10 节；默认关闭，未经真实租户验收）。
+   - 群成员还可以教一套做法（名称、什么时候用、步骤），同样由直属上级批准，单独保存并保留旧版本；目前还不用于起草（docs/FEISHU.md 第 10 节；默认关闭，未经真实租户验收）。
    - 可关联人员与项目的稳定编号，并按编号查询（docs/ontology-pilot.md）；起草时尚未使用这些关联。
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail，以及 via / auth（操作人身份是否认证）。
-   - 覆盖建档案、交接、入职迁移、记忆写入与群内记忆的提出和裁决、工作要求的修改、草稿入队与裁决。
+   - 覆盖建档案、交接、入职迁移、记忆写入与群内记忆和做法的提出和裁决、做法的停用、工作要求的修改、草稿入队与裁决。
 6. **飞书真接入**（企业自建应用机器人，见 docs/FEISHU.md）
    - IM 抽象层 `im.IMAdapter`（`send_text` / `parse_event` → `InboundMessage`），飞书为第一期实现；第二期其他 IM（企微长连接优先）实现同一接口，个人微信只研究不接入（docs/WECHAT-RESEARCH.md）。
    - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN` / `FEISHU_ENCRYPT_KEY`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。

@@ -3,7 +3,7 @@
 数据目录默认 ./.coworker，可用 --data-dir 指定。目录内文件：
 coworker.json（档案+入职状态+认证模式）、memory.json、drafts.json、audit.jsonl、
 inbox.jsonl（收到的群消息）、people.json（人员名册）、
-approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、
+approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 jobs.json（自动起草任务）、schedules.json（定时任务）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
@@ -22,6 +22,7 @@ from .approvals import (
     KIND_DEPARTMENT,
     KIND_DRAFT,
     KIND_MEMORY,
+    KIND_PRACTICE,
     KIND_REQUIREMENTS,
     KIND_SUPERVISOR,
     Approvals,
@@ -60,6 +61,9 @@ from .permissions import (
     authorize_group_action,
     check_external_mark,
 )
+from .practices import ACTIVE as PRACTICE_ACTIVE
+from .practices import PENDING as PRACTICE_PENDING
+from .practices import PracticeStore, parse_practice
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals, name_mentions, parse_remember
@@ -84,6 +88,7 @@ CARD_TEXT = {
     KIND_SUPERVISOR: ("待审批：AI 同事入职（直属上级）", "批准"),
     KIND_DEPARTMENT: ("待审批：AI 同事入职（部门）", "批准"),
     KIND_MEMORY: ("待审批：记入团队记忆", "批准并记住"),
+    KIND_PRACTICE: ("待审批：教 AI 同事一套做法", "批准并启用"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
 }
 
@@ -114,9 +119,10 @@ class Store:
         self.proposals = MemoryProposals(
             self.dir / "memory_proposals.json", self.memory, self.audit)
         self.requirements = RequirementStore(self.dir / "requirements.json", self.audit)
+        self.practices = PracticeStore(self.dir / "practices.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
-            self.proposals, self.requirements,
+            self.proposals, self.requirements, self.practices,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -268,7 +274,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
-        print("通过后运行 handover --resend，把还没处理的草稿、记忆和工作要求发给现在的审批人")
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法和工作要求发给现在的审批人")
         return _request_onboarding(store, args.actor)
     print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
           "通过后用 draft list --status pending 查看待审批的草稿，"
@@ -277,7 +283,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
 
 
 def _resend_pending(store: Store, actor: str) -> int:
-    """给还没处理的草稿、记忆和工作要求重新发卡片，旧卡片随之作废。"""
+    """给还没处理的草稿、记忆、做法和工作要求重新发卡片，旧卡片随之作废。"""
     onboarding = store.load_onboarding()
     if not onboarding.is_active:
         print(f"同事当前状态 {onboarding.status}，入职审批通过后再补发", file=sys.stderr)
@@ -290,6 +296,8 @@ def _resend_pending(store: Store, actor: str) -> int:
     items = [(f"草稿 [{d['id']}]", store.approvals.create_draft, (d["id"],)) for d in recent]
     items += [(f"记忆提议 [{p['id']}]", store.approvals.create_memory, (p["id"],))
               for p in store.proposals.list(status=PROPOSAL_PENDING)]
+    items += [(f"做法 [{p['id']}]", store.approvals.create_practice, (p["id"],))
+              for p in store.practices.list(PRACTICE_PENDING)]
     if store.requirements.pending():
         items.append(("工作要求", store.approvals.create_requirements, ()))
     failed = 0
@@ -444,6 +452,46 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
     for entry in entries:
         print(f"[{entry['id']}] {entry['kind']} v{entry['version']} "
               f"({entry['status']}, 来源 {entry['source']}, 群 {entry.get('source_group') or '-'}) {entry['content']}")
+    return 0
+
+
+def cmd_practice(store: Store, args: argparse.Namespace) -> int:
+    """群里教的做法：查看、停用、重发审批卡片。教和更新只能在群里（见 docs/FEISHU.md）。"""
+    action = args.practice_action
+    try:
+        if action == "remove":
+            item = store.practices.remove(args.name, args.by, args.group)
+            print(f"做法「{item['name']}」已停用；记录仍保留，可以在群里重新教")
+        elif action == "request-approval":
+            names = _deliver(store, FeishuAdapter.from_env(),
+                             store.approvals.create_practice(args.practice_id, args.by))
+            print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 才能接收点击结果")
+        elif action == "list":
+            items = (store.practices.for_group(args.group, store.load_onboarding().profile)
+                     if args.group else store.practices.list(PRACTICE_ACTIVE))
+            pending = [] if args.group else store.practices.list(PRACTICE_PENDING)
+            for item in items:
+                print(f"「{item['name']}」第 {item['version']} 版 group={item['group_id']} "
+                      f"什么时候用：{item['when']}")
+            for item in pending:
+                print(f"[{item['id']}] 待审批「{item['name']}」group={item['group_id']} "
+                      f"提出人={item['proposer'] or item['proposer_open_id']}")
+            if not items and not pending:
+                print("（没有做法）")
+        else:
+            items = [i for i in store.practices.list(PRACTICE_ACTIVE if action == "show" else None)
+                     if i["name"] == args.name]
+            if not items:
+                raise KeyError(f"没有{'启用中的' if action == 'show' else ''}做法「{args.name}」")
+            for item in items:
+                print(f"[{item['id']}] {item['status']} 第 {item['version'] or '-'} 版 "
+                      f"group={item['group_id']} {item['created_at']} "
+                      f"提出人 {item['proposer'] or item['proposer_open_id']} "
+                      f"裁决 {item['decided_by'] or '-'}\n"
+                      f"什么时候用：{item['when']}\n步骤：\n{item['steps']}")
+    except (FeishuError, OSError, ValueError, KeyError) as exc:
+        print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -899,6 +947,8 @@ def _auto_drafter(
 
 
 def _quote(proposal: dict) -> str:
+    if "steps" in proposal:
+        return f"你教的做法「{proposal['name']}」"
     content = proposal["content"]
     return f"你提出的「{strip_mentions(content[:30])}{'…' if len(content) > 30 else ''}」"
 
@@ -927,19 +977,25 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
     inbox = Inbox(store.dir / "inbox.jsonl")
 
     def remember(message, taught: list) -> bool:
-        """「@机器人 记住……」：记下提议，审批卡片等响应飞书之后再发。"""
-        request = parse_remember(name_mentions(question_for(message, bot_id), message))
-        if request is None:
-            return False
+        """「@机器人 记住……」：记下提议或做法，审批卡片等响应飞书之后再发。"""
+        text = name_mentions(question_for(message, bot_id), message)
         person = store.people.find_active(open_id=message.sender_id)
+        proposer, kind = person["name"] if person else "", KIND_MEMORY
         try:
-            proposal = store.proposals.add(message, *request, person["name"] if person else "")
+            if practice := parse_practice(text):
+                kind = KIND_PRACTICE
+                proposal = store.practices.add(
+                    message, *practice, store.coworker.load().profile, proposer)
+            elif request := parse_remember(text):
+                proposal = store.proposals.add(message, *request, proposer)
+            else:
+                return False
         except ValueError as exc:
-            taught.append((message.sender_id, None, f"没有记下：{exc}。"))
+            taught.append((message.sender_id, None, f"没有记下：{exc}" + ("" if "\n" in str(exc) else "。")))
             return True
         # 重复推送不再发卡片，除非上次在创建审批请求之前就中断了
         if (proposal["status"] == PROPOSAL_PENDING
-                and not store.approvals.requested(KIND_MEMORY, proposal["id"])):
+                and not store.approvals.requested(kind, proposal["id"])):
             taught.append((message.sender_id, proposal, ""))
         return True
 
@@ -947,17 +1003,21 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
         for open_id, proposal, text in taught:
             if proposal is not None:
                 quoted = _quote(proposal)
+                is_practice = "steps" in proposal
+                create = (store.approvals.create_practice if is_practice
+                          else store.approvals.create_memory)
                 try:
-                    names = _deliver(store, adapter, store.approvals.create_memory(
+                    names = _deliver(store, adapter, create(
                         proposal["id"], proposal["proposer"] or open_id))
-                    print(f"[memory] 提议 [{proposal['id']}] 审批卡片已发给 {names}")
+                    print(f"[teach] 提议 [{proposal['id']}] 审批卡片已发给 {names}")
                     profile = store.coworker.load().profile
                     if proposal["group_id"] in profile.external_groups:
                         names = "负责人"  # 提出人可能是外部人员，不告诉上级姓名
-                    text = f"{quoted}已提交给 {names} 审批，批准后才会记住。"
+                    text = f"{quoted}已提交给 {names} 审批，批准后才会{'启用' if is_practice else '记住'}。"
                 except (FeishuError, OSError, ValueError, KeyError) as exc:
-                    print(f"[memory] 提议 [{proposal['id']}] 审批卡片未发出，排除问题后运行 "
-                          f"memory request-approval：{exc}", file=sys.stderr)
+                    print(f"[teach] 提议 [{proposal['id']}] 审批卡片未发出，排除问题后运行 "
+                          f"{'practice' if is_practice else 'memory'} request-approval：{exc}",
+                          file=sys.stderr)
                     text = f"{quoted}暂时没能送审，请联系管理员。"
             notify({"name": open_id, "open_id": open_id}, text)
 
@@ -1088,19 +1148,24 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             notify(outcome.person, "你的批准已生效，但部门审批卡片没有发出。"
                                    "请让管理员运行 onboard request-approval 重发。")
 
-    def report_memory(outcome) -> None:
+    def report_taught(outcome) -> None:
         """把审批结果私聊告诉提出人；上级自己提的不用再说。"""
-        proposal = store.proposals.get(outcome.request["target"])
+        is_practice = outcome.request["kind"] == KIND_PRACTICE
+        proposal = (store.practices if is_practice else store.proposals).get(
+            outcome.request["target"])
         open_id = proposal["proposer_open_id"]
-        print(f"[memory] 提议 [{proposal['id']}] {proposal['status']}")
+        print(f"[teach] 提议 [{proposal['id']}] {proposal['status']}")
         if open_id != outcome.person["open_id"]:
-            result = "已获批准，已记入团队记忆。" if outcome.approved else "没有获批，不会记住。"
+            if is_practice:
+                result = "已获批准，已启用。" if outcome.approved else "没有获批，不会启用。"
+            else:
+                result = "已获批准，已记入团队记忆。" if outcome.approved else "没有获批，不会记住。"
             notify({"name": open_id, "open_id": open_id}, _quote(proposal) + result)
 
     def after_decision(outcome) -> None:
         kind = outcome.request["kind"]
-        if kind == KIND_MEMORY:
-            report_memory(outcome)
+        if kind in (KIND_MEMORY, KIND_PRACTICE):
+            report_taught(outcome)
             return
         if kind == KIND_REQUIREMENTS:
             print(f"[requirements] 新的工作要求{'已生效' if outcome.approved else '未获批准'}")
@@ -1158,6 +1223,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                     (KIND_DRAFT, False): "这条草稿不会发送。",
                     (KIND_MEMORY, True): "已记入团队记忆。",
                     (KIND_MEMORY, False): "不会记入团队记忆。",
+                    (KIND_PRACTICE, True): "这套做法已启用。",
+                    (KIND_PRACTICE, False): "这套做法不会启用，原有的版本不受影响。",
                     (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
                     (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
                     (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
@@ -1327,6 +1394,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_request.add_argument("proposal_id")
     p_mem_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_memory.set_defaults(func=cmd_memory)
+
+    p_practice = sub.add_parser("practice", help="做法：群里教的、分步骤的写法（见 docs/FEISHU.md）")
+    practice_sub = p_practice.add_subparsers(dest="practice_action", required=True)
+    p_prac_list = practice_sub.add_parser("list", help="启用中和待审批的做法")
+    p_prac_list.add_argument("--group", default=None, help="只列该群能用的")
+    for verb, text in (("show", "看步骤"), ("history", "全部版本，含停用的"), ("remove", "停用")):
+        p = practice_sub.add_parser(verb, help=text)
+        p.add_argument("name", help="做法名称")
+        if verb == "remove":
+            p.add_argument("--group", default=None, help="来源群；多个群有同名做法时必填")
+            p.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_prac_request = practice_sub.add_parser(
+        "request-approval", help="把待审批的做法以卡片私聊发给直属上级（重复运行即重发）")
+    p_prac_request.add_argument("practice_id")
+    p_prac_request.add_argument("--by", default="coworker", help="发起人（记审计）")
+    p_practice.set_defaults(func=cmd_practice)
 
     p_req = sub.add_parser("requirements", help="工作要求：直属上级规定的做事方式，起草时按它来")
     req_sub = p_req.add_subparsers(dest="requirements_action", required=True)
