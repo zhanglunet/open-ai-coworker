@@ -93,7 +93,7 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 
 白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
 同一条消息按 `message_id` 去重。记录里的 `reply_to` 是它直接回复的那条消息的 ID，
-`sender_type` 是发送者类型（如 `user`）；目前只保存，不用于起草，也不发给模型。
+`sender_type` 是发送者类型（如 `user`）；只用于群内巡检（见 [MODEL-DESIGN.md](MODEL-DESIGN.md#群内巡检)），不用于起草。
 旧记录没有这两项，不会补上。
 加 `--auto-draft` 后，群里 @ 机器人的问题会自动起草并发审批卡片，批准后
 回复原消息；默认关闭，启用方法见 [MODEL-DESIGN.md](MODEL-DESIGN.md)。
