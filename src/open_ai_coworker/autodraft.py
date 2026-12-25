@@ -355,6 +355,8 @@ class AutoDrafter:
                 f"草稿 [{existing['id']}] 保留但不再自动{'发送' if unsent else '送审'}" if existing else "不再起草"))
         self._check(job)
         if existing is not None:  # 上次存完草稿后中断
+            if is_private(job):
+                self._private.recheck(existing)
             return existing
         # 生成前读取：生成期间才标为外部群的，草稿不带标记，之后批准会被拒绝
         external = job["group_id"] in self.coworker.load().profile.external_groups

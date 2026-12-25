@@ -61,7 +61,7 @@
   - 函数 `is_internal_chat(chat)`
   - 函数 `basis(note)`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
-  - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `generate(self, job)`, `report_failure(self, job, error)`
+  - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`
   - 函数 `private_question(message)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`

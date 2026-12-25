@@ -149,6 +149,16 @@ class PrivateChat:
             raise error
         return groups
 
+    def recheck(self, draft: dict) -> None:
+        """中断后接着发以前存下的草稿前调用：提问人可能已退群，群也可能变成外部群。"""
+        onboarding = self._coworker.load()
+        decision = self.authorize_reply(onboarding, draft)
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        person = self._people.find_active(person_id=draft["private_to"])
+        if not set(draft["source_groups"]) <= set(self.shared_groups(onboarding, person["open_id"])):
+            raise ValueError("起草时用到的群，提问人现在已不能问")
+
     def _earlier(self, job: dict, groups: Collection[str]) -> list[dict]:
         """刚才的几轮问答。用到过现在不能用的群的，不再带上。"""
         found = [

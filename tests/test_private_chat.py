@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import InboundMessage, feishu  # noqa: E402
+from open_ai_coworker.autodraft import JobQueue  # noqa: E402
 from open_ai_coworker.approvals import _profile_lines  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, AUTH_FEISHU, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import (  # noqa: E402
@@ -222,6 +223,26 @@ class EndToEndTest(AutoDraftEndToEnd):
         system, material = self.prompt()
         self.assertNotIn("记忆g1", system)
         self.assertNotIn("之前的问答", material)
+
+    def resume(self, message_id):
+        """上次存完并放行了草稿、还没发出就中断，重启后接着处理。"""
+        person = self.store.people.find_active(name="王经理")["id"]
+        JobQueue(self.dir / "jobs.json").add(InboundMessage(
+            "feishu", CHAT, "ou_wang", "问题", message_id), "问题", person)
+        saved = self.store.drafts.add(
+            f"已存{message_id}", CHAT, "小同", reply_to=message_id, question="问题",
+            private_to=person, source_groups=["g1"])
+        self.store.drafts.approve_auto(saved["id"], "")
+        with contextlib.redirect_stderr(io.StringIO()), self.running_server("--auto-draft"):
+            self.wait_for(lambda: self.jobs()[-1]["status"] not in ("queued", "running"))
+        return self.jobs()[-1]["status"]
+
+    def test_interrupted_reply_rechecks_membership(self):
+        self.grant()
+        self.assertEqual(self.resume("om_r1"), "done")
+        self.members["g1"].remove("ou_wang")
+        self.assertEqual(self.resume("om_r2"), "skipped")
+        self.assertEqual((self.replies, self.calls), ([("om_r1", "已存om_r1")], []))
 
     def test_groups_option_narrows(self):
         self.grant()
