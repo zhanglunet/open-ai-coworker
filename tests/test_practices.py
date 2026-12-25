@@ -129,6 +129,12 @@ class StoreTest(PracticeCase):
         with self.assertRaisesRegex(ValueError, "换个名称"):
             self.approve(second)
 
+    def test_external_group_does_not_hold_name(self):
+        self.approve(self.teach("g1"))
+        self.init("--force", "--external-groups", "g1")
+        self.approve(self.teach("g2"))
+        self.assertEqual(self.usable("g2"), [(NAME, 1)])
+
     def test_limit_per_group(self):
         for number in range(MAX_PER_GROUP):  # 两个普通群合计
             self.approve(self.teach("g1" if number % 2 else "g2", name=f"做法{number}"))

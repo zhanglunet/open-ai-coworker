@@ -133,6 +133,7 @@ class PracticeStore:
         if any(
             other["status"] == ACTIVE and other["name"] == item["name"]
             and other["group_id"] != group
+            and not policy.is_external_group(other["group_id"])
             and policy.can_use_memory_across_groups(other["group_id"], group).allowed
             for other in items
         ):
