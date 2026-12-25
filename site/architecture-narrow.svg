@@ -91,8 +91,8 @@
   <text x="294.0" y="1175.5" font-size="18" font-weight="700" text-anchor="middle">业务系统连接器</text>
   <text x="294.0" y="1198.5" font-size="14" fill="#46586d" text-anchor="middle">MCP</text>
   <rect x="16" y="1222" width="180" height="68" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
-  <text x="106.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">催办与巡检</text>
-  <text x="106.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">主动跟进进度、发现问题</text>
+  <text x="106.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">催办</text>
+  <text x="106.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">主动跟进进度</text>
   <rect x="204" y="1222" width="180" height="68" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
   <text x="294.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">成本归集</text>
   <text x="294.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">点数额度、部门成本</text>
