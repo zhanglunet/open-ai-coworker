@@ -2,7 +2,7 @@
 （方案见 docs/MODEL-DESIGN.md）。
 
 由档案的 auto_learn 统一授权，不逐条审批。没有人先看过，所以靠缩小后果来防误学：
-只在来源群里使用；每条都要指明依据的消息，记下时间和发言人；像密钥、号码、链接的
+只用于回答来源群里的提问，以及来源群成员的私聊提问（见 private_chat）；每条都要指明依据的消息，记下时间和发言人；像密钥、号码、链接的
 不记；半年没有再提到就不用；可以查看和删除，旧内容保留。它与人工批准的团队记忆
 （memory）分开存放，两者冲突时以团队记忆为准。
 
@@ -48,6 +48,7 @@ MAX_NOTE_CHARS = 120
 MAX_NOTES = 60  # 每个群
 MAX_SOURCES = 10  # 反复确认的，只留最近几条依据
 MAX_REPLY_CHARS = 4000  # 回答一个问题时最多用多少
+MAX_PRIVATE_CHARS = 8000  # 私聊时合计几个群的，放宽一些
 NOTE_DAYS = 180
 
 POLL_SECONDS = 5
@@ -140,13 +141,13 @@ class LearnedStore:
 
     def for_model(self, group_id: str) -> list[dict]:
         """回答该群提问时可用的内容，新的优先，总长有上限。能不能用由调用方判定。"""
-        chosen, total = [], 0
-        for note in reversed(self.list(group_id)):
-            total += len(note["content"])
-            if total > MAX_REPLY_CHARS:
-                break
-            chosen.append({"类别": note["kind"], "内容": note["content"], "依据": basis(note)})
-        return chosen[::-1]
+        return [_for_model(note) for note in _newest(self.list(group_id), MAX_REPLY_CHARS)]
+
+    def for_private(self, groups: dict[str, str]) -> list[dict]:
+        """回答私聊提问时可用的内容，注明来自哪个群。groups 是可用的群 ID -> 群名。"""
+        notes = [note for note in self.list() if note["group_id"] in groups]
+        return [{"群": groups[note["group_id"]], **_for_model(note)}
+                for note in _newest(notes, MAX_PRIVATE_CHARS)]
 
     def forget(self, note_id: str, actor: str) -> dict:
         """停用一条。读过的消息不会再读，所以不会从旧消息里重新学到。"""
@@ -203,6 +204,26 @@ class LearnedStore:
         if applied:
             self.audit.append("learner", "learned.update", group_id, f"changes={applied}", via="auto")
         return applied
+
+
+def _newest(notes: list[dict], limit: int) -> list[dict]:
+    """从旧到新的条目里，取合计不超过 limit 字的最新几条，顺序不变。"""
+    chosen, total = [], 0
+    for note in reversed(notes):
+        total += len(note["content"])
+        if total > limit:
+            break
+        chosen.append(note)
+    return chosen[::-1]
+
+
+def _for_model(note: dict) -> dict:
+    return {"类别": note["kind"], "内容": note["content"], "依据": basis(note)}
+
+
+def is_internal_chat(chat: dict) -> bool:
+    """是否正常的内部群。说不清是不是外部群的，按外部群处理。"""
+    return chat.get("external") is False and chat.get("chat_status", "normal") == "normal"
 
 
 def _text(message: InboundMessage, bot_id: str) -> str:
@@ -366,7 +387,7 @@ class Learner:
         self._chats = {}  # 查不到时先不读，免得读到刚变成外部群的
         self._chats = {
             chat["chat_id"]: chat for chat in self._adapter.joined_chats()
-            if chat.get("external") is False and chat.get("chat_status", "normal") == "normal"
+            if is_internal_chat(chat)
             and (not self._groups or chat["chat_id"] in self._groups)
         }
         known = self.coworker.load().profile.group_allowlist

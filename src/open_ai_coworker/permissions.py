@@ -3,13 +3,14 @@
 默认策略：不在白名单的群不可读；敏感群的记忆不跨群使用；
 外部群只使用该群自己的记忆，连未标注来源群的通用记忆也不用；
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
-被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批。
+被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批；
+私聊提问按人授权（private_chat_users），内容按提问人所在的群限定。
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .onboarding import Onboarding
+from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
 
 WRITE_AUTO_SCOPE = "write:auto"
@@ -125,6 +126,45 @@ def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:
     if draft["created_by"] != profile.name or draft.get("allow_mentions"):
         return Decision(False, "人工录入或会 @ 人的草稿须逐条审批")
     return Decision(True, "档案已授权在该群直接回复")
+
+
+def private_chat_groups(profile: CoworkerProfile) -> list[str]:
+    """内容可以用来回答私聊的群。敏感群、外部群的内容不出本群。提问人在不在群里另查。"""
+    return [g for g in profile.model_groups
+            if g not in profile.sensitive_groups and g not in profile.external_groups]
+
+
+def authorize_private_chat(onboarding: Onboarding, person: dict | None) -> Decision:
+    """能否回答此人的私聊提问。person 是名册里已生效的人员，查不到则为 None。"""
+    profile = onboarding.profile
+    if not onboarding.is_active:
+        return Decision(False, f"{profile.name} 当前状态 {onboarding.status}，入职审批通过后才能工作")
+    policy = PermissionPolicy(profile)
+    for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
+        if not policy.has_scope(scope):
+            return Decision(False, f"档案 scopes 未声明 {scope}")
+    if person is None or person["name"] not in profile.private_chat_users:
+        return Decision(False, "档案未授权此人私聊提问")
+    if (onboarding.auth_mode == AUTH_FEISHU
+            and profile.approver_ids.get(person["name"]) != person["id"]):
+        return Decision(False, f"{person['name']} 换过绑定，须重新走入职审批")
+    return Decision(True, "档案已授权私聊提问")
+
+
+def authorize_private_reply(
+    onboarding: Onboarding, person: dict | None, draft: dict
+) -> Decision:
+    """能否把这条草稿直接发给私聊提问的人。"""
+    decision = authorize_private_chat(onboarding, person)
+    if not decision.allowed:
+        return decision
+    if draft.get("private_to") != person["id"] or not draft.get("reply_to"):
+        return Decision(False, "只能回复本人的私聊提问")
+    if draft["created_by"] != onboarding.profile.name or draft.get("allow_mentions"):
+        return Decision(False, "人工录入或会 @ 人的草稿不能直接回复")
+    if not set(draft["source_groups"]) <= set(private_chat_groups(onboarding.profile)):
+        return Decision(False, "起草时用到的群已不能用于私聊")
+    return decision
 
 
 def authorize_model_use(

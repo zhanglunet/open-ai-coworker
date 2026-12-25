@@ -20,7 +20,7 @@ from .storage import file_lock, write_json
 
 
 def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
-    """把档案里各审批人的姓名固定为名册人员 ID（写入 profile.approver_ids）。
+    """把档案里各审批人和可私聊提问的人固定为名册人员 ID（写入 profile.approver_ids）。
 
     固定之后按 ID 认人：审批人换账号须重新固定并重新走入职审批，
     不能靠停用后用同名绑定新账号来悄悄换人。
@@ -30,10 +30,10 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
     names = [profile.supervisor, profile.department_approver, *profile.draft_approvers]
     if profile.name in names:
         raise ValueError(f"AI 同事 {profile.name} 不能担任审批人")
-    found = {name: people.find_active(name=name) for name in names}
+    found = {name: people.find_active(name=name) for name in [*names, *profile.private_chat_users]}
     missing = [name for name, person in found.items() if person is None]
     if missing:
-        raise ValueError(f"以下审批人尚未绑定飞书账号：{missing}，先运行 people invite")
+        raise ValueError(f"以下审批人或可私聊提问的人尚未绑定飞书账号：{missing}，先运行 people invite")
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
 
 
@@ -50,7 +50,7 @@ def _handover_profile(
     old: CoworkerProfile, supervisor: str | None, department: str | None,
     department_approver: str | None, draft_approvers: list[str] | None,
     allow_same_approver: bool, auto_reply_groups: list[str] | None = None,
-    auto_learn: bool | None = None,
+    auto_learn: bool | None = None, private_chat_users: list[str] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -75,11 +75,15 @@ def _handover_profile(
         data["auto_reply_groups"] = auto_reply_groups
     if auto_learn is not None:
         data["auto_learn"] = auto_learn
+    if private_chat_users is not None:
+        data["private_chat_users"] = private_chat_users
+    elif data["supervisor"] != old.supervisor:  # 原上级不留下私聊提问的权限
+        data["private_chat_users"] = [n for n in old.private_chat_users if n != old.supervisor]
     new = CoworkerProfile.from_dict(data)
     if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
-              "auto_reply_groups", "auto_learn")
+              "auto_reply_groups", "auto_learn", "private_chat_users")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -152,9 +156,9 @@ class CoworkerStore:
         supervisor: str | None = None, department: str | None = None,
         department_approver: str | None = None, draft_approvers: list[str] | None = None,
         allow_same_approver: bool = False, auto_reply_groups: list[str] | None = None,
-        auto_learn: bool | None = None,
+        auto_learn: bool | None = None, private_chat_users: list[str] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -168,7 +172,7 @@ class CoworkerStore:
             old = current.profile
             new = _handover_profile(
                 old, supervisor, department, department_approver, draft_approvers,
-                allow_same_approver, auto_reply_groups, auto_learn)
+                allow_same_approver, auto_reply_groups, auto_learn, private_chat_users)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -189,6 +193,8 @@ class CoworkerStore:
                 f"auto_reply_groups={','.join(old.auto_reply_groups) or '-'} -> "
                 f"{','.join(new.auto_reply_groups) or '-'} "
                 f"auto_learn={old.auto_learn} -> {new.auto_learn} "
+                f"private_chat_users={','.join(old.private_chat_users) or '-'} -> "
+                f"{','.join(new.private_chat_users) or '-'} "
                 f"status={current.status} revoked_drafts={revoked}",
             )
             if not suspended:

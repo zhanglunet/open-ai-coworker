@@ -252,12 +252,18 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             f"{joined(profile.auto_reply_groups)}"
         )
     elif profile.model_groups:
-        lines.append("所有回复都要逐条批准后才发出")
+        lines.append("群里的所有回复都要逐条批准后才发出")
     if profile.auto_learn:
         lines.append(
             "注意：它会自动读取所在的内部群来了解团队，包括以后被拉进的新群（先在群里发一段固定说明，再开始读）；没有 @ 它的消息也会读，"
             f"第一次读最近 {LEARN_LOOKBACK_DAYS} 天。消息和发言人姓名会发给上述模型服务，"
-            "整理出的内容不经人检查，只在来源群里回答时使用。新群里的回复仍要逐条批准"
+            "整理出的内容不经人检查，只用于回答来源群里的提问。新群里的回复仍要逐条批准"
+        )
+    if profile.private_chat_users:
+        lines.append(
+            "注意：这些人可以私聊向它提问，由 AI 直接回复，发出前没有人检查。只用提问人自己也在的"
+            "内部群的内容和未标注来源群的团队记忆，不用敏感群和外部群的；提问人的姓名会发给上述模型服务："
+            f"{joined(profile.private_chat_users)}"
         )
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
