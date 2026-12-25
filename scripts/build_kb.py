@@ -83,7 +83,7 @@ REQUIREMENTS: list[dict] = [
     {
         "id": "drafts-feishu",
         "title": "草稿门与飞书接入",
-        "status": "已实现（未经真实租户验收）",
+        "status": "已实现（基本流程已在真实飞书走通，未全面验收）",
         "docs": ["docs/PRD.md", "docs/FEISHU.md"],
         "files": [
             "src/open_ai_coworker/drafts.py",
@@ -105,12 +105,12 @@ REQUIREMENTS: list[dict] = [
             "tests/test_governance.py",
             "tests/test_open_ai_coworker.py",
         ],
-        "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批（例外：档案 auto_reply_groups 里的群回答提问时按授权放行，decided_by 记 auto_reply），send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）；serve-ws 用官方 SDK 的长连接收事件（feishu_ws，可选依赖 requirements-ws.txt，版本固定），与 webhook 共用处理流程。真机验收清单在 docs/FEISHU.md，未验收前不要宣称已接通生产。",
+        "manual": "需求出处：PRD 第一期范围第 3、6 条与 docs/FEISHU.md。AI 只起草、人工批准后 sendable、起草人不能自批（例外：档案 auto_reply_groups 里的群回答提问时按授权放行，decided_by 记 auto_reply），send_draft 须过授权检查、跨进程只发一次并标 sent；收消息按 message_id 去重；卡片审批在 approvals，点击人只认飞书回调的 open_id，方案见 docs/AUTH-DESIGN.md；飞书凭据只读环境变量；webhook 始终校验 verification token，配置 FEISHU_ENCRYPT_KEY 后另外验签、解密并拒绝明文（feishu_crypto，可选依赖 cryptography）；serve-ws 用官方 SDK 的长连接收事件（feishu_ws，可选依赖 requirements-ws.txt，版本固定），与 webhook 共用处理流程。真机验收清单和结果在 docs/FEISHU.md，没有打勾的项目不要宣称已验收。",
     },
     {
         "id": "model",
         "title": "模型接入与自动起草",
-        "status": "已实现、默认关闭（未经真实模型与飞书租户验收）",
+        "status": "已实现、默认关闭（自动起草等基本流程已在真实飞书走通，定时任务、巡检等未验收）",
         "docs": ["docs/MODEL-DESIGN.md"],
         "files": [
             "src/open_ai_coworker/model.py",

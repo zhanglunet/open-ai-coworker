@@ -21,8 +21,8 @@
 | 档案与入职审批 | 已实现 | [identity-onboarding.md](identity-onboarding.md) |
 | 权限边界 | 已实现 | [permissions.md](permissions.md) |
 | 团队记忆 | 已实现（v1） | [memory.md](memory.md) |
-| 草稿门与飞书接入 | 已实现（未经真实租户验收） | [drafts-feishu.md](drafts-feishu.md) |
-| 模型接入与自动起草 | 已实现、默认关闭（未经真实模型与飞书租户验收） | [model.md](model.md) |
+| 草稿门与飞书接入 | 已实现（基本流程已在真实飞书走通，未全面验收） | [drafts-feishu.md](drafts-feishu.md) |
+| 模型接入与自动起草 | 已实现、默认关闭（自动起草等基本流程已在真实飞书走通，定时任务、巡检等未验收） | [model.md](model.md) |
 | IM 抽象与微信研究 | 飞书已实现；微信为研究结论（不接入） | [im-wechat.md](im-wechat.md) |
 | 与任务网/AgentNet 结合 | 领单客户端+模拟服务端已实现，未联调 | [tasknet-agentnet.md](tasknet-agentnet.md) |
 | 技能层（引用 Superpowers / livepowers） | 引用已落地；装配工具二期 | [skills.md](skills.md) |

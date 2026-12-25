@@ -10,14 +10,14 @@
    - 档案字段：姓名、部门、直属上级、可协作同事、scopes（能力范围）、群白名单、敏感群、有外部人员的群。
    - 状态机：`draft → pending_supervisor → pending_department → active`；可 `suspended`；停用恢复回到 `draft` 重新审批。
    - 直属上级审批只能由档案中的直属上级本人执行；部门审批人可在档案中指定，默认不能与上级是同一人；审批被拒回到 `draft`；非法迁移抛错；每次迁移写审计。
-   - 交接：一条命令换直属上级、部门或审批人，群、授权、记忆与定时任务保留；旧批准作废，重新走两道入职审批（docs/AUTH-DESIGN.md「交接」；未经真实租户验收）。
+   - 交接：一条命令换直属上级、部门或审批人，群、授权、记忆与定时任务保留；旧批准作废，重新走两道入职审批（docs/AUTH-DESIGN.md「交接」；在真实租户只试过改授权，换上级和部门未验收）。
    - 工作要求：直属上级规定的做事方式（语气、格式、侧重点），可随时整份替换，不用重新入职审批；不改变权限边界，不用于外部群（docs/MODEL-DESIGN.md「工作要求」；未经真实租户验收）。
 2. **权限边界**
    - 群白名单：不在白名单的群不可读，也不可起草/发送。
    - 统一闸门：收消息、起草、发送都按当前档案检查在职状态、scope 与群白名单；停用后立即失效。
    - 敏感群隔离：敏感群沉淀的记忆不跨群使用，也不向敏感群注入其他群记忆。记忆以 `source_group` 标注来源群，未标注视为内部通用。来源群移出白名单后，其记忆也不再外用。
    - 外部群：有外部人员的群须人工标出（`external_groups`），起草时只使用来源就是该群的记忆，未标注来源群的通用记忆也不用；草稿卡片提醒审批人；标记之前生成的草稿不能再批准或发送（docs/FEISHU.md 第 3 节；未经真实租户验收）。
-   - 写操作默认需要人工审批；档案 scopes 含 `write:auto` 才免审批（策略已定义，本期飞书发送不启用，一律走草稿门）；例外是自动了解团队进新群时的固定说明，以及按群授权的直接回复（`auto_reply_groups`），随入职审批批准一次，只用于回答 @ 它的提问（docs/MODEL-DESIGN.md「直接回复」；默认关闭，未经真实租户验收）；未声明的 scope 直接拒绝。
+   - 写操作默认需要人工审批；档案 scopes 含 `write:auto` 才免审批（策略已定义，本期飞书发送不启用，一律走草稿门）；例外是自动了解团队进新群时的固定说明，以及按群授权的直接回复（`auto_reply_groups`），随入职审批批准一次，只用于回答 @ 它的提问（docs/MODEL-DESIGN.md「直接回复」；默认关闭，基本流程已在真实飞书走通，未全面验收）；未声明的 scope 直接拒绝。
 3. **只读 + 起草回复，人工确认**
    - AI 只生成回复草稿入队（pending）；人工 approve 后标记 `sendable`，reject 后关闭；起草人与 AI 同事自己不能批准；已裁决草稿不可再次裁决。
    - 发送过草稿门 `send_draft`：只发 sendable，发完标记 `sent` 并写审计；pending/rejected/已 sent 拒绝，防重复发。
@@ -35,7 +35,7 @@
    - IM 抽象层 `im.IMAdapter`（`send_text` / `parse_event` → `InboundMessage`），飞书为第一期实现；第二期其他 IM（企微长连接优先）实现同一接口，个人微信只研究不接入（docs/WECHAT-RESEARCH.md）。
    - 凭据只读环境变量 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_VERIFICATION_TOKEN` / `FEISHU_ENCRYPT_KEY`，不落盘不进日志；tenant_access_token 缓存+提前刷新；HTTP 层可注入以便 mock 单测。
    - 事件订阅 webhook：`url_verification` challenge、verification token 校验（未配置拒绝事件）、`im.message.receive_v1` 解析、白名单外群忽略。加密模式（Encrypt Key/AES）可选，配置 `FEISHU_ENCRYPT_KEY` 后验签、解密并拒绝明文。
-   - 代码已实现、mock 单测覆盖，**未经真实租户验收**（验收清单在 docs/FEISHU.md）。
+   - 代码已实现、mock 单测覆盖；长连接的基本流程已在一个真实租户走通，**webhook、加密回调和多数异常情况未验收**（验收清单和结果在 docs/FEISHU.md）。
 7. **与任务网/AgentNet 结合**：通用领单客户端与模拟服务端已实现（docs/TASKNET-AGENTNET.md、docs/DEPLOYMENT-MODES.md），**未与真实任务网/AgentNet 联调**。
 8. **CLI**：`init`、`onboard submit/approve-supervisor/approve-department/request-approval/suspend/reinstate`、`auth set/status`、`model try/usage/jobs`、`schedule add/list/try/pause/resume/remove`、`patrol try`、`memory add/list/proposals/request-approval`、`draft add/list/approve/reject`、`feishu send-draft/request-approval/serve-webhook/serve-ws`、`people invite/list/confirm/disable`、`audit tail`；数据目录默认 `./.coworker`，`--data-dir` 可指定。
 9. **知识库与开发日志**：docs/kb/ 按需求建页（方法参考 req-code-kb，公开仓 MIT，只链接引用），build_kb.py 生成、CI --check 防过期；开发流程为改前查需求页最小上下文、改后跑生成器随 PR 提交。docs/devlog/ 每天一篇、按可公开发布口径写，随当日 PR 提交。
@@ -43,13 +43,13 @@
 
 技术约束：纯 Python 3.11+ 标准库，零第三方依赖（例外：启用飞书加密回调须安装可选依赖 `cryptography`，用飞书长连接须安装官方 SDK `lark-oapi`）；状态存 JSON/JSONL 文件，跨进程文件锁防并发写丢失与重复发送。
 
-已知限制：默认的 `local` 模式下，操作人身份（`--by` / `--actor`）由调用方自报，未做认证，禁止自批只防误操作，不防冒名。`feishu` 模式下审批只接受本人点击飞书卡片。两种模式下，能登录服务器改数据文件的人都须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（已实现，含可选的加密回调；未经真实租户验收）。
+已知限制：默认的 `local` 模式下，操作人身份（`--by` / `--actor`）由调用方自报，未做认证，禁止自批只防误操作，不防冒名。`feishu` 模式下审批只接受本人点击飞书卡片。两种模式下，能登录服务器改数据文件的人都须可信。认证方案见 [AUTH-DESIGN.md](AUTH-DESIGN.md)（已实现，含可选的加密回调；卡片审批的基本流程已在真实租户走通，加密回调未经真实租户验收）。
 
 ## 非目标（第一期不做）
 
 - 钉钉/企微/Slack 真接入（第二期；个人微信不接入）。
 - 模型调用与 Agent 运行时（长程任务、主动工作、沙箱；其中定时起草后来已实现，默认关闭、未经真机验收）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，
-  代码已实现、默认关闭，未经真实模型与飞书租户验收。
+  代码已实现、默认关闭，自动起草的基本流程已在真实飞书走通，未全面验收。
 - 多同事分工、技能市场、定制工作台、会中实时互动（技能层引用 Superpowers / livepowers 两个公开技能包，见 docs/SKILLS.md；本期只引用不装配工具）。
 - 用量计费与部门成本归集。
 - Web UI（CLI 先行）。
@@ -59,7 +59,7 @@
 1. CLI 冒烟全流程可跑：init → submit → 两道审批 → active → memory add/list → draft add → approve → audit tail，输出可核对。
 2. unittest 全绿，覆盖：状态机合法/非法迁移、上级审批身份校验、停用与重新审批、群白名单、敏感群隔离、写审批默认与 `write:auto`、未声明 scope 拒绝、记忆 supersede 保留旧条目、草稿审批流与防重复裁决、审计追加与 tail、飞书 token 缓存/刷新与发送形状（mock）、challenge 与 token 校验、事件解析、白名单忽略、草稿门（pending 不发/sendable 发并标 sent/防重复发）、脱敏检查拦截与放行。
 3. 非法操作有明确报错且不改变状态（如 draft 直接部门审批、上级审批人不对、敏感群不在白名单）。
-4. 文档如实标注未验收/未接通项（飞书未经真实租户验收、微信为研究结论、任务网领单未与真实实例联调），不宣称已接通。
+4. 文档如实标注未验收/未接通项（飞书只在一个测试群走通基本流程、微信为研究结论、任务网领单未与真实实例联调），不宣称已接通。
 
 ## 路线图（第二/三期）
 
