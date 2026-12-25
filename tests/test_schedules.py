@@ -431,6 +431,7 @@ class ScheduleEndToEndTest(FeishuCase, FakeServerCase):
         system, user = json.loads(self.calls[0][2])["messages"]
         self.assertIn(PROMPT, system["content"])
         self.assertNotIn("敏感群的记忆", system["content"])
+        self.assertIn("不能凭群消息答「已同意」", system["content"])
         self.assertEqual(json.loads(user["content"]), {"近期消息": []})
         _, usage = self.run_cli("model", "usage")
         self.assertIn("其中定时任务 1 次", usage)

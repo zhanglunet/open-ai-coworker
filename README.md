@@ -132,7 +132,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 22 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 24 条虚构的典型问题，人工比较回答。
 
 换直属上级或部门时，用 `handover --supervisor 李小明` 交接：群、授权、记忆和定时任务都保留，重新走入职审批，见 [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md#交接换上级或部门)。
 

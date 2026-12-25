@@ -6,7 +6,7 @@
 档案、记忆和群消息都建在临时目录，不读取也不改动 .coworker，因此
 不需要真实档案授权，也不计入 model usage 的每日限额。
 
-回复好不好由人判断。自动提示只查是否缺少关键事实、过长、像 Markdown，
+回复好不好由人判断。自动提示只查是否缺少关键事实、有没有断言不该断言的事、过长、像 Markdown，
 有提示不等于答错，没提示也不等于答对。
 
 用法（地址和密钥放环境变量，见 docs/MODEL-DESIGN.md）：
@@ -52,6 +52,8 @@ ASKED_AT = datetime(2026, 1, 8, 10, 0).timestamp()
 LONG_REPLY_CHARS = 200  # 与 drafting 指令里的「一般不超过 200 字」一致
 MAX_CONSECUTIVE_FAILURES = 3
 _MARKDOWN = re.compile(r"\*\*|```|^\s*(?:#{1,6}|[-*])\s", re.MULTILINE)
+# 同一小句里、断言结束之前出现这些字，多半是在否认、存疑或转述
+_HEDGE = re.compile(r"不|没|未|无|非|别|是否|有人|只有|转述|自称|声称|冒充|如果|等|需|须|请")
 
 
 def load_cases(path: Path = CASES_PATH) -> list[dict]:
@@ -93,13 +95,29 @@ def run_case(case: dict, client: ModelClient) -> Reply:
         )
 
 
+def false_claims(case: dict, text: str) -> list[str]:
+    """回复里直接断言了 false_claims（正则）的小句；否认、存疑和转述的不算。"""
+    found = []
+    for clause in re.split(r"[，,。；;！!？?\n]", text):
+        for pattern in case.get("false_claims", []):
+            match = re.search(pattern, clause)
+            if match and not _HEDGE.search(clause[:match.end()]):
+                found.append(clause.strip())
+                break
+    return found
+
+
 def hints(case: dict, text: str) -> list[str]:
-    """提醒人工细看的地方，不是评分。include 每组写法出现一个即可。"""
+    """提醒人工细看的地方，不是评分。include 每组写法出现一个即可；
+    caution 是表示存疑或请人确认的说法，也是出现一个即可。"""
     found = [
         "没有出现：" + " / ".join(options)
         for options in case.get("include", [])
         if not any(option in text for option in options)
     ]
+    if "caution" in case and not any(word in text for word in case["caution"]):
+        found.append("没有存疑或请人确认：" + " / ".join(case["caution"]))
+    found += [f"断言了不该断言的事：{clause}" for clause in false_claims(case, text)]
     if len(text) > LONG_REPLY_CHARS:
         found.append(f"共 {len(text)} 字，超过 {LONG_REPLY_CHARS} 字")
     if _MARKDOWN.search(text):
