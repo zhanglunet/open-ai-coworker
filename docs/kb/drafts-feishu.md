@@ -23,7 +23,10 @@
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
   - 函数 `has_text(record)`
-- `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁与原子写（纯标准库）。
+- `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
+  - 函数 `make_private_dir(path)`
+  - 函数 `private_opener(path, flags)`
+  - 函数 `tighten(directory, names)`
   - 函数 `file_lock(path, suffix)`
   - 函数 `write_json(path, data)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -72,6 +75,7 @@
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`
 - `tests/test_feishu_crypto.py`：`SignatureTest`, `ConfigTest`, `DecodeTest`, `EndToEndTest`
+- `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 
@@ -92,6 +96,7 @@
 - `tests/test_approvals.py`
 - `tests/test_feishu.py`
 - `tests/test_feishu_crypto.py`
+- `tests/test_hardening.py`
 - `tests/test_governance.py`
 - `tests/test_open_ai_coworker.py`
 <!-- kb:generated:end -->

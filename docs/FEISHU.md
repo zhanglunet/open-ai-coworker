@@ -95,7 +95,7 @@ python3 -m open_ai_coworker feishu serve-webhook --port 8765
 「记住……」和私聊指令两种都能用。图片、文件、卡片等只记下收到过，不读内容；
 富文本里夹着的图片标成「（图片）」。
 
-白名单群消息追加落盘到数据目录 `inbox.jsonl` 并打印，飞书重复推送的
+白名单群消息追加落盘到数据目录 `inbox.jsonl`，飞书重复推送的
 同一条消息按 `message_id` 去重。记录里的 `reply_to` 是它直接回复的那条消息的 ID，
 `sender_type` 是发送者类型（如 `user`）；只用于群内巡检（见 [MODEL-DESIGN.md](MODEL-DESIGN.md#群内巡检)），不用于起草。
 旧记录没有这两项，不会补上。
@@ -191,7 +191,8 @@ python3 -m open_ai_coworker onboard submit --actor admin
 - `--draft-approvers` 可增加批准草稿的人，`--allow-same-approver` 允许
   两道审批由同一人执行。
 - 服务器管理员可以改数据文件，也可以切回 `local`（会写审计），
-  所以服务须用独立账号运行，数据目录权限设为 `0700`。
+  所以服务须用独立账号运行，数据目录权限设为 `0700`。新建的数据目录和文件只允许
+  运行账号访问；旧版本留下的状态文件会在下次运行时自动收紧，目录权限过宽则给出提醒。
 
 ## 9. 启用加密回调（正式使用前）
 

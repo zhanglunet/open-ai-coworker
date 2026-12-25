@@ -9,6 +9,32 @@ build/
 
 # 本地运行数据（档案/记忆/草稿/审计，不入库）
 .coworker/
+# 同样的文件放在别的目录时也不入库；仓内的虚构示例除外
+coworker.json
+memory.json
+aliases.json
+drafts.json
+audit.jsonl
+inbox.jsonl
+people.json
+approvals.json
+memory_proposals.json
+requirements.json
+practices.json
+usage.jsonl
+jobs.json
+schedules.json
+tasknet.json
+!ontology/aliases.json
+!tests/fixtures/**
+
+# 密钥
+.env
+.env.*
+*.env
+!.env.example
+*.pem
+*.key
 
 # Cloudflare 本地预览缓存
 .wrangler/

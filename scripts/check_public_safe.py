@@ -8,7 +8,13 @@
 - 疑似密钥字面量：secret/token/password/api_key 后跟长串引号字面量
   （键名带引号的 JSON / YAML / 字典写法同样拦截），
   以及常见令牌形态（ghp_、github_pat_、xoxb-、AKIA、私钥头）；
+- 环境变量或 YAML 写法的密钥（不带引号也拦），值里须含数字才算；
+- 飞书的真实群号、用户号、消息号和应用号；
 - 指向其他仓库的 GitHub URL（本仓自身链接放行）。
+
+在 Git 仓库里检查已跟踪和将被加入的文件，被忽略的本机文件不查；其他目录查全部文件。
+CI 在推送之后才运行，那时内容已经公开；提交前检查请先运行一次：
+  git config core.hooksPath .githooks
 
 用法：python3 scripts/check_public_safe.py [根目录，默认当前目录]
 命中打印 文件:行号 规则名（不回显命中内容，避免二次泄漏），退出码 1。
@@ -16,12 +22,14 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 TEXT_SUFFIXES = {
     ".py", ".md", ".json", ".yml", ".yaml", ".toml", ".txt",
     ".sh", ".cfg", ".ini", ".html", ".css", ".js",
+    ".jsonl", ".jsonc", ".env", ".conf", ".service", ".log", ".csv", ".svg",
 }
 TEXT_NAMES = {"LICENSE", ".gitignore", "Dockerfile"}
 SKIP_DIRS = {".git", "__pycache__", ".coworker", ".venv", "node_modules"}
@@ -62,6 +70,18 @@ RULES: list[tuple[str, re.Pattern]] = [
         ),
     ),
     (
+        "secret-literal",  # KEY=值 或 key: 值，整行只有这一项
+        re.compile(
+            r"(?i)^\s*(?:-\s+)?(?:export\s+|Environment=[\"']?)?"
+            r"[A-Z0-9_-]*(?:secret|token|password|passwd|api[_-]?key|encrypt_key)"
+            r"\s*[:=]\s*(?=[^\s#]*\d)[A-Za-z0-9_\-+/=]{16,}[\"']?\s*(?:#.*)?$"
+        ),
+    ),
+    (
+        "feishu-id",
+        re.compile(r"\b(?:(?:oc|ou|on|om)_[0-9a-f]{32}|cli_(?=[a-z]*\d)[0-9a-z]{16})\b"),
+    ),
+    (
         "token-shape",
         re.compile(
             r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
@@ -88,16 +108,28 @@ def scan_text(text: str) -> list[tuple[int, str]]:
     return hits
 
 
+def _candidates(root: Path) -> list[Path]:
+    """Git 仓库里取已跟踪和未忽略的文件，否则取目录下全部文件。"""
+    if (root / ".git").exists():
+        result = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "-co", "--exclude-standard"],
+            capture_output=True, check=True,
+        )
+        return sorted({root / name for name in result.stdout.decode("utf-8").split("\0") if name})
+    return sorted(
+        path for path in root.rglob("*")
+        if not any(part in SKIP_DIRS for part in path.relative_to(root).parts)
+    )
+
+
 def iter_text_files(root: Path):
     self_path = Path(__file__).resolve()
-    for path in sorted(root.rglob("*")):
-        if any(part in SKIP_DIRS for part in path.parts):
-            continue
+    for path in _candidates(root):
         if not path.is_file():
             continue
         if path.resolve() == self_path:
             continue  # 脚本自身含规则模式文本，不自检
-        if path.suffix in TEXT_SUFFIXES or path.name in TEXT_NAMES:
+        if path.suffix in TEXT_SUFFIXES or path.name in TEXT_NAMES or path.name.startswith(".env"):
             yield path
 
 
@@ -126,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
                 shown = path
             print(f"  {shown}:{lineno} [{rule_name}]")
         return 1
-    print("脱敏检查通过：未发现内部链接/内网 IP/疑似密钥/外部仓库链接")
+    print("脱敏检查通过：未发现内部链接/内网 IP/疑似密钥/飞书 ID/外部仓库链接")
     return 0
 
 

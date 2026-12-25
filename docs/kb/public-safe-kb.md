@@ -33,6 +33,7 @@
 ### 对应测试（生成）
 
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
+- `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
 - `tests/test_build_kb.py`：`BuildKbTest`
 
 ### 最小完备上下文清单（生成）
@@ -43,5 +44,6 @@
 - `scripts/check_public_safe.py`
 - `scripts/build_kb.py`
 - `tests/test_public_safe.py`
+- `tests/test_hardening.py`
 - `tests/test_build_kb.py`
 <!-- kb:generated:end -->

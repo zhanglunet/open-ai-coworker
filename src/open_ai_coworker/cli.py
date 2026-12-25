@@ -70,6 +70,7 @@ from .proposals import MemoryProposals, name_mentions, parse_remember
 from .requirements import CLEAR, SHOW, RequirementStore, parse_command
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .schedules import ScheduleStore, describe, next_time
+from .storage import tighten
 from .tasknet import (
     DeploymentConfig,
     TasknetClient,
@@ -80,6 +81,14 @@ from .tasknet import (
 from .usage import UsageLog
 
 DEFAULT_DATA_DIR = "./.coworker"
+# 数据目录里的状态文件，启动时收紧旧版本留下的权限；新增状态文件时要加进来，
+# 并同步 .gitignore
+STATE_FILES = (
+    "coworker.json", "memory.json", "aliases.json", "drafts.json", "audit.jsonl", "inbox.jsonl",
+    "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
+    "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
+)
+WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
 
 # 审批种类 -> (卡片标题, 批准按钮文字)
@@ -1023,7 +1032,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
 
     def sink(message, taught: list) -> None:
         if inbox.append(message):
-            print(f"[inbox] {message.chat_id} {message.sender_id}: {message.text}")
+            # 不打印正文：服务输出会进系统日志，不受数据目录权限保护
+            print(f"[inbox] {message.chat_id} {message.message_id} {message.message_type}")
         if args.teach and remember(message, taught):
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
@@ -1180,6 +1190,8 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
             print("[approval] 入职审批全部通过，同事已在职")
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = WEBHOOK_IDLE_SECONDS
+
         def do_POST(self):  # noqa: N802
             length = int(self.headers.get("Content-Length") or 0)
             if length <= 0 or length > 1024 * 1024:
@@ -1192,7 +1204,7 @@ def _serve_webhook(store: Store, args: argparse.Namespace) -> int:
                 print(f"[rejected] {exc}", file=sys.stderr)
                 self._reply(403, {"error": "verification failed"})
                 return
-            except ValueError:
+            except (ValueError, RecursionError):  # 后者是嵌套过深的 JSON
                 self._reply(400, {"error": "invalid json"})
                 return
             pending, taught, asked = [], [], []
@@ -1556,6 +1568,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    for problem in tighten(args.data_dir, STATE_FILES):
+        print(f"注意：{problem}", file=sys.stderr)
     store = Store(args.data_dir)
     return args.func(store, args)
 
