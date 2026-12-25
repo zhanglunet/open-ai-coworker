@@ -95,6 +95,7 @@
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
   - 函数 `run_case(case, client)`
+  - 函数 `false_claims(case, text)`
   - 函数 `hints(case, text)`
   - 函数 `render(case, reply, notes)`
   - 函数 `main(argv)`
