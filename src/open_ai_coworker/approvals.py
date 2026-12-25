@@ -38,7 +38,7 @@ from .permissions import (
     authorize_group_action,
 )
 from .practices import PENDING as PRACTICE_PENDING
-from .practices import PracticeStore
+from .practices import PracticeChanged, PracticeStore
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
@@ -56,6 +56,7 @@ KIND_MEMORY = "memory"
 KIND_REQUIREMENTS = "requirements"
 KIND_PRACTICE = "practice"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
+_PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
 
 PENDING = "pending"
@@ -561,15 +562,19 @@ class Approvals:
             item["status"] != PRACTICE_PENDING
             or _practice_digest(item, current) != request["digest"]
         ):
-            raise _Stale("这套做法已有变化，这张卡片已作废，请让管理员重发")
+            raise _Stale(_PRACTICE_STALE)
         onboarding = self.coworker.load()
         self._check_current(request, person, onboarding, None)
         if decision == APPROVE:
             allowed = authorize_group_action(onboarding, item["group_id"], READ_GROUP_SCOPE)
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
-        self.practices.decide(
-            item["id"], decision == APPROVE, person["name"], onboarding.profile, **identity)
+        try:
+            self.practices.decide(
+                item["id"], decision == APPROVE, person["name"], onboarding.profile,
+                replaces=current["id"] if current else "", **identity)
+        except PracticeChanged as exc:  # 核对之后、写入之前被停用
+            raise _Stale(_PRACTICE_STALE) from exc
         return _practice_lines(item, current, onboarding.profile)
 
     def _apply_requirements(

@@ -5,6 +5,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -220,6 +221,22 @@ class ApprovalTest(PracticeCase):
         self.assertFalse(outcome.decided)
         self.assertIn("作废", outcome.message)
         self.assertEqual([p["steps"] for p in self.practices.list("active")], ["乙"])
+
+    def test_current_removed_while_approving(self):
+        """核对卡片之后、写入之前旧版被停用：不能照旧批准。"""
+        self.approve(self.teach())
+        ticket = self.store.approvals.create_practice(self.teach(steps="新步骤")["id"], "x")
+        decide = self.practices.decide
+
+        def removed_first(*args, **kwargs):
+            self.practices.remove(NAME, "admin")
+            return decide(*args, **kwargs)
+
+        with mock.patch.object(self.practices, "decide", removed_first):
+            outcome = self.store.approvals.decide(ticket.request["id"], APPROVE, "ou_wang")
+        self.assertFalse(outcome.decided)
+        self.assertIn("作废", outcome.message)
+        self.assertEqual(self.usable("g1"), [])
 
     def test_only_supervisor(self):
         ticket = self.store.approvals.create_practice(self.teach()["id"], "x")

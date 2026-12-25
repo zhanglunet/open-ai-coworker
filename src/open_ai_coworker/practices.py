@@ -61,6 +61,10 @@ def parse_practice(text: str) -> tuple[str, str, str] | None:
     return parts
 
 
+class PracticeChanged(ValueError):
+    """审批人看到的现行版本已经变了。"""
+
+
 class PracticeStore:
     """全部版本存一个文件。同一来源群的同一名称至多一版生效。"""
 
@@ -189,9 +193,13 @@ class PracticeStore:
         return self._clock() - datetime.fromisoformat(item["created_at"]).timestamp()
 
     def decide(
-        self, practice_id: str, approved: bool, actor: str, profile: CoworkerProfile, **identity
+        self, practice_id: str, approved: bool, actor: str, profile: CoworkerProfile,
+        replaces: str | None = None, **identity,
     ) -> dict:
-        """裁决一版。批准后替换同一来源群的同名旧版。identity 原样写入审计。"""
+        """裁决一版。批准后替换同一来源群的同名旧版。identity 原样写入审计。
+
+        replaces 是审批人看到的现行版本 ID（没有则为空串），批准时在锁内核对。
+        """
         if not actor.strip():
             raise ValueError("裁决人不能为空")
         with file_lock(self.path):
@@ -202,6 +210,8 @@ class PracticeStore:
             if approved:
                 self._check_group(items, item, profile)
                 current = self._current(items, item)
+                if replaces not in (None, current["id"] if current else ""):
+                    raise PracticeChanged(f"做法「{item['name']}」的现行版本已有变化")
                 if current is not None:
                     current["status"] = SUPERSEDED
                 item["version"] = 1 + max((
