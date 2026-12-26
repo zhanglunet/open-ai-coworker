@@ -70,6 +70,21 @@ class ParseTest(unittest.TestCase):
         self.assertLessEqual(len(text), 20000)
         self.assertIn("只有开头一部分", note)
 
+    def test_word_footnotes_and_omissions(self):
+        body = ('<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>可以退款</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r>'
+                "<w:r><w:t>。</w:t></w:r></w:p>")
+        word = 'xmlns:w="urn:w"'
+        text, note = parse(docx(body, **{
+            "word/footnotes.xml": f'<w:footnotes {word}><w:footnote w:id="0"/><w:footnote w:id="2">'
+                                  + paragraphs("打折商品除外") + "</w:footnote></w:footnotes>",
+            "word/header1.xml": f"<w:hdr {word}>" + paragraphs("内部资料") + "</w:hdr>",
+            "word/footer1.xml": f"<w:ftr {word}>" + paragraphs("1") + "</w:ftr>",
+            "word/comments.xml": f"<w:comments {word}><w:comment>" + paragraphs("待定") + "</w:comment></w:comments>"}))
+        self.assertEqual(text, "可以退款［脚注：打折商品除外］。")
+        self.assertEqual(note, "页眉页脚没有读；批注没有读；自动编号（如「第三条」「1.」）没有读出来")
+        page_number = f"<w:ftr {word}>" + paragraphs("- 1 -") + "</w:ftr>"
+        self.assertEqual(parse(docx(paragraphs("甲"), **{"word/footer1.xml": page_number}))[1], "")
+
     def test_excel(self):
         styles = ('<numFmts><numFmt numFmtId="164" formatCode="yyyy&quot;年&quot;m"/>'
                   '<numFmt numFmtId="165" formatCode="0.0&quot;days&quot;"/></numFmts>'

@@ -144,15 +144,42 @@ def _word_blocks(parent: ElementTree.Element, out: _Output) -> None:
             _word_blocks(child, out)
 
 
+def _put_footnotes(archive: zipfile.ZipFile, root: ElementTree.Element) -> None:
+    """把脚注和尾注的内容放回正文里引用它的地方：限制条件常写在这里。"""
+    for kind, label in (("footnote", "脚注"), ("endnote", "尾注")):
+        references = [e for e in root.iter() if _tag(e) == f"{kind}Reference"]
+        if not references:
+            continue
+        texts = {_attr(note, "id"): " ".join(_word_text(note).split())
+                 for note in _xml(archive, f"word/{kind}s.xml")}
+        for reference in references:
+            reference.text = f"［{label}：{texts.get(_attr(reference, 'id')) or '没有读到'}］"
+            reference.tag = "t"
+
+
+def _word_omissions(archive: zipfile.ZipFile, root: ElementTree.Element) -> list[str]:
+    """没有取出来的内容，逐样说明，免得读的人以为这就是全部。"""
+    def has_text(prefix: str) -> bool:
+        return any(re.search(r"[^\W\d]", _word_text(_xml(archive, name)))
+                   for name in archive.namelist() if re.fullmatch(prefix + r"\d*\.xml", name))
+
+    return [note for present, note in (
+        (any(name.startswith("word/media/") for name in archive.namelist()), "文档里的图片没有读"),
+        (has_text("word/(header|footer)"), "页眉页脚没有读"),
+        (has_text("word/comments"), "批注没有读"),
+        (any(_tag(e) == "numPr" for e in root.iter()), "自动编号（如「第三条」「1.」）没有读出来"),
+    ) if present]
+
+
 def _word(archive: zipfile.ZipFile) -> tuple[str, str]:
     root, out, notes = _xml(archive, "word/document.xml"), _Output(), []
+    _put_footnotes(archive, root)
     try:
         for body in _children(root, "body"):
             _word_blocks(body, out)
     except _Full:
         notes.append("内容太长，这里只有开头一部分")
-    if any(name.startswith("word/media/") for name in archive.namelist()):
-        notes.append("文档里的图片没有读")
+    notes += _word_omissions(archive, root)
     return out.text(), "；".join(notes)
 
 
@@ -275,6 +302,8 @@ def _excel(archive: zipfile.ZipFile) -> tuple[str, str]:
         empty = False
     if any(name.startswith(("xl/media/", "xl/charts/")) for name in names):
         notes.append("表格里的图片和图表没有读")
+    if any(re.match(r"xl/(comments|threadedComments)", name) for name in names):
+        notes.append("单元格的批注没有读")
     return "" if empty else out.text(), "；".join(notes)
 
 
@@ -298,6 +327,14 @@ def pdf_available() -> bool:
     return importlib.util.find_spec("pypdf") is not None
 
 
+def _has_image(page) -> bool:
+    try:
+        found = page["/Resources"]["/XObject"].values()
+        return any(item.get_object().get("/Subtype") == "/Image" for item in found)
+    except (KeyError, AttributeError, TypeError):  # 没有这一项
+        return False
+
+
 def _pdf(data: bytes) -> tuple[str, str]:
     if not pdf_available():
         raise Unreadable(NO_PDF)
@@ -313,6 +350,7 @@ def _pdf(data: bytes) -> tuple[str, str]:
         if not opened:
             raise Unreadable(ENCRYPTED)
     total, out, blank, notes, page = len(reader.pages), _Output(), [], [], 0
+    images = False
     try:
         for page in range(1, min(total, MAX_PDF_PAGES) + 1):
             lines = [line.strip() for line in reader.pages[page - 1].extract_text().splitlines()]
@@ -320,6 +358,7 @@ def _pdf(data: bytes) -> tuple[str, str]:
             if not lines:
                 blank.append(page)
                 continue
+            images = images or _has_image(reader.pages[page - 1])
             out.add(f"第 {page} 页：")
             for line in lines:
                 out.add(line)
@@ -333,6 +372,8 @@ def _pdf(data: bytes) -> tuple[str, str]:
     # 字体没带对照表时，取出来的是认不出的字符，当成内容只会误导
     if len(re.findall(r"[\ufffd\ue000-\uf8ff\x00-\x08\x0e-\x1f]", text)) > len(text) / 10:
         raise Unreadable("PDF 的字体编码特殊，取不出文字")
+    if images:
+        notes.append("页面里的图片没有读")
     if blank:
         shown = "、".join(str(number) for number in blank[:10]) + ("等" if len(blank) > 10 else "")
         notes.append(f"第 {shown} 页没有文字，可能是图片，没有读到")
