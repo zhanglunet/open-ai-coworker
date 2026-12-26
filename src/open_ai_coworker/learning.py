@@ -163,6 +163,20 @@ class LearnedStore:
         self.audit.append(actor, "learned.forget", note_id, f"group={note['group_id']}")
         return note
 
+    def forget_sources(self, message_ids: Collection[str], actor: str) -> list[dict]:
+        """停用依据里有这些消息的条目，返回停用的。团队记忆撤回时用，免得同一内容还留在这里。"""
+        with file_lock(self.path):
+            data = self._load()
+            notes = [note for note in data["notes"] if note["status"] == ACTIVE
+                     and any(source["message_id"] in message_ids for source in note["sources"])]
+            for note in notes:
+                note["status"] = FORGOTTEN
+            if notes:
+                write_json(self.path, data)
+        for note in notes:
+            self.audit.append(actor, "learned.forget", note["id"], f"group={note['group_id']}")
+        return notes
+
     def apply(self, group_id: str, changes: list[dict], read_until: float) -> int:
         """写入一批改动并记下读到哪里，返回实际改动的条数。
 
@@ -285,6 +299,7 @@ class Learner:
     """后台线程：每次只处理一个群的一批消息。
 
     connect() 返回模型客户端；alert(text) 私聊通知直属上级。groups 非空时只读这些群。
+    skip(message) 为真的消息不整理：对它下的指令（记住、写资料）另有审批，不该绕过审批记下来。
     busy 是正在起草时占用的锁：起草期间不改档案，否则那次起草会因档案变化而作废。
     """
 
@@ -301,8 +316,10 @@ class Learner:
         groups: Collection[str] = (),
         busy=None,
         clock: Callable[[], float] = time.time,
+        skip: Callable[[InboundMessage], bool] = lambda message: False,
     ):
         self.store = store
+        self._skip = skip
         self.coworker = coworker
         self.audit = audit
         self._adapter = adapter
@@ -437,7 +454,8 @@ class Learner:
             if message.created_at <= after:
                 continue
             text = _text(message, self._bot_id) if (
-                message.sender_type == "user" and message.message_type in TEXT_TYPES) else ""
+                message.sender_type == "user" and message.message_type in TEXT_TYPES
+                and not self._skip(message)) else ""
             if text:
                 full = len(batch) >= limit or total + len(text) > MAX_BATCH_CHARS
                 if full and message.created_at > until:  # 同一时刻的不拆开，否则下次会漏掉

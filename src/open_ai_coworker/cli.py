@@ -35,11 +35,11 @@ from .approvals import (
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
 from .changes import PENDING as CHANGE_PENDING
-from .changes import ChangeStore, parse_request
+from .changes import ChangeStore, is_explicit, parse_request
 from .coworker import CoworkerStore, pin_approvers
 from .document_reader import DocumentReader
 from .document_writer import DocumentWriter
-from .documents import Document, grant_write, writable
+from .documents import Document, for_group, grant_write, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
@@ -93,7 +93,7 @@ from .tasknet import (
     transport_from_config,
 )
 from .usage import UsageLog
-from .writing import Writing
+from .writing import Writing, refusal
 
 DEFAULT_DATA_DIR = "./.coworker"
 # 数据目录里的状态文件，启动时收紧旧版本留下的权限；新增状态文件时要加进来，
@@ -465,7 +465,28 @@ def _memory_proposals(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _withdraw_memory(store: Store, args: argparse.Namespace) -> int:
+    """撤回一条团队记忆，连同从提出它的那条群消息自动整理出的内容。"""
+    try:
+        entry = store.memory.withdraw(args.entry_id)
+        store.audit.append(args.by, "memory.withdraw", entry["id"],
+                           f"group={entry.get('source_group') or '-'}")
+        proposed = {e.get("proposal_id") for e in store.memory.history(entry["id"])} - {None}
+        messages = {p["message_id"] for p in store.proposals.list() if p["id"] in proposed}
+        notes = store.learned.forget_sources(messages, args.by)
+    except (ValueError, KeyError) as exc:
+        print(f"撤回失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
+    print(f"[{entry['id']}] 已撤回，不再使用：{entry['content']}")
+    for note in notes:
+        print(f"一并删除自动整理的 [{note['id']}] {note['kind']}：{note['content']}")
+    print("别的群消息也可能说过同一件事，请用 learned list 看一下，需要时用 learned forget 删除")
+    return 0
+
+
 def cmd_memory(store: Store, args: argparse.Namespace) -> int:
+    if args.memory_action == "withdraw":
+        return _withdraw_memory(store, args)
     if args.memory_action in ("proposals", "request-approval"):
         return _memory_proposals(store, args)
     policy = None
@@ -1226,14 +1247,23 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     text = f"{quoted}暂时没能送审，请联系管理员。"
             notify({"name": open_id, "open_id": open_id}, text)
 
-    def ask_to_write(message) -> bool:
-        """「@机器人 更新「需求表」：……」：排队整理。没授权写的当普通提问。"""
+    def ask_to_write(message, taught: list, is_new: bool) -> bool:
+        """「@机器人 更新「需求表」：……」：排队整理。
+
+        没授权写的，说得明确就私聊告诉提出人要先授权，不读资料也不调用模型；不明确的当普通提问。
+        """
         text = name_mentions(question_for(message, bot_id), message)
         name = parse_request(text)
-        if name is None or name not in [
-            doc.name for doc in writable(store.coworker.load().profile.documents, message.chat_id)
-        ]:
+        documents = for_group(store.coworker.load().profile.documents, message.chat_id)
+        if name is None or not documents:
             return False
+        if name not in [doc.name for doc in writable(documents, message.chat_id)]:
+            if not is_explicit(text):
+                return False
+            if is_new:  # 重复推送不再说一遍
+                print(f"[write] {message.message_id} 要写的资料没有授权，不处理")
+                taught.append((message.sender_id, None, refusal(name)))
+            return True
         person = store.people.find_active(open_id=message.sender_id)
         if drafter.queue.add(message, text, write_to=name,
                              requester_name=person["name"] if person else ""):
@@ -1241,15 +1271,23 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         return True
 
     def sink(message, taught: list) -> None:
-        if inbox.append(message):
+        if is_new := inbox.append(message):
             # 不打印正文：服务输出会进系统日志，不受数据目录权限保护
             print(f"[inbox] {message.chat_id} {message.message_id} {message.message_type}")
         if args.teach and remember(message, taught):
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
-            if not ask_to_write(message) and drafter.queue.add(message, question):
+            if not ask_to_write(message, taught, is_new) and drafter.queue.add(message, question):
                 drafter.wake()
+
+    def is_command(message) -> bool:
+        """群里对它下的指令：记住、教做法、写资料。这些另有审批，自动了解团队时不整理。"""
+        text = question_for(message, bot_id)
+        if args.teach and parse_remember(text) is not None:  # 教做法也以「记住」开头
+            return True
+        return parse_request(text) is not None and bool(
+            for_group(store.coworker.load().profile.documents, message.chat_id))
 
     def requirements_command(message, asked: list) -> bool:
         """直属上级私聊查看或修改工作要求；改动先记为待确认，响应飞书之后再发卡片。
@@ -1367,7 +1405,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     store.learned, store.coworker, store.audit, adapter,
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
                     UsageLog.from_env(store.dir / "usage.jsonl"),
-                    lambda text: _alert(store, notify, text), bot_id, only, drafter.busy)
+                    lambda text: _alert(store, notify, text), bot_id, only, drafter.busy,
+                    skip=is_command)
         except (ValueError, ModelError, FeishuError, OSError) as exc:
             feature = "自动起草" if args.auto_draft else "定时任务"
             print(f"无法启用{feature}：{exc}", file=sys.stderr)
@@ -1724,6 +1763,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_list.add_argument("--about-person", default=None, help="只列关联到该人的记忆（稳定编号）")
     p_mem_list.add_argument("--about-project", default=None, help="只列关联到该项目的记忆（稳定编号）")
     p_mem_list.add_argument("--history", default=None, help="看某条记忆的纠正链（条目 ID 或 urn:onto:coworker:MemoryEntry:<id>）")
+    p_mem_withdraw = mem_sub.add_parser(
+        "withdraw", help="撤回一条，不再使用（保留记录）；从同一条群消息自动整理出的内容一并删除")
+    p_mem_withdraw.add_argument("entry_id")
+    p_mem_withdraw.add_argument("--by", default="admin", help="操作人（记审计）")
     p_proposals = mem_sub.add_parser("proposals", help="群里提出的记忆及审批状态")
     p_proposals.add_argument("--status", choices=["pending", "approved", "rejected"], default=None)
     p_mem_request = mem_sub.add_parser(

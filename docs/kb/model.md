@@ -58,7 +58,7 @@
   - 函数 `reminder(findings, now)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
   - 类 `BadOutput`
-  - 类 `LearnedStore`：`groups(self)`, `update_group(self, group_id, **fields)`, `list(self, group_id, include_old)`, `for_model(self, group_id)`, `for_private(self, groups)`, `forget(self, note_id, actor)`, `apply(self, group_id, changes, read_until)`
+  - 类 `LearnedStore`：`groups(self)`, `update_group(self, group_id, **fields)`, `list(self, group_id, include_old)`, `for_model(self, group_id)`, `for_private(self, groups)`, `forget(self, note_id, actor)`, `forget_sources(self, message_ids, actor)`, `apply(self, group_id, changes, read_until)`
   - 类 `Learner`：`start(self)`, `stop(self, timeout)`, `step(self)`
   - 函数 `is_internal_chat(chat)`
   - 函数 `basis(note)`
@@ -90,6 +90,8 @@
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - 类 `ChangeStore`：`writing(self)`, `list(self, status)`, `get(self, change_id)`, `find_message(self, message_id)`, `add(self, source, content)`, `decide(self, change_id, approved, actor, **identity)`, `begin(self, change_id)`, `finish(self, change_id, status, reason)`, `recover(self)`
   - 函数 `parse_request(text)`
+  - 函数 `is_explicit(text)`
+  - 函数 `wording_note(request, content)`
 - `src/open_ai_coworker/document_writer.py` — 把要写的内容核对成一份确定的改动，以及经批准后写进飞书。
   - 类 `NothingToChange`
   - 类 `Target`：`note(self)`
@@ -101,6 +103,7 @@
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
   - 类 `Writing`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
   - 函数 `parse_plan(text, ids, is_table)`
+  - 函数 `refusal(name)`
   - 函数 `outcome_text(change)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
@@ -131,7 +134,7 @@
   - 函数 `has_text(record)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `current(self, urn, entity)`
-  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`
+  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `withdraw(self, entry_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
