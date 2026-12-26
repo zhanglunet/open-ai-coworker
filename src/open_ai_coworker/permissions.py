@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .documents import for_group
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
 
@@ -103,10 +104,24 @@ def check_external_mark(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "外部群标记一致")
 
 
+def check_draft_documents(profile: CoworkerProfile, draft: dict) -> Decision:
+    """起草时读过的资料，现在仍须登记给该群；撤回后，用到它的草稿不能再批准或发送。"""
+    allowed = {doc.url for doc in for_group(profile.documents, draft["group_id"])}
+    if not set(draft.get("documents", ())) <= allowed:
+        return Decision(False, "起草时用到的资料已不再供该群使用，请重新起草")
+    return Decision(True, "资料授权有效")
+
+
+def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
+    """草稿内容的来源，现在是否仍可以在该群使用。"""
+    decision = check_external_mark(profile, draft)
+    return check_draft_documents(profile, draft) if decision.allowed else decision
+
+
 def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:
     """能否批准或发送这条草稿。"""
     decision = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)
-    return check_external_mark(onboarding.profile, draft) if decision.allowed else decision
+    return check_draft_content(onboarding.profile, draft) if decision.allowed else decision
 
 
 def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:

@@ -56,6 +56,7 @@ class DraftQueue:
         external: bool = False, about: Collection[str] = (),
         practice_ids: Collection[str] = (), practice_note: str = "",
         private_to: str = "", source_groups: Collection[str] = (),
+        documents: Collection[str] = (), document_note: str = "",
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -68,8 +69,10 @@ class DraftQueue:
         practice_ids 是起草时参考的做法版本，practice_note 是给审批人看的说明。
         private_to 是私聊提问人的名册人员 ID，此时 group_id 是私聊会话的 ID；
         source_groups 是起草时可以用到内容的群。
+        documents 是起草时读到的资料的链接，批准和发送时据此核对授权；
+        document_note 是给审批人看的说明。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
-        （见 permissions.check_external_mark）。
+        （见 permissions.check_draft_content）。
         """
         if not allow_mentions:
             content = strip_mentions(content)
@@ -99,6 +102,8 @@ class DraftQueue:
             "practice_note": practice_note,
             "private_to": private_to,
             "source_groups": list(source_groups),
+            "documents": list(documents),
+            "document_note": document_note,
         }
         with file_lock(self.path):
             drafts = self._load()

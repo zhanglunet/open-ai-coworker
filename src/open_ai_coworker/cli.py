@@ -34,6 +34,8 @@ from .approvals import (
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
 from .coworker import CoworkerStore, pin_approvers
+from .document_reader import DocumentReader
+from .documents import Document
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
@@ -66,7 +68,7 @@ from .permissions import (
     authorize_auto_reply,
     authorize_draft,
     authorize_group_action,
-    check_external_mark,
+    check_draft_content,
 )
 from .practices import ACTIVE as PRACTICE_ACTIVE
 from .practices import PENDING as PRACTICE_PENDING
@@ -115,6 +117,12 @@ def _split(value: str | None) -> list[str]:
     if not value:
         return []
     return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _documents(values: list[list[str]] | None) -> list[Document] | None:
+    """命令行的「名称 链接 群ID」；没填返回 None。"""
+    return None if values is None else [
+        Document.create(name, url, _split(groups)) for name, url, groups in values]
 
 
 class Store:
@@ -198,6 +206,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             auto_reply_groups=_split(args.auto_reply_groups),
             auto_learn=args.auto_learn,
             private_chat_users=_split(args.private_chat),
+            documents=_documents(args.document) or [],
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -216,7 +225,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"patrol_groups={','.join(profile.patrol_groups) or '-'} "
                        f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'} "
                        f"auto_learn={profile.auto_learn} "
-                       f"private_chat_users={','.join(profile.private_chat_users) or '-'}")
+                       f"private_chat_users={','.join(profile.private_chat_users) or '-'} "
+                       f"documents={','.join(d.name for d in profile.documents) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -227,6 +237,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print("注意：入职后会自动读取所在的内部群来了解团队，包括以后被拉进的新群")
     if profile.private_chat_users:
         print(f"注意：入职后 {'、'.join(profile.private_chat_users)} 可以私聊提问，直接回复，不逐条审批")
+    if profile.documents:
+        print("注意：入职后会读取登记的资料来回答提问，用 document list 查看")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -268,7 +280,12 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队和可私聊提问的人。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人和可以读的资料。"""
+    try:
+        added = _documents(args.add_document)
+    except ValueError as exc:
+        print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
+        return 1
     changes = {
         "supervisor": args.supervisor, "department": args.department,
         "department_approver": args.department_approver,
@@ -277,6 +294,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
             None if args.auto_reply_groups is None else _split(args.auto_reply_groups)),
         "auto_learn": None if args.auto_learn is None else args.auto_learn == "on",
         "private_chat_users": None if args.private_chat is None else _split(args.private_chat),
+        "add_documents": added, "remove_documents": args.remove_document,
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -300,6 +318,8 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("直接回复的群", "、".join(old.auto_reply_groups), "、".join(new.auto_reply_groups)),
         ("自动了解团队", *("开" if p.auto_learn else "关" for p in (old, new))),
         ("可私聊提问的人", "、".join(old.private_chat_users), "、".join(new.private_chat_users)),
+        ("可以读的资料", *("；".join(
+            f"「{d.name}」{d.url} 用于 {'、'.join(d.groups)}" for d in p.documents) for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -645,7 +665,7 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
             if args.draft_action == "approve":
                 if args.by.strip() == name:
                     raise ValueError(f"AI 同事 {name} 不能批准草稿，须由人工批准")
-                marked = check_external_mark(onboarding.profile, store.drafts.get(args.draft_id))
+                marked = check_draft_content(onboarding.profile, store.drafts.get(args.draft_id))
                 if not marked.allowed:
                     raise ValueError(marked.reason)
                 draft = store.drafts.approve(args.draft_id, args.by)
@@ -703,20 +723,24 @@ def _try_model(
             Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
             scheduled=scheduled, requirements=store.requirements, practices=store.practices,
             learned=store.learned.for_model,
+            documents=DocumentReader(FeishuAdapter.from_env, store.audit),
         )
         result = (f"ok messages={reply.message_count} memories={reply.memory_count} "
-                  f"learned={reply.learned_count}")
+                  f"learned={reply.learned_count} documents={len(reply.documents)}")
     finally:
         store.audit.append(actor, "schedule.try" if scheduled else "model.try", group,
                            f"model={client.host}/{client.model} result={result}")
     print(reply.completion.text)
     if reply.practice_note:
         print(f"\n参考做法：{reply.practice_note}")
+    if reply.document_note:
+        print(f"\n读取的资料：{reply.document_note}")
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
           f"{'任务要求' if scheduled else '问题'}、"
           f"{reply.message_count} 条近期群消息、{reply.memory_count} 条团队记忆"
           f"{f'、{reply.learned_count} 条自动整理的团队情况' if reply.learned_count else ''}"
           f"{'、直属上级的工作要求' if reply.used_requirements else ''}"
+          f"{f'、{len(reply.documents)} 份资料' if reply.documents else ''}"
           f"{f'、{reply.practice_count} 套做法' if reply.practice_count else ''}；"
           f"{'触发' if scheduled else '提问'}时间按 {format_time(asked_at)} 告诉模型）")
     return 0
@@ -744,6 +768,34 @@ def cmd_learned(store: Store, args: argparse.Namespace) -> int:
     except (ValueError, KeyError) as exc:
         print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_document(store: Store, args: argparse.Namespace) -> int:
+    """登记给各群使用的云文档和多维表格：查看、试读。登记和撤回用 handover。"""
+    onboarding = store.load_onboarding()
+    documents = onboarding.profile.documents
+    if args.document_action == "list":
+        for doc in documents:
+            print(f"「{doc.name}」{doc.url} 用于群 {'、'.join(doc.groups)}")
+        if not documents:
+            print("（没有登记资料，用 handover --add-document 登记）")
+        return 0
+    doc = next((d for d in documents if d.name == args.name), None)
+    if doc is None:
+        print(f"没有登记过资料「{args.name}」", file=sys.stderr)
+        return 1
+    decision = authorize_group_action(onboarding, doc.groups[0], READ_GROUP_SCOPE)
+    if not decision.allowed:
+        print(f"不能读取：{decision.reason}", file=sys.stderr)
+        return 1
+    reader = DocumentReader(FeishuAdapter.from_env, store.audit)
+    reading = reader.read([doc], "-", args.actor)[0]
+    if reading.error:
+        print(f"没有读到：{reading.error}", file=sys.stderr)
+        return 1
+    print(f"读到 {len(reading.text)} 字{f'（{reading.note}）' if reading.note else ''}，开头是：\n"
+          f"{reading.text[:300]}")
     return 0
 
 
@@ -1002,9 +1054,11 @@ def _auto_drafter(
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job), requirements=store.requirements,
             practices=store.practices, bot_id=bot_id(), learned=store.learned.for_model,
+            documents=DocumentReader(lambda: adapter, store.audit),
         )
         return reply.completion.text, {
-            "practice_ids": reply.practice_ids, "practice_note": reply.practice_note}
+            "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
+            "documents": reply.documents, "document_note": reply.document_note}
 
     def patrol(job: dict) -> tuple[str, list[str]]:
         current = store.coworker.load().profile
@@ -1444,6 +1498,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                   "（直接回复，只用提问人也在的内部群的内容）")
     if args.auto_draft and profile.auto_learn:
         print("自动了解团队已启用：每小时读取所在的内部群（learned list 查看整理出的内容）")
+    if args.auto_draft and profile.documents:
+        print(f"回答提问时可以读取 {len(profile.documents)} 份登记的资料（document list 查看）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1511,6 +1567,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="自动读取所在的内部群来了解团队，包括以后被拉进的新群")
     p_init.add_argument("--private-chat", default="",
                         help="可以私聊提问的人的姓名，逗号分隔；直接回复，不逐条审批")
+    p_init.add_argument("--document", action="append", nargs=3, metavar=("名称", "链接", "群ID"),
+                        help="登记一份可以读的云文档或多维表格，群 ID 可用逗号分隔"
+                             "（须在 --model-groups 内，不能是外部群）；可写多次")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1526,7 +1585,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -1543,6 +1602,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--private-chat", default=None,
                             help="可以私聊提问的人的姓名，逗号分隔，整份替换；填空字符串则全部收回；"
                                  "不填则沿用，但换上级时去掉原上级")
+    p_handover.add_argument("--add-document", action="append", nargs=3,
+                            metavar=("名称", "链接", "群ID"),
+                            help="登记一份可以读的云文档或多维表格，群 ID 可用逗号分隔；"
+                                 "同名的会替换；可写多次")
+    p_handover.add_argument("--remove-document", action="append", metavar="名称",
+                            help="撤回一份资料，立即不再读取；可写多次")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
@@ -1644,6 +1709,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_forget.add_argument("note_id")
     p_forget.add_argument("--by", default="admin", help="操作人（记审计）")
     p_learned.set_defaults(func=cmd_learned)
+
+    p_document = sub.add_parser(
+        "document", help="登记给各群使用的云文档和多维表格（见 docs/MODEL-DESIGN.md）")
+    document_sub = p_document.add_subparsers(dest="document_action", required=True)
+    document_sub.add_parser("list", help="登记了哪些、各供哪些群使用")
+    p_doc_try = document_sub.add_parser(
+        "try", help="试读一份，确认飞书权限已开通；不调用模型、不发消息")
+    p_doc_try.add_argument("name", help="资料名称")
+    p_doc_try.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_document.set_defaults(func=cmd_document)
 
     p_schedule = sub.add_parser(
         "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")

@@ -38,6 +38,9 @@ BOT_INFO_PATH = "/open-apis/bot/v3/info"
 CHATS_PATH = "/open-apis/im/v1/chats"
 MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
+WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
+DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
+TABLE_PATH = "/open-apis/bitable/v1/apps/{}/tables/{}"
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -116,7 +119,11 @@ def decision_response(message: str, lines: list[str], approved: bool) -> dict:
 
 
 class FeishuError(RuntimeError):
-    """飞书 API 调用失败（不含任何凭据信息）。"""
+    """飞书 API 调用失败（不含任何凭据信息）。code 是飞书错误码，不知道则为 None。"""
+
+    def __init__(self, message: str, code: int | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 class FeishuConfigError(FeishuError):
@@ -137,9 +144,21 @@ def urllib_transport(method: str, url: str, headers: dict, body: dict | None) ->
         with build_opener().open(request, timeout=15) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise FeishuError(f"飞书 API HTTP {exc.code}（{method} {url.split('?')[0]}）") from exc
+        code = _error_code(exc)
+        raise FeishuError(
+            f"飞书 API HTTP {exc.code}（{method} {url.split('?')[0]}）"
+            + (f" code={code}" if code is not None else ""), code) from exc
     except urllib.error.URLError as exc:
         raise FeishuError(f"飞书 API 网络错误：{exc.reason}") from exc
+
+
+def _error_code(exc: urllib.error.HTTPError) -> int | None:
+    """响应体里的飞书错误码。只取数字：原文可能含资源信息，不带进日志。"""
+    try:
+        code = json.loads(exc.read(64 * 1024)).get("code")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return code if isinstance(code, int) else None
 
 
 class FeishuAdapter:
@@ -248,18 +267,26 @@ class FeishuAdapter:
 
     # ---- 读群信息（自动了解团队用，见 learning） ----
 
+    def _fetch(
+        self, method: str, path: str, what: str, query: dict, body: dict | None = None,
+    ) -> dict:
+        """调一次读取接口，返回 data。"""
+        headers = {"Authorization": f"Bearer {self.tenant_access_token()}"}
+        if body is not None:
+            headers["Content-Type"] = "application/json; charset=utf-8"
+        url = f"{self._base_url}{path}" + (f"?{urllib.parse.urlencode(query)}" if query else "")
+        resp = self._transport(method, url, headers, body)
+        if resp.get("code") != 0:
+            raise FeishuError(
+                f"{what}失败：code={resp.get('code')} msg={resp.get('msg')}", resp.get("code"))
+        return resp.get("data") or {}
+
     def _pages(self, path: str, what: str, **params) -> Iterator[dict]:
         """逐页取列表接口的 items。"""
         page_token = ""
         while True:
             query = {**params, **({"page_token": page_token} if page_token else {})}
-            resp = self._transport(
-                "GET", f"{self._base_url}{path}?{urllib.parse.urlencode(query)}",
-                {"Authorization": f"Bearer {self.tenant_access_token()}"}, None,
-            )
-            if resp.get("code") != 0:
-                raise FeishuError(f"{what}失败：code={resp.get('code')} msg={resp.get('msg')}")
-            data = resp.get("data") or {}
+            data = self._fetch("GET", path, what, query)
             yield from data.get("items") or []
             page_token = data.get("page_token") or ""
             if not data.get("has_more") or not page_token:
@@ -297,6 +324,34 @@ class FeishuAdapter:
                 created_at=_seconds(item.get("create_time")),
                 reply_to=item.get("parent_id") or "",
             )
+
+    # ---- 读云文档和多维表格（只读；能读哪些由档案登记，见 document_reader） ----
+
+    def wiki_node(self, token: str) -> tuple[str, str]:
+        """知识库节点对应的实际文档：(类型, token)。"""
+        node = self._fetch("GET", WIKI_NODE_PATH, "获取知识库节点", {"token": token}).get("node") or {}
+        return node.get("obj_type") or "", node.get("obj_token") or ""
+
+    def document_text(self, token: str) -> str:
+        """新版文档的纯文本，不含图片和嵌入的表格。"""
+        path = DOCUMENT_PATH.format(urllib.parse.quote(token, safe=""))
+        return self._fetch("GET", path, "读取文档", {}).get("content") or ""
+
+    def table_fields(self, app_token: str, table_id: str, view_id: str = "") -> list[dict]:
+        """数据表的字段，含 field_name、type、is_hidden。"""
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        view = {"view_id": view_id} if view_id else {}
+        return list(self._pages(path + "/fields", "获取表格字段", page_size=100, **view))
+
+    def table_records(
+        self, app_token: str, table_id: str, view_id: str, field_names: list[str], limit: int,
+    ) -> tuple[list[dict], int]:
+        """最多 limit 条记录（不超过 500），以及总数。用 POST 只因为查询条件在请求体里。"""
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        body = {"field_names": field_names, **({"view_id": view_id} if view_id else {})}
+        data = self._fetch("POST", path + "/records/search", "读取表格记录", {"page_size": limit}, body)
+        items = data.get("items") or []
+        return items, max(data.get("total") or 0, len(items) + bool(data.get("has_more")))
 
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
