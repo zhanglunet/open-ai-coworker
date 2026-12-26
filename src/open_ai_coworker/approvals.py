@@ -121,6 +121,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["practice_note"]]
     if draft.get("document_note"):
         parts += [draft["documents"], draft["document_note"]]
+    if draft.get("file_note"):
+        parts += [draft["file_note"]]
     if draft.get("todo"):
         parts += [draft["todo"]]
     return _digest(parts)
@@ -137,6 +139,8 @@ def _draft_lines(draft: dict) -> list[str]:
         lines.append(f"参考做法：{draft['practice_note']}")
     if draft.get("document_note"):
         lines.append(f"起草时读取的资料：{draft['document_note']}")
+    if draft.get("file_note"):
+        lines.append(f"起草时读取的群文件：{draft['file_note']}")
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
     if draft.get("todo"):
@@ -353,6 +357,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：在下面写明的群里，任何群成员都可以请它把说定的事建成飞书任务。每个任务由直属上级在卡片上"
             "批准后才建，每条到期提醒也逐条批准。为整理任务，近期群消息、发言人和被 @ 的人的姓名会发给上述模型服务："
             f"{joined(profile.task_groups)}")
+    if profile.file_groups:
+        lines.append(
+            "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
+            "把文件里的文字和图片原图发给上述模型服务。文件原文不留在本机，回答只发在本群："
+            f"{joined(profile.file_groups)}")
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

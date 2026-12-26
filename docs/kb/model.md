@@ -28,7 +28,7 @@
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
   - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
@@ -37,7 +37,7 @@
   - 类 `RateLimited`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled, learning)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `question_for(message, bot_id)`
   - 函数 `is_scheduled(job)`
@@ -74,7 +74,7 @@
   - 函数 `for_group(documents, group_id)`
   - 函数 `writable(documents, group_id)`
   - 函数 `grant_write(documents, name, groups)`
-  - 函数 `choose(documents, question)`
+  - 函数 `choose(documents, question, only_named)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
   - 类 `Reading`：`is_table(self)`
   - 类 `Unsupported`
@@ -88,6 +88,19 @@
   - 函数 `read_table(adapter, app_token, link, check)`
   - 函数 `partial(total, shown)`
   - 函数 `summarize(readings, unknown_links)`
+- `src/open_ai_coworker/file_reader.py` — 读取群里发的文件和图片：只在有人 @ 它提问时读，读完即弃，不落盘。
+  - 类 `FileReading`
+  - 类 `FileReader`：`read(self, message_ids, group_id, actor, images, check)`
+  - 函数 `image_type(data)`
+  - 函数 `summarize_files(readings)`
+- `src/open_ai_coworker/file_text.py` — 把群文件的内容解析成文字：纯文本、PDF、Word（.docx）、Excel（.xlsx）。
+  - 类 `Unreadable`
+  - 类 `_Full`
+  - 类 `_Output`：`add(self, line)`, `text(self)`
+  - 类 `_Builder`：`doctype(self, *_)`
+  - 函数 `pdf_available()`
+  - 函数 `parse(data)`
+  - 函数 `extract(data, timeout)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - 类 `ChangeStore`：`writing(self)`, `list(self, status)`, `get(self, change_id)`, `find_message(self, message_id)`, `add(self, source, content)`, `decide(self, change_id, approved, actor, **identity)`, `begin(self, change_id)`, `finish(self, change_id, status, reason)`, `recover(self)`
   - 函数 `parse_request(text)`
@@ -131,6 +144,7 @@
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `check_draft_documents(profile, draft)`
+  - 函数 `check_draft_files(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
@@ -159,7 +173,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -208,6 +222,13 @@
   - 函数 `render(case, answers)`
   - 函数 `main(argv)`
 - `tests/cases/document_questions.json`
+- `scripts/try_files.py` — 用虚构的群文件和图片试回答：能不能答对并写明出处，没有、不全、没读到时会不会如实说，
+  - 类 `_Reader`：`read(self, *_)`
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client)`
+  - 函数 `render(case, answers)`
+  - 函数 `main(argv)`
+- `tests/cases/file_questions.json`
 
 ### 需求文档（生成）
 
@@ -231,6 +252,7 @@
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_private_cases.py`：`ScriptTest`
 - `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
+- `tests/test_files.py`：`ProfileTest`, `ParseTest`, `ReaderTest`, `DownloadTest`, `ModelImagesTest`, `EndToEndTest`, `CasesTest`
 - `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 
@@ -251,6 +273,8 @@
 - `src/open_ai_coworker/private_chat.py`
 - `src/open_ai_coworker/documents.py`
 - `src/open_ai_coworker/document_reader.py`
+- `src/open_ai_coworker/file_reader.py`
+- `src/open_ai_coworker/file_text.py`
 - `src/open_ai_coworker/changes.py`
 - `src/open_ai_coworker/document_writer.py`
 - `src/open_ai_coworker/writing.py`
@@ -273,6 +297,8 @@
 - `tests/cases/private_questions.json`
 - `scripts/try_documents.py`
 - `tests/cases/document_questions.json`
+- `scripts/try_files.py`
+- `tests/cases/file_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -289,6 +315,7 @@
 - `tests/test_practice_cases.py`
 - `tests/test_private_cases.py`
 - `tests/test_documents.py`
+- `tests/test_files.py`
 - `tests/test_writing.py`
 - `tests/test_tasking.py`
 <!-- kb:generated:end -->

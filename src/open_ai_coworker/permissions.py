@@ -112,10 +112,20 @@ def check_draft_documents(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "资料授权有效")
 
 
+def check_draft_files(profile: CoworkerProfile, draft: dict) -> Decision:
+    """收回读文件的授权后，用到群文件的草稿不能再批准或发送。"""
+    if draft.get("file_note") and draft["group_id"] not in profile.file_groups:
+        return Decision(False, "起草时用到了群文件，现在已不能读该群的文件，请重新起草")
+    return Decision(True, "读文件的授权有效")
+
+
 def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
     """草稿内容的来源，现在是否仍可以在该群使用。"""
-    decision = check_external_mark(profile, draft)
-    return check_draft_documents(profile, draft) if decision.allowed else decision
+    for check in (check_external_mark, check_draft_documents, check_draft_files):
+        decision = check(profile, draft)
+        if not decision.allowed:
+            return decision
+    return Decision(True, "内容来源仍可使用")
 
 
 def authorize_write(onboarding: Onboarding, group_id: str, url: str) -> Decision:

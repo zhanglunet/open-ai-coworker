@@ -1,0 +1,5 @@
+# 可选：只有让 AI 同事读群里发的 PDF 才需要（纯 Python，没有其他依赖）。其他格式不用装。
+# 安装：python3 -m pip install --require-hashes -r requirements-files.txt
+# 旧版本有坏文件拖垮解析的漏洞，请随安全公告更新；解析本身在限时限内存的子进程里做。
+pypdf==7.4.2 \
+    --hash=sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7

@@ -56,12 +56,14 @@ from .feishu import (
     toast_response,
 )
 from .feishu_ws import LongConnection, LongConnectionError, uses_proxy
+from .file_reader import FileReader
+from .file_text import pdf_available
 from .im import strip_mentions
 from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
 from .learning import Learner, LearnedStore, basis
 from .memory import KINDS, MemoryStore
-from .model import ModelClient, ModelError
+from .model import IMAGES_ENV, ModelClient, ModelError
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
 from .patrol import PatrolResult, reminder, run_patrol
 from .people import INVITE_TTL_SECONDS, PeopleStore
@@ -234,6 +236,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             private_chat_users=_split(args.private_chat),
             documents=documents,
             task_groups=_split(args.task_groups),
+            file_groups=_split(args.file_groups),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -255,7 +258,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"private_chat_users={','.join(profile.private_chat_users) or '-'} "
                        f"documents={','.join(d.name for d in profile.documents) or '-'} "
                        f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'} "
-                       f"task_groups={','.join(profile.task_groups) or '-'}")
+                       f"task_groups={','.join(profile.task_groups) or '-'} "
+                       f"file_groups={','.join(profile.file_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -268,6 +272,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后 {'、'.join(profile.private_chat_users)} 可以私聊提问，直接回复，不逐条审批")
     if profile.documents:
         print("注意：入职后会读取登记的资料来回答提问，用 document list 查看")
+    if profile.file_groups:
+        print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -309,7 +315,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料和可以建任务的群。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群和可以读文件的群。"""
     try:
         added, grants = _documents(args.add_document), _write_grants(args)
     except ValueError as exc:
@@ -326,6 +332,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "add_documents": added, "remove_documents": args.remove_document,
         "write_grants": grants or None,
         "task_groups": None if args.task_groups is None else _split(args.task_groups),
+        "file_groups": None if args.file_groups is None else _split(args.file_groups),
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -355,6 +362,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
             f"「{d.name}」用于 {'、'.join(d.write_groups)}" for d in p.documents if d.write_groups)
             for p in (old, new))),
         ("可以建任务的群", "、".join(old.task_groups), "、".join(new.task_groups)),
+        ("可以读文件的群", "、".join(old.file_groups), "、".join(new.file_groups)),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -1202,10 +1210,12 @@ def _auto_drafter(
             scheduled=is_scheduled(job), requirements=store.requirements,
             practices=store.practices, bot_id=bot_id(), learned=store.learned.for_model,
             documents=DocumentReader(lambda: adapter, store.audit),
+            files=FileReader(lambda: adapter, store.audit), files_from=job.get("files_from"),
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
-            "documents": reply.documents, "document_note": reply.document_note}
+            "documents": reply.documents, "document_note": reply.document_note,
+            "file_note": reply.file_note}
 
     def patrol(job: dict) -> tuple[str, list[str]]:
         current = store.coworker.load().profile
@@ -1384,8 +1394,15 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
             if (not about_todo(message, taught) and not ask_to_write(message, taught, is_new)
-                    and drafter.queue.add(message, question)):
+                    and drafter.queue.add(message, question, files_from=files_from(message))):
                 drafter.wake()
+
+    def files_from(message) -> list[str]:
+        """这次提问要读哪些消息里的文件和图片：所回复的那条，以及带图的富文本提问本身。"""
+        if message.chat_id not in store.coworker.load().profile.file_groups:
+            return []
+        own = [message.message_id] if message.message_type == "post" else []
+        return [*([message.reply_to] if message.reply_to else []), *own]
 
     def is_command(message) -> bool:
         """群里对它下的指令：记住、教做法、写资料、建任务和任务指令。这些另有审批或记录，自动了解团队时不整理。"""
@@ -1744,6 +1761,11 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"可以提出写入的资料：{'、'.join(names)}（每次由直属上级批准后才写）")
     if args.auto_draft and profile.task_groups:
         print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（每个任务、每条提醒都要批准）")
+    if args.auto_draft and profile.file_groups:
+        sees = ModelClient.from_env(profile.model_name).images
+        print(f"可以读文件和图片的群：{'、'.join(profile.file_groups)}（只读提问所指的；"
+              f"PDF {'能读' if pdf_available() else '不能读，须安装 requirements-files.txt'}；"
+              f"图片{'能看' if sees else f'不看，模型支持的话设 {IMAGES_ENV}=on'}）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1826,6 +1848,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--task-groups", default="",
                         help="可以提出建飞书任务的群 ID，逗号分隔；每个任务、每条提醒仍逐条批准"
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
+    p_init.add_argument("--file-groups", default="",
+                        help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
+                             "（须在 --model-groups 内，不能是外部群）")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1841,7 +1866,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务和读文件的群，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -1872,6 +1897,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--task-groups", default=None,
                             help="可以提出建飞书任务的群 ID，逗号分隔，整份替换；每个任务、每条提醒"
                                  "仍逐条批准；填空字符串则全部收回，也不再跟进已建的任务")
+    p_handover.add_argument("--file-groups", default=None,
+                            help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔，整份替换；"
+                                 "填空字符串则全部收回")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")

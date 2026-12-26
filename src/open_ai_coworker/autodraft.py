@@ -95,7 +95,7 @@ class JobQueue:
 
     def add(
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
-        requester_name: str = "", todo: bool = False,
+        requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
@@ -103,11 +103,14 @@ class JobQueue:
         write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
         名册里的姓名，不在名册里则留空。
         todo 为真时 question 是建任务的要求。
+        files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
         # 平台可能延迟推送，按消息本身的时间判断是否过时
         asked_at = min(message.created_at or now, now)
         extra = {"private_to": private_to} if private_to else {}
+        if files_from:
+            extra["files_from"] = list(files_from)
         if write_to:
             extra = {"write_to": write_to, "requester": message.sender_id,
                      "requester_name": requester_name}
