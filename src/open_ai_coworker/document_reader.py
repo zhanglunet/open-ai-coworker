@@ -71,9 +71,12 @@ def cell_text(value, field_type: int = 0) -> str:
     if isinstance(value, str):
         return " ".join(value.split())
     if isinstance(value, list):
-        # 一段文字可能拆成几截，要直接接起来；多个选项、人员则分开写
-        segments = all(isinstance(item, dict) and "text" in item for item in value)
-        return ("" if segments else "、").join(cell_text(item, field_type) for item in value)
+        if all(isinstance(item, dict) and isinstance(item.get("text"), str) for item in value):
+            # 一段文字可能拆成几截：先原样接起来再整理空白，不丢掉截与截之间的空格
+            return " ".join("".join(
+                item["text"] if item.get("link") in (None, "", item["text"])
+                else f"{item['text']}（{item['link']}）" for item in value).split())
+        return "、".join(cell_text(item, field_type) for item in value)
     if isinstance(value, dict):
         if "value" in value and "type" in value:  # 公式和查找引用
             return cell_text(value["value"], value["type"])

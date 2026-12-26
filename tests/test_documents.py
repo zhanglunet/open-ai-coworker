@@ -109,7 +109,9 @@ class CellTest(unittest.TestCase):
         for value, kind, expected in (
             (None, 1, ""), (True, 7, "是"), (0.5, 2, "0.5"), (day, 2, str(day)), (day, 5, "2026-01-16"),
             (day + 9 * 3600_000, 1001, "2026-01-16 09:00"),
-            ([{"text": "第一\n", "type": "text"}, {"text": "段", "type": "text"}], 1, "第一段"),
+            ([{"text": "第一", "type": "text"}, {"text": "段", "type": "text"}], 1, "第一段"),
+            ([{"text": "AB "}, {"text": "CD\n"}, {"text": "见官网", "link": "https://example.com"}], 1,
+             "AB CD 见官网（https://example.com）"),
             (["甲", "乙"], 4, "甲、乙"),
             ([{"id": "ou_x", "name": "李小明", "email": "x@example.com"}], 11, "李小明"),
             ([{"file_token": "f", "name": "合同.pdf"}], 17, "附件：合同.pdf"),
