@@ -23,11 +23,11 @@
   - 类 `PracticeChanged`
   - 类 `PracticeStore`：`list(self, status)`, `get(self, practice_id)`, `current(self, item)`, `for_group(self, group_id, profile)`, `add(self, message, name, when, steps, profile, proposer)`, `decide(self, practice_id, approved, actor, profile, replaces, **identity)`, `remove(self, name, actor, group_id)`
   - 函数 `parse_practice(text)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - 函数 `make_private_dir(path)`
   - 函数 `private_opener(path, flags)`

@@ -1,6 +1,7 @@
-"""云文档和多维表格的登记：哪些能读、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
+"""云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
 
 登记写在档案里，随入职审批批准；没登记给本群的一律不读，群成员贴出链接也不读。
+能读不等于能写：可写的群另外登记，每次写入还要直属上级逐条批准（见 writing）。
 程序无从得知提问人自己有没有某份文档的权限，所以按「登记的群里人人可看」来审批。
 本模块只认链接、不访问网络，读取见 document_reader。
 """
@@ -57,9 +58,10 @@ class Document:
     name: str
     url: str
     groups: tuple[str, ...]
+    write_groups: tuple[str, ...] = ()  # 可以在哪些群里请它写这份资料
 
     @classmethod
-    def create(cls, name: str, url: str, groups) -> "Document":
+    def create(cls, name: str, url: str, groups, write_groups=()) -> "Document":
         if not isinstance(name, str) or not isinstance(url, str):
             raise ValueError("资料的名称和链接必须是文字")
         name = name.strip()
@@ -69,17 +71,24 @@ class Document:
         query = {key: value for key, value in (("table", link.table), ("view", link.view)) if value}
         parts = urllib.parse.urlsplit(url.strip())
         clean = f"https://{parts.netloc.lower()}/{link.kind}/{link.token}"
-        groups = tuple(dict.fromkeys(g.strip() for g in groups if g.strip()))
+        groups, write_groups = (
+            tuple(dict.fromkeys(g.strip() for g in items if g.strip()))
+            for items in (groups, write_groups))
         if not groups:
             raise ValueError(f"资料「{name}」须写明供哪些群使用")
-        return cls(name, clean + (f"?{urllib.parse.urlencode(query)}" if query else ""), groups)
+        if unknown := [g for g in write_groups if g not in groups]:
+            raise ValueError(f"资料「{name}」要先登记给这些群读，才能授权写：{unknown}")
+        return cls(name, clean + (f"?{urllib.parse.urlencode(query)}" if query else ""),
+                   groups, write_groups)
 
     @property
     def link(self) -> Link:
         return parse_link(self.url)
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "url": self.url, "groups": list(self.groups)}
+        data = {"name": self.name, "url": self.url, "groups": list(self.groups)}
+        # 没授权写的不出现这一项：档案内容不变，升级前发出的入职卡片继续有效
+        return {**data, "write_groups": list(self.write_groups)} if self.write_groups else data
 
 
 def check_documents(documents: list[Document]) -> None:
@@ -96,11 +105,24 @@ def for_group(documents: list[Document], group_id: str) -> list[Document]:
     return [doc for doc in documents if group_id in doc.groups]
 
 
+def writable(documents: list[Document], group_id: str) -> list[Document]:
+    return [doc for doc in documents if group_id in doc.write_groups]
+
+
+def grant_write(documents: list[Document], name: str, groups) -> list[Document]:
+    """把某份资料可写的群整份替换；空列表即收回。"""
+    if name not in [doc.name for doc in documents]:
+        raise ValueError(f"没有登记过资料「{name}」")
+    return [Document.create(doc.name, doc.url, doc.groups, groups) if doc.name == name else doc
+            for doc in documents]
+
+
 def choose(documents: list[Document], question: str) -> tuple[list[Document], int]:
     """这次要读哪几份，以及问题里有几个链接不能打开。documents 须已按群筛过。
 
-    贴了链接或用「名称」点名的，只读点到的；都没有就全读。不能打开的链接不区分
-    原因，以免透露它是否登记给了别的群。
+    贴了链接或用「名称」点名的，只读点到的；都没有就全读。贴的链接都不能打开时
+    什么都不读：问的是那份资料，拿别的来答只会答非所问。不能打开的链接不区分原因，
+    以免透露它是否登记给了别的群。
     """
     picked = [doc for doc in documents if f"「{doc.name}」" in question]
     unknown = 0
@@ -117,4 +139,6 @@ def choose(documents: list[Document], question: str) -> tuple[list[Document], in
                      and (not link.table or doc.link.table in ("", link.table))]
         picked += found
         unknown += not found
-    return [doc for doc in documents if doc in picked] or list(documents), unknown
+    if not picked and not unknown:
+        return list(documents), 0
+    return [doc for doc in documents if doc in picked], unknown

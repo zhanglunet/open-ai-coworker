@@ -6,7 +6,7 @@ inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 learned.json（自动整理的团队情况）、
-jobs.json（自动起草任务）、schedules.json（定时任务）、tasknet.json（领单幂等与处理状态），
+jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable
 
 from .approvals import (
+    KIND_CHANGE,
     KIND_DEPARTMENT,
     KIND_DRAFT,
     KIND_MEMORY,
@@ -33,9 +34,12 @@ from .approvals import (
 )
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
+from .changes import PENDING as CHANGE_PENDING
+from .changes import ChangeStore, parse_request
 from .coworker import CoworkerStore, pin_approvers
 from .document_reader import DocumentReader
-from .documents import Document
+from .document_writer import DocumentWriter
+from .documents import Document, grant_write, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
@@ -89,6 +93,7 @@ from .tasknet import (
     transport_from_config,
 )
 from .usage import UsageLog
+from .writing import Writing
 
 DEFAULT_DATA_DIR = "./.coworker"
 # 数据目录里的状态文件，启动时收紧旧版本留下的权限；新增状态文件时要加进来，
@@ -97,7 +102,7 @@ STATE_FILES = (
     "coworker.json", "memory.json", "aliases.json", "drafts.json", "audit.jsonl", "inbox.jsonl",
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
-    "learned.json",
+    "learned.json", "changes.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -109,6 +114,7 @@ CARD_TEXT = {
     KIND_DEPARTMENT: ("待审批：AI 同事入职（部门）", "批准"),
     KIND_MEMORY: ("待审批：记入团队记忆", "批准并记住"),
     KIND_PRACTICE: ("待审批：教 AI 同事一套做法", "批准并启用"),
+    KIND_CHANGE: ("待审批：AI 同事要写入资料", "批准并写入"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
 }
 
@@ -123,6 +129,14 @@ def _documents(values: list[list[str]] | None) -> list[Document] | None:
     """命令行的「名称 链接 群ID」；没填返回 None。"""
     return None if values is None else [
         Document.create(name, url, _split(groups)) for name, url, groups in values]
+
+
+def _write_grants(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
+    """命令行的「名称 群ID」；收回写成空的群。"""
+    grants = [(name, _split(groups)) for name, groups in args.allow_write or []]
+    if empty := [name for name, groups in grants if not groups]:
+        raise ValueError(f"资料「{empty[0]}」须写明可以在哪些群里写；收回请用 --remove-write")
+    return grants + [(name, []) for name in getattr(args, "remove_write", None) or []]
 
 
 class Store:
@@ -147,9 +161,10 @@ class Store:
         self.requirements = RequirementStore(self.dir / "requirements.json", self.audit)
         self.learned = LearnedStore(self.dir / "learned.json", self.audit)
         self.practices = PracticeStore(self.dir / "practices.json", self.audit)
+        self.changes = ChangeStore(self.dir / "changes.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
-            self.proposals, self.requirements, self.practices,
+            self.proposals, self.requirements, self.practices, self.changes,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -186,6 +201,9 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         previous = store.coworker.load()
         auth_mode = previous.auth_mode  # 重建档案不能顺带关掉认证
     try:
+        documents = _documents(args.document) or []
+        for name, groups in _write_grants(args):
+            documents = grant_write(documents, name, groups)
         profile = CoworkerProfile(
             name=args.name,
             department=args.department,
@@ -206,7 +224,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             auto_reply_groups=_split(args.auto_reply_groups),
             auto_learn=args.auto_learn,
             private_chat_users=_split(args.private_chat),
-            documents=_documents(args.document) or [],
+            documents=documents,
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -226,7 +244,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"auto_reply_groups={','.join(profile.auto_reply_groups) or '-'} "
                        f"auto_learn={profile.auto_learn} "
                        f"private_chat_users={','.join(profile.private_chat_users) or '-'} "
-                       f"documents={','.join(d.name for d in profile.documents) or '-'}")
+                       f"documents={','.join(d.name for d in profile.documents) or '-'} "
+                       f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -282,7 +301,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人和可以读的资料。"""
     try:
-        added = _documents(args.add_document)
+        added, grants = _documents(args.add_document), _write_grants(args)
     except ValueError as exc:
         print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
         return 1
@@ -295,6 +314,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "auto_learn": None if args.auto_learn is None else args.auto_learn == "on",
         "private_chat_users": None if args.private_chat is None else _split(args.private_chat),
         "add_documents": added, "remove_documents": args.remove_document,
+        "write_grants": grants or None,
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -320,6 +340,9 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可私聊提问的人", "、".join(old.private_chat_users), "、".join(new.private_chat_users)),
         ("可以读的资料", *("；".join(
             f"「{d.name}」{d.url} 用于 {'、'.join(d.groups)}" for d in p.documents) for p in (old, new))),
+        ("可以写的资料", *("；".join(
+            f"「{d.name}」用于 {'、'.join(d.write_groups)}" for d in p.documents if d.write_groups)
+            for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -332,7 +355,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
-        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法和工作要求发给现在的审批人")
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议和工作要求发给现在的审批人")
         return _request_onboarding(store, args.actor)
     print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
           "通过后用 draft list --status pending 查看待审批的草稿，"
@@ -356,6 +379,8 @@ def _resend_pending(store: Store, actor: str) -> int:
               for p in store.proposals.list(status=PROPOSAL_PENDING)]
     items += [(f"做法 [{p['id']}]", store.approvals.create_practice, (p["id"],))
               for p in store.practices.list(PRACTICE_PENDING)]
+    items += [(f"写入提议 [{c['id']}]", store.approvals.create_change, (c["id"],))
+              for c in store.changes.list(CHANGE_PENDING)]
     if store.requirements.pending():
         items.append(("工作要求", store.approvals.create_requirements, ()))
     failed = 0
@@ -777,7 +802,8 @@ def cmd_document(store: Store, args: argparse.Namespace) -> int:
     documents = onboarding.profile.documents
     if args.document_action == "list":
         for doc in documents:
-            print(f"「{doc.name}」{doc.url} 用于群 {'、'.join(doc.groups)}")
+            print(f"「{doc.name}」{doc.url} 用于群 {'、'.join(doc.groups)}"
+                  + (f"；可以在群 {'、'.join(doc.write_groups)} 里提出写入" if doc.write_groups else ""))
         if not documents:
             print("（没有登记资料，用 handover --add-document 登记）")
         return 0
@@ -796,6 +822,27 @@ def cmd_document(store: Store, args: argparse.Namespace) -> int:
         return 1
     print(f"读到 {len(reading.text)} 字{f'（{reading.note}）' if reading.note else ''}，开头是：\n"
           f"{reading.text[:300]}")
+    return 0
+
+
+def cmd_change(store: Store, args: argparse.Namespace) -> int:
+    """写资料的提议：查看、重发审批卡片。提出只能在群里，批准只能在卡片上。"""
+    if args.change_action == "list":
+        changes = store.changes.list(args.status)
+        for c in changes[-args.n:]:
+            print(f"[{c['id']}] {c['status']} group={c['group_id']} 「{c['document']}」{c['action']} "
+                  f"提出人={c['requester'] or c['requester_open_id']} 裁决={c['decided_by'] or '-'} "
+                  f"{c['created_at']} {c['reason']}".rstrip())
+        if not changes:
+            print("（没有写入提议）")
+        return 0
+    try:
+        names = _deliver(store, FeishuAdapter.from_env(),
+                         store.approvals.create_change(args.change_id, args.by))
+    except (FeishuError, OSError, ValueError, KeyError) as exc:
+        print(f"发起审批失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
 
 
@@ -827,7 +874,7 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
             if args.group in profile.external_groups:
                 print("注意：该群有外部人员，任务要求里不要写内部信息")
             print("到点后只生成草稿，仍须审批人批准才会发到群里；"
-                  "须用 feishu serve-webhook --schedule 运行服务")
+                  "须用 feishu serve-webhook --schedule 或 serve-ws --schedule 运行服务")
         elif action == "try":
             task = store.schedules.get(args.schedule_id)
             if task.get("patrol"):
@@ -1034,7 +1081,7 @@ def _alert(store: Store, notify, text: str) -> bool:
 def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
     questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
-    bot_id: Callable[[], str] = str,
+    bot_id: Callable[[], str] = str, writing: Writing | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -1096,7 +1143,8 @@ def _auto_drafter(
         lambda draft_id, actor: _deliver(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
         lambda text: _alert(store, notify, text), questions, collect if schedule else None, usage, only, check, patrol,
-        send, private,
+        send, private, writing,
+        lambda change_id: store.approvals.requested(KIND_CHANGE, change_id),
     )
 
 
@@ -1178,6 +1226,20 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     text = f"{quoted}暂时没能送审，请联系管理员。"
             notify({"name": open_id, "open_id": open_id}, text)
 
+    def ask_to_write(message) -> bool:
+        """「@机器人 更新「需求表」：……」：排队整理。没授权写的当普通提问。"""
+        text = name_mentions(question_for(message, bot_id), message)
+        name = parse_request(text)
+        if name is None or name not in [
+            doc.name for doc in writable(store.coworker.load().profile.documents, message.chat_id)
+        ]:
+            return False
+        person = store.people.find_active(open_id=message.sender_id)
+        if drafter.queue.add(message, text, write_to=name,
+                             requester_name=person["name"] if person else ""):
+            drafter.wake()
+        return True
+
     def sink(message, taught: list) -> None:
         if inbox.append(message):
             # 不打印正文：服务输出会进系统日志，不受数据目录权限保护
@@ -1186,7 +1248,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
-            if drafter.queue.add(message, question):
+            if not ask_to_write(message) and drafter.queue.add(message, question):
                 drafter.wake()
 
     def requirements_command(message, asked: list) -> bool:
@@ -1271,6 +1333,15 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return False
 
     drafter, learner, private, bot_id, schedules = None, None, None, "", []
+    # 总是建好：没开自动起草时，之前发出的卡片仍可能被批准
+    writing = Writing(
+        store.changes, store.coworker, DocumentWriter(adapter), inbox,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
+        lambda change: _deliver(store, adapter, store.approvals.create_change(
+            change["id"], change["requester"] or change["requester_open_id"])),
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
+        lambda: bot_id)
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1286,7 +1357,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id)
+                lambda: bot_id, writing)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -1349,6 +1420,13 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if kind in (KIND_MEMORY, KIND_PRACTICE):
             report_taught(outcome)
             return
+        if kind == KIND_CHANGE:
+            change_id, open_id = outcome.request["target"], outcome.person["open_id"]
+            if outcome.approved:
+                writing.finish_approved(change_id, open_id)
+            else:
+                writing.report_rejected(change_id, open_id)
+            return
         if kind == KIND_REQUIREMENTS:
             print(f"[requirements] 新的工作要求{'已生效' if outcome.approved else '未获批准'}")
             return
@@ -1393,6 +1471,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 (KIND_MEMORY, False): "不会记入团队记忆。",
                 (KIND_PRACTICE, True): "这套做法已启用。",
                 (KIND_PRACTICE, False): "这套做法不会启用，原有的版本不受影响。",
+                (KIND_CHANGE, True): "正在写入，结果会私聊告诉你。",
+                (KIND_CHANGE, False): "不会写入。",
                 (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
                 (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
                 (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
@@ -1500,6 +1580,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print("自动了解团队已启用：每小时读取所在的内部群（learned list 查看整理出的内容）")
     if args.auto_draft and profile.documents:
         print(f"回答提问时可以读取 {len(profile.documents)} 份登记的资料（document list 查看）")
+    if args.auto_draft and (names := [d.name for d in profile.documents if d.write_groups]):
+        print(f"可以提出写入的资料：{'、'.join(names)}（每次由直属上级批准后才写）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1511,6 +1593,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 print("  注意：该群不在 --groups 里，这个任务不会运行")
         if not schedules:
             print("（还没有定时任务，用 schedule add 添加，不用重启）")
+    writing.recover(lambda text: _alert(store, notify, text))
     if drafter is not None:
         print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
               "不对请设置环境变量 TZ 后重启")
@@ -1570,6 +1653,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--document", action="append", nargs=3, metavar=("名称", "链接", "群ID"),
                         help="登记一份可以读的云文档或多维表格，群 ID 可用逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）；可写多次")
+    p_init.add_argument("--allow-write", action="append", nargs=2, metavar=("名称", "群ID"),
+                        help="允许在这些群里提出写这份资料，每次仍由直属上级批准"
+                             "（须已用 --document 登记，不能是敏感群）；可写多次")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1605,9 +1691,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--add-document", action="append", nargs=3,
                             metavar=("名称", "链接", "群ID"),
                             help="登记一份可以读的云文档或多维表格，群 ID 可用逗号分隔；"
-                                 "同名的会替换；可写多次")
+                                 "同名的会替换，并收回写的授权；可写多次")
     p_handover.add_argument("--remove-document", action="append", metavar="名称",
                             help="撤回一份资料，立即不再读取；可写多次")
+    p_handover.add_argument("--allow-write", action="append", nargs=2, metavar=("名称", "群ID"),
+                            help="允许在这些群里提出写这份资料，每次仍由直属上级批准；"
+                                 "群须已登记可以读，不能是敏感群；整份替换；可写多次")
+    p_handover.add_argument("--remove-write", action="append", metavar="名称",
+                            help="收回写的授权，仍可以读；可写多次")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
@@ -1719,6 +1810,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc_try.add_argument("name", help="资料名称")
     p_doc_try.add_argument("--actor", default="admin", help="操作人（记审计）")
     p_document.set_defaults(func=cmd_document)
+
+    p_change = sub.add_parser("change", help="写资料的提议（见 docs/MODEL-DESIGN.md）")
+    change_sub = p_change.add_subparsers(dest="change_action", required=True)
+    p_change_list = change_sub.add_parser("list", help="最近的提议、状态和没写成的原因")
+    p_change_list.add_argument("--status", default=None)
+    p_change_list.add_argument("-n", type=int, default=20)
+    p_change_request = change_sub.add_parser(
+        "request-approval", help="把待审批的写入以卡片私聊发给直属上级（重复运行即重发）")
+    p_change_request.add_argument("change_id")
+    p_change_request.add_argument("--by", default="coworker", help="发起人（记审计）")
+    p_change.set_defaults(func=cmd_change)
 
     p_schedule = sub.add_parser(
         "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")

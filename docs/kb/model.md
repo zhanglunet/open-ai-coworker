@@ -1,7 +1,7 @@
 # 模型接入与自动起草
 
 - 需求 ID：`model`
-- 当前状态：已实现、默认关闭（自动起草等基本流程已在真实飞书走通，定时任务、巡检等未验收）
+- 当前状态：已实现、默认关闭（自动起草、定时任务、巡检、读文档等基本流程已在真实飞书走通，未全面验收）
 
 <!-- kb:manual:start -->
 需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。云文档和多维表格（documents 管登记和选取，document_reader 管读取，档案 documents 按群登记，默认空）只在回答群里提问时现读、不落盘，没登记给本群的链接不读；草稿的 documents 记下用到的链接，撤回后不能再批准或发送（permissions.check_draft_documents），改指令前后用 scripts/try_documents.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
@@ -27,6 +27,7 @@
   - 函数 `one_author_note(speaker, text)`
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
+  - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id)`
   - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
@@ -36,11 +37,12 @@
   - 类 `RateLimited`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled, learning)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `question_for(message, bot_id)`
   - 函数 `is_scheduled(job)`
   - 函数 `is_private(job)`
+  - 函数 `is_write(job)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - 类 `ScheduleStore`：`list(self)`, `get(self, task_id)`, `add(self, name, group_id, at, days, prompt, actor, patrol)`, `set_enabled(self, task_id, enabled, actor)`, `remove(self, task_id, actor)`, `collect(self, enqueue, active, groups)`
   - 函数 `parse_time(text)`
@@ -63,19 +65,43 @@
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
   - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`
   - 函数 `private_question(message)`
-- `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
+- `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - 类 `Link`
-  - 类 `Document`：`create(cls, name, url, groups)`, `link(self)`, `to_dict(self)`
+  - 类 `Document`：`create(cls, name, url, groups, write_groups)`, `link(self)`, `to_dict(self)`
   - 函数 `parse_link(url)`
   - 函数 `check_documents(documents)`
   - 函数 `for_group(documents, group_id)`
+  - 函数 `writable(documents, group_id)`
+  - 函数 `grant_write(documents, name, groups)`
   - 函数 `choose(documents, question)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
   - 类 `Reading`：`is_table(self)`
-  - 类 `_Unsupported`
+  - 类 `Unsupported`
+  - 类 `Table`
   - 类 `DocumentReader`：`read(self, documents, group_id, actor, check)`
+  - 函数 `reason(exc)`
   - 函数 `cell_text(value, field_type)`
+  - 函数 `resolve(adapter, link, check)`
+  - 函数 `visible_fields(adapter, app_token, link)`
+  - 函数 `row_text(values, fields)`
+  - 函数 `read_table(adapter, app_token, link, check)`
+  - 函数 `partial(total, shown)`
   - 函数 `summarize(readings, unknown_links)`
+- `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
+  - 类 `ChangeStore`：`writing(self)`, `list(self, status)`, `get(self, change_id)`, `find_message(self, message_id)`, `add(self, source, content)`, `decide(self, change_id, approved, actor, **identity)`, `begin(self, change_id)`, `finish(self, change_id, status, reason)`, `recover(self)`
+  - 函数 `parse_request(text)`
+- `src/open_ai_coworker/document_writer.py` — 把要写的内容核对成一份确定的改动，以及经批准后写进飞书。
+  - 类 `NothingToChange`
+  - 类 `Target`：`note(self)`
+  - 类 `DocumentWriter`：`load(self, document, check)`, `build(self, document, action, record_id, wanted, content, check)`, `write(self, change)`
+  - 函数 `writable_fields(fields)`
+  - 函数 `options(field)`
+  - 函数 `surely_not_written(exc)`
+  - 函数 `failure(exc)`
+- `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
+  - 类 `Writing`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
+  - 函数 `parse_plan(text, ids, is_table)`
+  - 函数 `outcome_text(change)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -83,6 +109,7 @@
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
+  - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
@@ -110,11 +137,11 @@
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
@@ -180,6 +207,7 @@
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_private_cases.py`：`ScriptTest`
 - `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
+- `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -198,6 +226,9 @@
 - `src/open_ai_coworker/private_chat.py`
 - `src/open_ai_coworker/documents.py`
 - `src/open_ai_coworker/document_reader.py`
+- `src/open_ai_coworker/changes.py`
+- `src/open_ai_coworker/document_writer.py`
+- `src/open_ai_coworker/writing.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -231,4 +262,5 @@
 - `tests/test_practice_cases.py`
 - `tests/test_private_cases.py`
 - `tests/test_documents.py`
+- `tests/test_writing.py`
 <!-- kb:generated:end -->

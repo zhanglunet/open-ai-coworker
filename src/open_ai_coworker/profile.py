@@ -58,7 +58,8 @@ class CoworkerProfile:
     private_chat_users: 可以私聊提问的人的姓名，直接回复、不逐条审批（见 private_chat）。
         启用飞书认证时与审批人一起固定人员 ID。
     documents: 可以读的云文档和多维表格，各自写明供哪些群使用（见 documents）。
-        群须已在 model_groups 里，不能是有外部人员的群。
+        群须已在 model_groups 里，不能是有外部人员的群。其中可以写的另外写明群，
+        不能是敏感群；每次写入仍须直属上级逐条批准。
     """
 
     name: str
@@ -148,6 +149,9 @@ class CoworkerProfile:
                 raise ValueError(f"资料「{doc.name}」的群须先允许发给模型: {unknown}")
             if external := [g for g in doc.groups if g in self.external_groups]:
                 raise ValueError(f"有外部人员的群不能使用资料「{doc.name}」: {external}")
+            # 写进资料的内容，能看资料的人都会看到，等于带出了敏感群
+            if sensitive := [g for g in doc.write_groups if g in self.sensitive_groups]:
+                raise ValueError(f"敏感群不能写资料「{doc.name}」: {sensitive}")
 
     @property
     def sensitive_model_groups(self) -> list[str]:
@@ -203,6 +207,6 @@ class CoworkerProfile:
             auto_reply_groups=data.get("auto_reply_groups", []),
             auto_learn=data.get("auto_learn", False),
             private_chat_users=data.get("private_chat_users", []),
-            documents=[Document.create(d["name"], d["url"], d["groups"])
+            documents=[Document.create(d["name"], d["url"], d["groups"], d.get("write_groups", ()))
                        for d in data.get("documents", [])],
         )

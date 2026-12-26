@@ -8,10 +8,10 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Callable
+from typing import Callable, NamedTuple
 
 from .audit import AuditLog
-from .documents import DOCX, TABLE, WIKI, Document
+from .documents import DOCX, TABLE, WIKI, Document, Link
 from .feishu import FeishuAdapter, FeishuError
 
 MAX_TOTAL_CHARS = 20000  # 一次提问最多发给模型的资料字数，各份合计
@@ -38,11 +38,11 @@ class Reading:
         return self.total is not None
 
 
-class _Unsupported(ValueError):
+class Unsupported(ValueError):
     """登记的资料读不了，说明可以直接告诉提问人。"""
 
 
-def _reason(exc: Exception) -> str:
+def reason(exc: Exception) -> str:
     code = getattr(exc, "code", None)
     if code in _NO_ACCESS:
         return "AI 同事没有这份资料的阅读权限"
@@ -50,7 +50,7 @@ def _reason(exc: Exception) -> str:
         return "飞书应用没有开通读取权限"
     if code in _NOT_FOUND:
         return "资料不存在或已删除"
-    return str(exc) if isinstance(exc, _Unsupported) else "读取失败，可以稍后再试"
+    return str(exc) if isinstance(exc, Unsupported) else "读取失败，可以稍后再试"
 
 
 def cell_text(value, field_type: int = 0) -> str:
@@ -92,6 +92,57 @@ def cell_text(value, field_type: int = 0) -> str:
     return "（无法显示）"
 
 
+class Table(NamedTuple):
+    """一张表读到的内容。rows 是 (记录 ID, 一行文字)，不含整行都空的记录。"""
+
+    fields: list[dict]
+    rows: list[tuple[str, str]]
+    total: int  # 记录总数，已减去读到的空行
+    blank: int
+
+
+def resolve(adapter: FeishuAdapter, link: Link, check: Callable[[], None]) -> tuple[str, str]:
+    """链接指向的实际资料：(DOCX 或 TABLE, token)。"""
+    kind, token = link.kind, link.token
+    if kind == WIKI:
+        kind, token = adapter.wiki_node(token)
+        check()
+        kind = {"bitable": TABLE}.get(kind, kind)
+    if kind not in (DOCX, TABLE):
+        raise Unsupported("只能读新版文档和多维表格，这份资料是别的类型")
+    if kind == TABLE and not link.table:
+        raise Unsupported("登记的链接没有指明数据表")
+    return kind, token
+
+
+def visible_fields(adapter: FeishuAdapter, app_token: str, link: Link) -> list[dict]:
+    return [field for field in adapter.table_fields(app_token, link.table, link.view)
+            if field.get("field_name") and not field.get("is_hidden")]
+
+
+def row_text(values: dict, fields: list[dict]) -> str:
+    """一条记录写成一行，空的字段不写。"""
+    cells = [(field["field_name"], cell_text(values.get(field["field_name"]), field.get("type") or 0))
+             for field in fields]
+    return "；".join(f"{name}：{text}" for name, text in cells if text)
+
+
+def read_table(
+    adapter: FeishuAdapter, app_token: str, link: Link, check: Callable[[], None],
+) -> Table:
+    fields = visible_fields(adapter, app_token, link)
+    check()
+    records, total = adapter.table_records(
+        app_token, link.table, link.view, [field["field_name"] for field in fields], MAX_RECORDS
+    ) if fields else ([], 0)
+    rows = [(record.get("record_id") or "", row_text(record.get("fields") or {}, fields))
+            for record in records]
+    # 表格末尾常留着空行，发给模型只会让回答变啰嗦
+    kept = [row for row in rows if row[1]]
+    blank = len(rows) - len(kept)
+    return Table(fields, kept, total - blank, blank)
+
+
 class DocumentReader:
     def __init__(self, connect: Callable[[], FeishuAdapter], audit: AuditLog):
         self._connect = connect
@@ -110,7 +161,7 @@ class DocumentReader:
                 reading = self._read(document, check)
             except (FeishuError, OSError, ValueError) as exc:
                 check()  # 授权已收回的，停止而不是当作读取失败
-                reading = Reading(document, error=_reason(exc))
+                reading = Reading(document, error=reason(exc))
                 code = getattr(exc, "code", None) or type(exc).__name__
                 print(f"[document] 没有读到资料「{document.name}」：{exc}", file=sys.stderr)
             self._audit.append(
@@ -122,49 +173,22 @@ class DocumentReader:
 
     def _read(self, document: Document, check: Callable[[], None]) -> Reading:
         adapter, link = self._connect(), document.link
-        kind, token = link.kind, link.token
-        if kind == WIKI:
-            kind, token = adapter.wiki_node(token)
-            check()
-            kind = {"bitable": TABLE}.get(kind, kind)
+        kind, token = resolve(adapter, link, check)
         if kind == DOCX:
             text = adapter.document_text(token).strip()
             return Reading(document, text, "" if text else "文档里没有文字")
-        if kind != TABLE:
-            raise _Unsupported("只能读新版文档和多维表格，这份资料是别的类型")
-        if not link.table:
-            raise _Unsupported("登记的链接没有指明数据表")
-        return self._table(adapter, document, token, check)
-
-    @staticmethod
-    def _table(
-        adapter: FeishuAdapter, document: Document, app_token: str, check: Callable[[], None],
-    ) -> Reading:
-        link = document.link
-        fields = {
-            field["field_name"]: field.get("type") or 0
-            for field in adapter.table_fields(app_token, link.table, link.view)
-            if field.get("field_name") and not field.get("is_hidden")
-        }
-        check()
-        records, total = adapter.table_records(
-            app_token, link.table, link.view, list(fields), MAX_RECORDS) if fields else ([], 0)
-        lines = []
-        for record in records:
-            values = record.get("fields") or {}
-            cells = [(name, cell_text(values.get(name), kind)) for name, kind in fields.items()]
-            lines.append("；".join(f"{name}：{text}" for name, text in cells if text) or "（空记录）")
-        if not lines:
+        table = read_table(adapter, token, link, check)
+        if table.rows:
+            note = partial(table.total, len(table.rows)) if table.total > len(table.rows) else ""
+        elif table.blank:
+            note = "读到的都是空行，没有内容"
+        else:
             # 开了高级权限而应用没有权限时，飞书可能返回成功但没有数据
             note = "没有读到记录：可能是空表，也可能是 AI 同事没有这张表的权限"
-        elif total > len(lines):
-            note = _partial(total, len(lines))
-        else:
-            note = ""
-        return Reading(document, "\n".join(lines), note, total=total)
+        return Reading(document, "\n".join(text for _, text in table.rows), note, total=table.total)
 
 
-def _partial(total: int, shown: int) -> str:
+def partial(total: int, shown: int) -> str:
     return f"共 {total} 条记录，这里只有 {shown} 条"
 
 
@@ -178,7 +202,7 @@ def _fit(readings: list[Reading]) -> list[Reading]:
             text = reading.text[:limit]
             if reading.is_table:
                 text = text.rpartition("\n")[0]  # 半条记录会让缺的字段看上去是空的
-                note = _partial(reading.total, len(text.splitlines()))
+                note = partial(reading.total, len(text.splitlines()))
             else:
                 note = f"全文 {len(reading.text)} 字，这里只有开头 {len(text)} 字"
             reading = replace(reading, text=text, note=note)

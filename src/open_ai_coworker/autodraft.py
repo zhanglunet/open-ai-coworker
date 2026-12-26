@@ -2,6 +2,7 @@
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
 定时任务、巡检）送审，批准后才发。起草失败时群里不发任何内容。
+请它写资料的要求（见 writing）也在这里排队整理，另走自己的审批，不建草稿。
 私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
@@ -25,6 +26,7 @@ from .private_chat import PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .usage import ALERT_FULL, RateLimited, UsageLog
+from .writing import Writing
 
 QUEUED = "queued"
 RUNNING = "running"
@@ -66,6 +68,10 @@ def is_private(job: dict) -> bool:
     return bool(job.get("private_to"))
 
 
+def is_write(job: dict) -> bool:
+    return bool(job.get("write_to"))
+
+
 class JobQueue:
     def __init__(self, path: str | Path, clock: Callable[[], float] = time.time):
         self.path = Path(path)
@@ -82,15 +88,23 @@ class JobQueue:
     def list(self) -> list[dict]:
         return self._load()
 
-    def add(self, message: InboundMessage, question: str, private_to: str = "") -> bool:
+    def add(
+        self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
+        requester_name: str = "",
+    ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
         private_to 是私聊提问人的名册人员 ID，群里的提问不填。
+        write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
+        名册里的姓名，不在名册里则留空。
         """
         now = self._clock()
         # 平台可能延迟推送，按消息本身的时间判断是否过时
         asked_at = min(message.created_at or now, now)
         extra = {"private_to": private_to} if private_to else {}
+        if write_to:
+            extra = {"write_to": write_to, "requester": message.sender_id,
+                     "requester_name": requester_name}
         return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
 
     def add_scheduled(self, task: dict, due: float) -> bool:
@@ -195,6 +209,7 @@ class AutoDrafter:
     groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
+    writing 给定时才处理写资料的要求；submitted(提议 ID) 表示卡片已经发过。
     """
 
     def __init__(
@@ -214,6 +229,8 @@ class AutoDrafter:
         patrol: Callable[[dict], tuple[str, list[str]]] | None = None,
         send: Callable[[str], object] | None = None,
         private: PrivateChat | None = None,
+        writing: Writing | None = None,
+        submitted: Callable[[str], bool] = lambda change_id: False,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -230,6 +247,8 @@ class AutoDrafter:
         self._patrol = patrol
         self._send = send
         self._private = private
+        self._writing = writing
+        self._submitted = submitted
         self._collect_error = ""
         self._failures = 0
         self.busy = threading.Lock()  # 处理任务期间占用，见 learning
@@ -260,6 +279,7 @@ class AutoDrafter:
                         for job in self.queue.recover():
                             self._report_scheduled(job, job["status"], job["reason"])
                             self._report_private(job, job["status"])
+                            self._report_write(job, job["status"])
                         recovered = True
                     self._collect_due()
                     job = self.queue.claim(self._wanted)
@@ -275,6 +295,8 @@ class AutoDrafter:
         """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
         if is_private(job):
             return self._questions and self._private is not None
+        if is_write(job) and self._writing is None:
+            return False
         if self._groups and job["group_id"] not in self._groups:
             return False
         return self._collect is not None if is_scheduled(job) else self._questions
@@ -298,8 +320,10 @@ class AutoDrafter:
     def process(self, job: dict) -> None:
         draft_id, direct, error = "", False, None
         try:
-            draft = self._draft(job)
-            if draft is None:
+            draft = self._propose_write(job) if is_write(job) else self._draft(job)
+            if is_write(job):
+                status, reason = DONE, ""
+            elif draft is None:
                 status, reason = DONE, "没有发现需要提醒的事"
             else:
                 draft_id = draft["id"]
@@ -320,9 +344,9 @@ class AutoDrafter:
         except ValueError as exc:  # 未授权、超限、过时等，属正常跳过
             status, reason, error = SKIPPED, str(exc), exc
         except ModelError as exc:
-            status, reason = FAILED, str(exc)
+            status, reason, error = FAILED, str(exc), exc
         except Exception as exc:
-            status, reason = FAILED, f"{type(exc).__name__}: {exc}"
+            status, reason, error = FAILED, f"{type(exc).__name__}: {exc}", exc
         if draft_id and status != DONE:
             status = FAILED
             reason = (f"私聊回复没有发出：{reason}" if is_private(job) else
@@ -341,7 +365,17 @@ class AutoDrafter:
         else:
             self._track(status)
         self._report_private(job, status, error)
+        self._report_write(job, status, error)
         self._check_usage()
+
+    def _propose_write(self, job: dict) -> None:
+        if self.queue.is_stale(job):
+            raise ValueError("消息已过时，不再处理")
+        self._writing.propose(job, self._submitted)
+
+    def _report_write(self, job: dict, status: str, error: Exception | None = None) -> None:
+        if is_write(job) and status != DONE and self._writing is not None:
+            self._writing.report_failure(job, error)
 
     def _draft(self, job: dict) -> dict | None:
         """为任务建草稿；巡检没有发现时返回 None。"""

@@ -40,6 +40,7 @@ MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
 WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
 DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
+BLOCKS_PATH = "/open-apis/docx/v1/documents/{0}/blocks/{0}/children"  # 文档本身就是根块
 TABLE_PATH = "/open-apis/bitable/v1/apps/{}/tables/{}"
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
@@ -270,7 +271,7 @@ class FeishuAdapter:
     def _fetch(
         self, method: str, path: str, what: str, query: dict, body: dict | None = None,
     ) -> dict:
-        """调一次读取接口，返回 data。"""
+        """调一次接口，返回 data。"""
         headers = {"Authorization": f"Bearer {self.tenant_access_token()}"}
         if body is not None:
             headers["Content-Type"] = "application/json; charset=utf-8"
@@ -352,6 +353,37 @@ class FeishuAdapter:
         data = self._fetch("POST", path + "/records/search", "读取表格记录", {"page_size": limit}, body)
         items = data.get("items") or []
         return items, max(data.get("total") or 0, len(items) + bool(data.get("has_more")))
+
+    # ---- 写云文档和多维表格（只写经人批准的内容，见 writing） ----
+    # client_token 相同的重复请求，飞书按文档说明只执行一次
+
+    def table_record(self, app_token: str, table_id: str, record_id: str) -> dict | None:
+        """按 ID 取一条记录；不存在或没有权限返回 None。"""
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        data = self._fetch(
+            "POST", path + "/records/batch_get", "读取表格记录", {}, {"record_ids": [record_id]})
+        return next((r for r in data.get("records") or [] if r.get("record_id") == record_id), None)
+
+    def add_record(self, app_token: str, table_id: str, fields: dict, client_token: str) -> None:
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        self._fetch("POST", path + "/records", "新增表格记录", {"client_token": client_token},
+                    {"fields": fields})
+
+    def update_record(
+        self, app_token: str, table_id: str, record_id: str, fields: dict, client_token: str,
+    ) -> None:
+        """只改 fields 里的字段，其余不动。"""
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        self._fetch("PUT", f"{path}/records/{urllib.parse.quote(record_id, safe='')}", "更新表格记录",
+                    {"client_token": client_token}, {"fields": fields})
+
+    def append_text(self, document_id: str, paragraphs: list[str], client_token: str) -> None:
+        """在新版文档末尾追加纯文本段落，一次最多 50 段。"""
+        self._fetch(
+            "POST", BLOCKS_PATH.format(urllib.parse.quote(document_id, safe="")), "追加文档内容",
+            {"client_token": client_token},
+            {"children": [{"block_type": 2, "text": {"elements": [{"text_run": {"content": text}}]}}
+                          for text in paragraphs]})
 
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
