@@ -9,6 +9,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
+from xml.sax.saxutils import quoteattr
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -85,14 +86,22 @@ class ParseTest(unittest.TestCase):
             "工作表「备注」（隐藏的工作表）：", "第 1 行 A=内部"], ""))
         self.fails(xlsx({"空": ""}), "没有文字")
 
-    def test_percentages(self):
-        styles = ('<numFmts><numFmt numFmtId="164" formatCode="0.0%;[Red]-0.0%"/>'
-                  '<numFmt numFmtId="165" formatCode="0&quot;%&quot;"/></numFmts>'
-                  '<cellXfs><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs>')
-        cells = "".join(f'<c r="{column}1" s="{style}"><v>{value}</v></c>' for column, style, value in (
-            ("A", 1, "0.25"), ("B", 2, "-0.07"), ("C", 0, "0.25"), ("D", 3, "25"), ("E", 1, "1")))
-        text, _ = parse(xlsx({"折扣": f'<row r="1">{cells}</row>'}, styles=styles))
-        self.assertIn("A=25%；B=-7%；C=0.25；D=25；E=100%", text)
+    def test_excel_number_formats(self):
+        """日期、时间、时长、百分比都存成普通数字，只有格式能区分，弄错会改变意思。"""
+        for code, value, expected in (
+            (9, "0.25", "25%"), ("0.0%;[Red]-0.0%", "-0.07", "-7%"), (0, "0.25", "0.25"),
+            ('0"%"', "25", "25"), (46, "1.5", "36:00:00"), ("[h]:mm", "1.5", "36:00:00"),
+            ("[mm]:ss", "0.0625", "1:30:00"), ("[Red]0.0", "1.5", "1.5"), (20, "0.375", "09:00"),
+            ("h:mm", "1.5", "12:00"), (21, "0.5001", "12:00:09"), (14, "46038", "2026-01-16"),
+            ('m"月"d"日"', "46038", "2026-01-16"), ("[$-804]yyyy/m/d h:mm", "46038.5", "2026-01-16 12:00"),
+            (14, "-1", "-1"), ("General", "46038", "46038"), (14, "1e300", "1e300"),
+        ):
+            custom = isinstance(code, str)
+            styles = (f"<numFmts><numFmt numFmtId=\"164\" formatCode={quoteattr(code)}/></numFmts>" if custom else "") \
+                + f'<cellXfs><xf numFmtId="0"/><xf numFmtId="{164 if custom else code}"/></cellXfs>'
+            data = f'<row r="1"><c r="A1" s="1"><v>{value}</v></c></row>'
+            with self.subTest(code=code, value=value):
+                self.assertTrue(parse(xlsx({"表": data}, styles=styles))[0].endswith(f"A={expected}"))
 
     def test_long_excel_is_cut_between_rows(self):
         line = ["登录改版" * 5]

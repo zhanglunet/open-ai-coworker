@@ -156,24 +156,38 @@ def _word(archive: zipfile.ZipFile) -> tuple[str, str]:
     return out.text(), "；".join(notes)
 
 
-_DATE_FORMATS = frozenset([*range(14, 23), *range(27, 37), 45, 46, 47, *range(50, 59)])
+# 内置格式的编号；自定义格式见 _style_of
+_BUILTIN_STYLES = {
+    **{str(number): "date" for number in (*range(14, 18), 22, *range(27, 37), *range(50, 59))},
+    **{str(number): "time" for number in (18, 19, 20, 21, 45, 47)},
+    "46": "duration", "9": "percent", "10": "percent",
+}
+
+
+def _style_of(code: str) -> str:
+    """自定义格式是哪一类：percent、duration（如 [h]:mm）、date、time，或空串。"""
+    code = re.sub(r'"[^"]*"|\\.', "", code).lower()
+    elapsed = re.search(r"\[(h+|m+|s+)\]", code)
+    code = re.sub(r"\[[^\]]*\]|general", "", code)
+    if "%" in code:
+        return "percent"
+    if elapsed:
+        return "duration"
+    if re.search(r"[yd]", code) or "m" in code and not re.search(r"[hs]", code):
+        return "date"
+    return "time" if re.search(r"[hs]", code) else ""
 
 
 def _styles(archive: zipfile.ZipFile) -> dict[int, str]:
-    """样式编号 -> date 或 percent：日期和百分比都存成普通数字，只有样式能区分。"""
+    """单元格样式编号 -> 类别：日期、时长、百分比都存成普通数字，只有样式能区分。"""
     if "xl/styles.xml" not in archive.namelist():
         return {}
-    root = _xml(archive, "xl/styles.xml")
-    known = {**{str(number): "date" for number in _DATE_FORMATS}, "9": "percent", "10": "percent"}
+    root, known = _xml(archive, "xl/styles.xml"), dict(_BUILTIN_STYLES)
     for formats in _children(root, "numFmts"):
         for item in formats:
-            code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", _attr(item, "formatCode"))
-            if "%" in code:
-                known[_attr(item, "numFmtId")] = "percent"
-            elif re.search(r"[ymdhs]", code, re.IGNORECASE) and "General" not in code:
-                known[_attr(item, "numFmtId")] = "date"
+            known[_attr(item, "numFmtId")] = _style_of(_attr(item, "formatCode"))
     return {index: known[_attr(item, "numFmtId")] for formats in _children(root, "cellXfs")
-            for index, item in enumerate(formats) if _attr(item, "numFmtId") in known}
+            for index, item in enumerate(formats) if known.get(_attr(item, "numFmtId"))}
 
 
 def _number(raw: str, style: str, epoch: datetime) -> str:
@@ -183,15 +197,18 @@ def _number(raw: str, style: str, epoch: datetime) -> str:
         return raw
     if style == "percent":
         return f"{value * 100:.15g}%"
-    if style == "date":
+    if style == "duration":
+        sign, seconds = "-" if value < 0 else "", round(abs(value) * 86400)
+        return f"{sign}{seconds // 3600}:{seconds % 3600 // 60:02}:{seconds % 60:02}"
+    if style and value >= 0:
         try:
             moment = epoch + timedelta(seconds=round(value * 86400))
-        except (OverflowError, ValueError):
+        except OverflowError:
             return raw
-        if 0 <= value < 1:
-            return f"{moment:%H:%M}"
-        return f"{moment:%Y-%m-%d}" if (moment.hour, moment.minute, moment.second) == (0, 0, 0) \
-            else f"{moment:%Y-%m-%d %H:%M}"
+        clock = f"{moment:%H:%M:%S}" if moment.second else f"{moment:%H:%M}"
+        if style == "time" or value < 1:
+            return clock
+        return f"{moment:%Y-%m-%d}" + ("" if clock == "00:00" else f" {clock}")
     # 浮点误差（0.30000000000000004）不带进去；长整数（单号等）原样保留
     return raw if re.fullmatch(r"-?\d+", raw) else f"{value:.15g}"
 
