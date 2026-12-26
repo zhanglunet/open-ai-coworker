@@ -508,6 +508,37 @@ class EndToEndTest(AutoDraftEndToEnd):
             self.wait_for(self.group)
         self.assertEqual(len(self.group()), 1)
 
+    def test_approved_before_reminder_is_recorded(self):
+        self.created()
+        times = reminder_times(DUE)
+        tasking = self.follower(times[0] + 60)
+        with mock.patch.object(self.store.todos, "mark_reminded"):  # 卡片送到了，还没记下来
+            tasking.step()
+        first, = self.store.drafts.list()
+        self.assertTrue(tasking.check_reminder(first).allowed)
+        self.now = times[1] + 60
+        tasking.step()
+        self.assertIn("更新的一条", tasking.check_reminder(first).reason)
+        self.assertTrue(tasking.check_reminder(self.store.drafts.list()[-1]).allowed)
+
+    def test_closed_or_muted_in_group_while_checking_feishu(self):
+        for change, reason in (
+            (lambda todo: self.store.todos.mute(todo, "有人要求停止提醒", "ou_li"), "停止提醒"),
+            (lambda todo: self.store.todos.close(todo, "done", "ou_li"), "已办完"),
+        ):
+            with self.subTest(reason=reason):
+                for name in ("todos.json", "jobs.json", "drafts.json"):
+                    (self.dir / name).unlink(missing_ok=True)
+                self.feishu.tasks.clear()
+                self.feishu.before_get = lambda: None
+                todo = self.created()
+                tasking = self.follower(reminder_times(DUE)[0] + 60)
+                tasking.step()
+                self.feishu.before_get = lambda: change(todo["id"])
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.approve_reminder(tasking, self.store.drafts.list()[-1])
+                self.assertEqual(self.group(), [])
+
     def test_finished_while_waiting_for_approval(self):
         self.created()
         self.follower(reminder_times(DUE)[0] + 60).step()

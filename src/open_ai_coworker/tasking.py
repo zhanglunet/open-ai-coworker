@@ -515,7 +515,7 @@ class Tasking:
                     "所以不再提醒；仍会核对有没有办完。")
             self._notify(todo["requester_open_id"], text)
             self._alert(text)
-        return todo
+        return self.todos.get(todo["id"])  # 核对的这段时间里，可能有人在群里说了办完或别催
 
     def _remind(self, todo: dict, key: str) -> None:
         """准备一条提醒并送审。草稿按编号去重，中断后再来不会多出一条。"""
@@ -550,9 +550,11 @@ class Tasking:
             return Decision(False, f"任务{STATUS_NAMES[todo['status']]}")
         if todo["muted"]:
             return Decision(False, todo["muted"])
-        if draft["todo"]["key"].partition("#")[0] != todo["due_now"]:
+        due, _, number = draft["todo"]["key"].partition("#")
+        if due != todo["due_now"]:
             return Decision(False, "任务已改期，会按新期限另外提醒")
-        if draft["todo"]["key"] != (todo["reminded"] or [""])[-1]:
+        # 只看有没有更晚的：卡片刚送到就批准时，这一条自己可能还没记进 reminded
+        if any(key.startswith(f"{due}#") and int(key.partition("#")[2]) > int(number) for key in todo["reminded"]):
             return Decision(False, "已有更新的一条提醒")
         return Decision(True, "任务还没办完")
 
