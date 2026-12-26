@@ -41,7 +41,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: zhanglunet/ontology-core
-          ref: 0a838652a9330d864dd32e4f8378c8d4cc2804dd  # pinned; upgrade deliberately
+          ref: 89e1801865b0a7a17332f3424fb1d4a44740450a  # v0.2.0; pinned, upgrade deliberately
           path: ontology-core
       - uses: actions/setup-python@v5
         with:

@@ -2,7 +2,7 @@
 
 This repository is one half of the first federated-ontology pilot; the shared
 core lives in [ontology-core](https://github.com/zhanglunet/ontology-core)
-(v0.1.0). The `ontology/` directory declares how this repo's team memory
+(v0.2.0). The `ontology/` directory declares how this repo's team memory
 links to core concepts:
 
 - `MemoryEntry` (rule/skill/fact) links to `core:Person` and `core:Project`
@@ -100,7 +100,9 @@ rm -r /tmp/memory-check
 ```
 
 The output can quote group members' names and IDs, so keep it off this public
-repository; share only counts and check names. Person and project references
+repository; share only counts and check names. Every stored field is declared
+in `ontology/model.json`, so a `column_unchecked` warning means the file holds
+a field this version does not know. Person and project references
 are reported as unverified until an identity list is mapped as `core:Person` /
 `core:Project`.
 
@@ -124,6 +126,15 @@ and run the gate on a folder that holds only a copy of `memory.json` (as above):
 ```bash
 python3 <ontology-core>/tools/accept.py /tmp/memory-check --ontology ontology --probes <private>/probes.json
 ```
+
+## Upgrading ontology-core
+
+The commands above need ontology-core v0.2.0; an older copy refuses this
+directory. In an existing clone, run `git fetch --tags && git checkout v0.2.0`.
+
+To move to a newer version, read ontology-core's `CHANGELOG.md`, change the
+commit pinned in `.github/workflows/ci.yml`, run the checks, then raise
+`core_version` in `ontology/manifest.json` and the versions in this document.
 
 ## Desensitization boundary
 
