@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .documents import for_group
+from .documents import for_group, writable
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
 
@@ -116,6 +116,23 @@ def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
     """草稿内容的来源，现在是否仍可以在该群使用。"""
     decision = check_external_mark(profile, draft)
     return check_draft_documents(profile, draft) if decision.allowed else decision
+
+
+def authorize_write(onboarding: Onboarding, group_id: str, url: str) -> Decision:
+    """能否为该群提出、批准或执行对这份资料的写入。只看档案；每次写入另须逐条批准。
+
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    """
+    for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
+        decision = authorize_group_action(onboarding, group_id, scope)
+        if not decision.allowed:
+            return decision
+    profile = onboarding.profile
+    if group_id in profile.sensitive_groups or group_id in profile.external_groups:
+        return Decision(False, "敏感群和有外部人员的群不能写资料")
+    if url not in [doc.url for doc in writable(profile.documents, group_id)]:
+        return Decision(False, "档案没有授权在该群写这份资料")
+    return Decision(True, "档案已授权提出写入", requires_approval=True)
 
 
 def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:

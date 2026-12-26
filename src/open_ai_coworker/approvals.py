@@ -1,10 +1,10 @@
-"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements、practices 或 proposals → memory
+加锁顺序：approvals → coworker → drafts、requirements、practices、changes 或 proposals → memory
 （见 coworker 模块）。
 """
 from __future__ import annotations
@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Callable
 
 from .audit import VERIFIED, AuditLog, utc_now_iso
+from .changes import ADD_RECORD, APPEND, FIXED_KEYS, UPDATE_RECORD, ChangeStore
+from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import DraftQueue
@@ -37,6 +39,7 @@ from .permissions import (
     READ_GROUP_SCOPE,
     authorize_draft,
     authorize_group_action,
+    authorize_write,
 )
 from .practices import PENDING as PRACTICE_PENDING
 from .practices import PracticeChanged, PracticeStore
@@ -56,6 +59,7 @@ KIND_DEPARTMENT = "onboard_department"
 KIND_MEMORY = "memory"
 KIND_REQUIREMENTS = "requirements"
 KIND_PRACTICE = "practice"
+KIND_CHANGE = "change"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
@@ -220,6 +224,36 @@ def _requirements_lines(
     return lines
 
 
+def _change_digest(change: dict) -> str:
+    return _digest([change[key] for key in FIXED_KEYS])
+
+
+def _change_lines(change: dict) -> list[str]:
+    lines = [
+        f"提出人：{change['requester'] or change['requester_open_id']}",
+        f"来源群：{change['group_id']}",
+        f"群成员的要求（原文）：{change['request']}",
+        f"写到：「{change['document']}」{change['url']}",
+    ]
+    if change["action"] == UPDATE_RECORD:
+        lines += ["操作：更新已有的一行，只改下面列出的字段", f"这一行现在是：{change['row']}"]
+        for cell in change["cells"]:
+            lines += [f"「{cell['name']}」改前：{cell['before'] or '（空）'}",
+                      f"「{cell['name']}」改后：{cell['after']}"]
+    elif change["action"] == ADD_RECORD:
+        lines += ["操作：新增一行，没有列出的字段留空",
+                  *(f"「{cell['name']}」：{cell['after']}" for cell in change["cells"])]
+    elif change["action"] == APPEND:
+        lines += ["操作：在文档末尾追加，不改动已有内容",
+                  f"文档现在的结尾：{change['tail'] or '（空）'}",
+                  "要追加的内容（一行一段）：", change["content"]]
+    else:
+        raise ValueError(f"未知的写入操作：{change['action']}")
+    lines.append("以上由 AI 根据群消息整理，请逐项核对；能看这份资料的人都会看到。批准后只写这些内容；"
+                 "写入前会再核对一次，这期间有人改过就不写，重新送审")
+    return lines
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -275,6 +309,12 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "都可能问出其中的内容，不管本人有没有文档权限；表格请按整张数据表来考虑：")
         lines += [f"「{doc.name}」{doc.url} 用于群：{joined(list(doc.groups))}"
                   for doc in profile.documents]
+    if can_write := [doc for doc in profile.documents if doc.write_groups]:
+        lines.append(
+            "注意：在下面写明的群里，任何群成员都可以请它往这些资料里写内容（新增或更新表格的一行、在文档末尾追加）。"
+            "每次都由直属上级在卡片上批准后才写入；不能删除。为整理要写的内容，资料、近期群消息和被 @ 的人的姓名会发给上述模型服务：")
+        lines += [f"「{doc.name}」可以在这些群里提出写入：{joined(list(doc.write_groups))}"
+                  for doc in can_write]
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines
@@ -291,6 +331,7 @@ class Approvals:
         proposals: MemoryProposals,
         requirements: RequirementStore,
         practices: PracticeStore,
+        changes: ChangeStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -301,6 +342,7 @@ class Approvals:
         self.proposals = proposals
         self.requirements = requirements
         self.practices = practices
+        self.changes = changes
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -331,6 +373,7 @@ class Approvals:
             KIND_MEMORY: [profile.supervisor],
             KIND_REQUIREMENTS: [profile.supervisor],
             KIND_PRACTICE: [profile.supervisor],
+            KIND_CHANGE: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -398,6 +441,20 @@ class Approvals:
             self._approvers(KIND_PRACTICE, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=item["proposer_open_id"])
+
+    def create_change(self, change_id: str, actor: str) -> Ticket:
+        """为写资料的提议创建请求，只由直属上级审批。可用来重发。"""
+        change = self.changes.get(change_id)
+        if change["status"] != CHANGE_PENDING:
+            raise ValueError(f"写入提议 {change_id} 已是 {change['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_write(onboarding, change["group_id"], change["url"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        ticket = self._create(
+            KIND_CHANGE, change_id, _change_digest(change), _change_lines(change),
+            self._approvers(KIND_CHANGE, onboarding, None), actor)
+        return replace(ticket, person_open_id=change["requester_open_id"])
 
     def create_requirements(self, actor: str) -> Ticket:
         """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
@@ -526,6 +583,7 @@ class Approvals:
             apply = {
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
+                KIND_CHANGE: self._apply_change,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -612,6 +670,24 @@ class Approvals:
         except PracticeChanged as exc:  # 核对之后、写入之前被停用
             raise _Stale(_PRACTICE_STALE) from exc
         return _practice_lines(item, current, onboarding.profile)
+
+    def _apply_change(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下裁决；写飞书较慢，放到响应点击之后（见 writing.Writing.execute）。"""
+        change = self.changes.get(request["target"])
+        if change["status"] != CHANGE_PENDING:
+            raise _Stale(f"这条写入已是 {change['status']}，本次点击未生效")
+        if _change_digest(change) != request["digest"]:
+            raise ValueError("要写的内容与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_write(onboarding, change["group_id"], change["url"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.changes.decide(change["id"], decision == APPROVE, person["name"], **identity)
+        return _change_lines(change)
 
     def _apply_requirements(
         self, request: dict, decision: str, person: dict, identity: dict

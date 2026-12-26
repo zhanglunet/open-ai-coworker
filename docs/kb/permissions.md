@@ -17,6 +17,7 @@
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
+  - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
