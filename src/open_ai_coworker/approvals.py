@@ -277,6 +277,8 @@ def _todo_lines(todo: dict) -> list[str]:
         f"负责人：{todo['assignee']}（就是最上方显示的人，请确认不是同名的别人）",
         f"期限：{due_text(todo['due'])}",
         "任务说明（负责人能看到）：", todo["description"],
+        *([f"注意：依据、负责人和期限与{'、'.join(todo['similar'])}相同，请确认不是同一件事"]
+          if todo["similar"] else []),
         "以上由 AI 根据群消息整理，请核对负责人和期限。批准后在飞书里建这个任务，并跟进到办完："
         "期限前 1 个、过后第 1 个和第 3 个工作日各准备一条群里的提醒，"
         f"每条都另发卡片，批准后才发，一个任务最多 {MAX_REMINDERS} 条",

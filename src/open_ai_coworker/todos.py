@@ -46,7 +46,7 @@ MAX_REMIND_LATE_SECONDS = 8 * 3600  # 当天没赶上的不补
 # 提出之后不再改动的部分，审批卡片和摘要都据此生成
 FIXED_KEYS = (
     "id", "number", "client_token", "message_id", "group_id", "requester_open_id", "requester",
-    "request", "source_ids", "title", "description", "assignee_open_id", "assignee", "due",
+    "request", "source_ids", "similar", "title", "description", "assignee_open_id", "assignee", "due",
 )
 
 _POLITE = r"(?:请|麻烦)?(?:你|帮我|帮忙)?"
@@ -192,6 +192,17 @@ class TodoStore:
     def find_message(self, message_id: str) -> dict | None:
         return next((t for t in self._load() if t["message_id"] == message_id), None)
 
+    @staticmethod
+    def _alike(old: dict, group_id: str, source_ids: list[str], assignee: str, due: str) -> bool:
+        return (bool(source_ids) and old["status"] in (PENDING, APPROVED, CREATING, OPEN, UNKNOWN)
+                and (old["group_id"], old["source_ids"], old["assignee_open_id"], old["due"])
+                == (group_id, source_ids, assignee, due))
+
+    def similar(self, group_id: str, source_ids: list[str], assignee: str, due: str) -> list[str]:
+        """依据、负责人和期限都相同的任务。一条消息可能说了两件事，所以只提醒审批人，不当成重复。"""
+        return [f"任务 {t['number']}「{t['title']}」" for t in self._load()
+                if self._alike(t, group_id, source_ids, assignee, due)]
+
     def add(self, content: dict) -> dict:
         """记下一条待审提议。同一条消息已有提议时原样返回；同一件事已经建过则抛 ValueError。"""
         todo = {
@@ -212,9 +223,8 @@ class TodoStore:
             for old in todos:
                 if old["message_id"] == todo["message_id"]:
                     return old
-                same = ("group_id", "source_ids", "assignee_open_id", "due")
-                if (todo["source_ids"] and all(old[k] == todo[k] for k in same)
-                        and old["status"] in (PENDING, APPROVED, CREATING, OPEN, UNKNOWN)):
+                if (old["title"] == todo["title"] and self._alike(
+                        old, todo["group_id"], todo["source_ids"], todo["assignee_open_id"], todo["due"])):
                     raise ValueError(f"这件事已经提过，是任务 {old['number']}（{STATUS_NAMES[old['status']]}）")
             recent = sum(t["status"] == PENDING and self._age(t) < 86400 for t in todos)
             if recent >= MAX_PENDING_PER_DAY:

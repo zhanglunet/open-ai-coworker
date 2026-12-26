@@ -104,7 +104,7 @@
   - 函数 `parse_plan(text, ids, is_table)`
   - 函数 `outcome_text(change)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
-  - 类 `TodoStore`：`creating(self)`, `list(self, status, group_id)`, `get(self, todo_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `add(self, content)`, `decide(self, todo_id, approved, actor, **identity)`, `begin(self, todo_id)`, `created(self, todo_id, guid, url)`, `not_created(self, todo_id, status, reason)`, `close(self, todo_id, status, actor, **identity)`, `mute(self, todo_id, reason, actor, **identity)`, `rescheduled(self, todo_id, due)`, `mark_reminded(self, todo_id, key)`, `recover(self)`
+  - 类 `TodoStore`：`creating(self)`, `list(self, status, group_id)`, `get(self, todo_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `similar(self, group_id, source_ids, assignee, due)`, `add(self, content)`, `decide(self, todo_id, approved, actor, **identity)`, `begin(self, todo_id)`, `created(self, todo_id, guid, url)`, `not_created(self, todo_id, status, reason)`, `close(self, todo_id, status, actor, **identity)`, `mute(self, todo_id, reason, actor, **identity)`, `rescheduled(self, todo_id, due)`, `mark_reminded(self, todo_id, key)`, `recover(self)`
   - 函数 `parse_create(text)`
   - 函数 `parse_command(text)`
   - 函数 `parse_due(text)`

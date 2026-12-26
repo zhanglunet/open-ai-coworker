@@ -124,13 +124,17 @@ def parse_plan(text: str, count: int) -> dict:
     return {**plan, "依据": sorted(set(sources))}
 
 
+def _says_myself(text: str) -> bool:
+    """「帮我建」「发给我」里的「我」不是说自己来做。"""
+    return "我" in re.sub(r"[帮给替跟]我", "", text)
+
+
 def _find_assignee(name: str, job: dict, sources: list[dict], members: dict[str, str]) -> str:
     """负责人的 open_id。只认原话里点到的、自己答应的群成员；对不上或分不清时不猜。"""
     name = name.strip().lstrip("@")
-    # 「帮我建」里的「我」不是说自己负责
-    myself = "我" in re.sub(r"[帮给替跟]我", "", job["question"])
+    myself = {job["requester"]} if _says_myself(job["question"]) else set()
     spoken = _plain(" ".join([job["question"], *(s["text"] for s in sources)]))
-    speakers = {s["sender_id"] for s in sources} | ({job["requester"]} if myself else set())
+    speakers = {s["sender_id"] for s in sources} | myself
     same = [open_id for open_id, member in members.items() if member and member == name]
     mentioned = set(job["mentions"]).union(*(s["mentions"] for s in sources))
     if not same:
@@ -138,7 +142,10 @@ def _find_assignee(name: str, job: dict, sources: list[dict], members: dict[str,
     if _plain(name) not in spoken and not speakers.intersection(same):
         raise ValueError(_DECLINED["没有负责人"])
     if len(same) > 1:
-        same = [open_id for open_id in same if open_id in mentioned | speakers]
+        # 原话里 @ 了同名的人就是他；除非同名的发言人也说了「我」，那就分不清
+        if named := mentioned.intersection(same):
+            speakers = myself | {s["sender_id"] for s in sources if _says_myself(s["text"])}
+        same = [open_id for open_id in same if open_id in named | speakers]
         if len(same) != 1:
             raise ValueError(f"群里不止一位「{name}」，请 @ 本人")
     return same[0]
@@ -320,6 +327,7 @@ class Tasking:
             "requester_open_id": job["requester"],
             "requester": job["requester_name"] or members.get(job["requester"], ""),
             "request": job["question"], "source_ids": [s["message_id"] for s in sources],
+            "similar": self.todos.similar(job["group_id"], [s["message_id"] for s in sources], assignee, due),
             "title": title, "description": description,
             "assignee_open_id": assignee, "assignee": _single_line(members[assignee]), "due": due,
         }

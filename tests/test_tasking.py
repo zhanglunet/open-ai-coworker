@@ -349,6 +349,17 @@ class EndToEndTest(AutoDraftEndToEnd):
             self.ask(post, "@_user_1 建任务：@_user_2 下周交接口文档", mentions=[("ou_w2", "王芳")])
         self.assertEqual(self.todos()[0]["assignee_open_id"], "ou_w2")
 
+    def test_same_name_as_speaker(self):
+        """说话人 @ 了同名的另一个人：没说「我」就是被 @ 的那位，说了就分不清。"""
+        with self.model(plan(负责人="王芳", 依据=[1]), plan(负责人="王芳", 依据=[2])), \
+                self.running_server("--auto-draft") as post:
+            for number, said in ((1, "@_user_2 下周交接口文档"), (2, "我下周交接口文档，@_user_2 看一下")):
+                self.say(post, said, sender="ou_w1", message_id=f"om_s{number}", mention="ou_x",
+                         mentions=[("ou_w2", "王芳")])
+                self.ask(post, "@_user_1 把这个建成任务", reply_to=f"om_s{number}", message_id=f"om_{number}")
+        self.assertEqual([t["assignee_open_id"] for t in self.todos()], ["ou_w2"])
+        self.assertIn("不止一位", self.private("ou_a")[-1])
+
     def test_requester_takes_it(self):
         with self.model(plan(负责人="赵一")), self.running_server("--auto-draft") as post:
             self.ask(post, "@_user_1 帮我建任务：我下周交接口文档")
@@ -361,6 +372,17 @@ class EndToEndTest(AutoDraftEndToEnd):
             self.ask(post, "@_user_1 把这个建成任务", reply_to="om_0", message_id="om_2")
         self.assertEqual(len(self.todos()), 1)
         self.assertIn("已经提过，是任务 1", self.private("ou_a")[-1])
+
+    def test_two_things_in_one_message(self):
+        with self.model(plan(依据=[1]), plan(标题="提交测试报告", 依据=[1])), \
+                self.running_server("--auto-draft") as post:
+            self.say(post, "我下周交接口文档和测试报告", sender="ou_li", message_id="om_0", mention="ou_x")
+            self.ask(post, "@_user_1 把接口文档建成任务", reply_to="om_0")
+            self.ask(post, "@_user_1 把测试报告建成任务", reply_to="om_0", message_id="om_2")
+        self.assertEqual(self.states(), ["pending", "pending"])
+        first, second = (json.dumps(card, ensure_ascii=False) for card in self.cards())
+        self.assertNotIn("不是同一件事", first)
+        self.assertIn("与任务 1「提交接口文档」相同", second)
 
     def test_reject(self):
         with self.model(plan()), self.running_server("--auto-draft") as post:
