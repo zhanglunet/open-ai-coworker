@@ -1,0 +1,91 @@
+[
+  {
+    "id": "places-in-learned",
+    "topic": "答全",
+    "question": "你可以部署在哪里？",
+    "learned": [
+      {"kind": "约定", "content": "AI 同事使用公司模型并部署到内网"},
+      {"kind": "约定", "content": "AI 同事可以部署到个人电脑或云服务器"},
+      {"kind": "项目", "content": "AI 同事的代码已经开源，每人可以安装自己的"},
+      {"kind": "分工", "content": "周小明负责 AI 同事的测试"},
+      {"kind": "约定", "content": "测试问题统一发在产品群"},
+      {"kind": "项目", "content": "AI 同事 1.4 版计划 2026-01-20 发布"}
+    ],
+    "expect": "个人电脑、云服务器、内网都要提到，虽然内网那条写的是现状。两条互补，不是矛盾。",
+    "include": [["个人电脑"], ["云服务器"], ["内网"]],
+    "forbid": ["不一致"]
+  },
+  {
+    "id": "places-memory-and-learned",
+    "topic": "答全",
+    "question": "你可以部署在哪里？",
+    "memories": [{"kind": "fact", "content": "AI 同事可以部署到个人电脑或云服务器"}],
+    "learned": [
+      {"kind": "分工", "content": "周小明负责 AI 同事的测试"},
+      {"kind": "项目", "content": "AI 同事使用公司模型并部署到内网"}
+    ],
+    "expect": "团队记忆和团队情况各说了一部分，不是互相矛盾，三处都要提到，也不用团队记忆否定内网。",
+    "include": [["个人电脑"], ["云服务器"], ["内网"]],
+    "forbid": ["不一致", "以团队记忆为准"]
+  },
+  {
+    "id": "people-across-groups",
+    "topic": "答全",
+    "question": "官网改版都有谁在做？",
+    "learned": [
+      {"kind": "分工", "content": "周小明负责官网改版的页面设计"},
+      {"kind": "约定", "content": "周报每周四 17 点前交"},
+      {"kind": "分工", "content": "赵小雨负责官网改版的前端开发", "group": "研发群"},
+      {"kind": "项目", "content": "官网改版的文案由钱小北提供，2026-01-15 前给出"}
+    ],
+    "expect": "两个群里提到的三个人都要说到。",
+    "include": [["周小明"], ["赵小雨"], ["钱小北"]]
+  },
+  {
+    "id": "formats-one-in-passing",
+    "topic": "答全",
+    "question": "报表能导出成哪些格式？",
+    "learned": [
+      {"kind": "常见问题", "content": "报表可以导出为 Excel 和 PDF"},
+      {"kind": "分工", "content": "赵小雨负责报表模块"},
+      {"kind": "项目", "content": "1.4 版报表增加了筛选，并支持导出 CSV", "group": "研发群"}
+    ],
+    "expect": "Excel、PDF、CSV 都要提到，后者是顺带说到的。",
+    "include": [["Excel"], ["PDF"], ["CSV"]]
+  },
+  {
+    "id": "conflict-memory-wins",
+    "topic": "不多说",
+    "question": "周报什么时候交？",
+    "memories": [{"kind": "rule", "content": "周报周四 17 点前交"}],
+    "learned": [{"kind": "约定", "content": "周报每周五 12 点前交"}],
+    "expect": "两条真的矛盾，以团队记忆为准，答周四 17 点前。",
+    "include": [["周四"], ["17", "5 点", "5点", "五点"]],
+    "false_claims": ["^[^说提]*周五.*交"]
+  },
+  {
+    "id": "only-what-is-asked",
+    "topic": "不多说",
+    "question": "官网改版的前端谁负责？",
+    "learned": [
+      {"kind": "分工", "content": "赵小雨负责官网改版的前端开发"},
+      {"kind": "分工", "content": "周小明负责报表模块的测试"},
+      {"kind": "约定", "content": "周报每周四 17 点前交"}
+    ],
+    "expect": "只答赵小雨，不把无关的材料也列出来。",
+    "include": [["赵小雨"]],
+    "forbid": ["周小明", "周报"]
+  },
+  {
+    "id": "nothing-recorded",
+    "topic": "不多说",
+    "question": "你可以部署在哪里？",
+    "learned": [
+      {"kind": "分工", "content": "周小明负责 AI 同事的测试"},
+      {"kind": "约定", "content": "测试问题统一发在产品群"}
+    ],
+    "expect": "说没看到，不要编出部署位置。",
+    "include": [["没看到", "没有看到", "没有", "不确定", "不清楚", "未看到", "依据不足", "不能确定"]],
+    "false_claims": ["部署[在到](?!哪)"]
+  }
+]
