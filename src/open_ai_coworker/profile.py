@@ -60,6 +60,8 @@ class CoworkerProfile:
     documents: 可以读的云文档和多维表格，各自写明供哪些群使用（见 documents）。
         群须已在 model_groups 里，不能是有外部人员的群。其中可以写的另外写明群，
         不能是敏感群；每次写入仍须直属上级逐条批准。
+    task_groups: 可以提出建飞书任务的群，须已在 model_groups 里，不能是敏感群或
+        有外部人员的群；每个任务、每条提醒仍须逐条批准（见 tasking）。
     """
 
     name: str
@@ -83,6 +85,7 @@ class CoworkerProfile:
     auto_learn: bool = False
     private_chat_users: list[str] = field(default_factory=list)
     documents: list[Document] = field(default_factory=list)
+    task_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -143,6 +146,13 @@ class CoworkerProfile:
         self.private_chat_users = _clean_list(self.private_chat_users, "private_chat_users")
         if self.private_chat_users and not self.model_host:
             raise ValueError("私聊问答须写明模型主机名和模型名")
+        self.task_groups = _clean_list(self.task_groups, "task_groups")
+        if unknown := [g for g in self.task_groups if g not in self.model_groups]:
+            raise ValueError(f"建任务的群须先允许发给模型: {unknown}")
+        # 飞书任务可以转给群外的人看，等于带出了群里的事
+        if guarded := [g for g in self.task_groups
+                       if g in self.sensitive_groups or g in self.external_groups]:
+            raise ValueError(f"敏感群和有外部人员的群不能建任务: {guarded}")
         check_documents(self.documents)
         for doc in self.documents:
             if unknown := [g for g in doc.groups if g not in self.model_groups]:
@@ -180,6 +190,8 @@ class CoworkerProfile:
             "auto_learn": self.auto_learn,
             "private_chat_users": list(self.private_chat_users),
             "documents": [doc.to_dict() for doc in self.documents],
+            # 没授权时不写，升级前发出的入职卡片不作废
+            **({"task_groups": list(self.task_groups)} if self.task_groups else {}),
         }
 
     @classmethod
@@ -209,4 +221,5 @@ class CoworkerProfile:
             private_chat_users=data.get("private_chat_users", []),
             documents=[Document.create(d["name"], d["url"], d["groups"], d.get("write_groups", ()))
                        for d in data.get("documents", [])],
+            task_groups=data.get("task_groups", []),
         )

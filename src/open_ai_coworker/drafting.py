@@ -134,6 +134,10 @@ _WRITE_RULE = """
 _NO_WRITE_RULE = """
 - 你不能改资料。有人想让你往资料里写内容时，直说没有授权在本群写，要先由管理员授权，不要让他重发或换个说法。"""
 
+_TODO_RULE = """
+- 你在这里只回答问题，不能建任务，也不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
+按「建任务：做什么，谁负责，哪天之前」的格式发，由直属上级批准才会建；想看还没办完的任务，请他 @ 你说「任务列表」。"""
+
 # 只是多一层提醒：真正的隔离靠不把其他记忆发给模型
 _EXTERNAL_RULE = """
 - 这个群里有公司以外的人员。只说群里已经公开的信息和下面团队记忆里的内容；\
@@ -393,7 +397,8 @@ def generate_reply(
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
             learned=_LEARNED_RULE if facts else "",
-            documents=(_DOCUMENT_RULE if sources else "") + write_rule,
+            documents=(_DOCUMENT_RULE if sources else "") + write_rule
+            + (_TODO_RULE if not scheduled and group_id in profile.task_groups else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(
                 content=work_requirements,

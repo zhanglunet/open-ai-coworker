@@ -27,6 +27,7 @@ schedules.json
 tasknet.json
 learned.json
 changes.json
+todos.json
 !ontology/aliases.json
 !tests/fixtures/**
 
