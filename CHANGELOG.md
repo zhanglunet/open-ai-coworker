@@ -4,6 +4,13 @@
 
 ## 未发布
 
+### 本体升级到 ontology-core 0.2.0（不改程序行为和已存的记忆）
+
+- CI 固定到 v0.2.0，`ontology/manifest.json` 的 `core_version` 改为 `0.2.0`。
+- `ontology/model.json` 补上内容、未解析标记、`superseded_by` 和 `proposal_id` 的声明，新版会检查这些列。
+- 升级注意：在部署机上检查记忆文件前，先把 ontology-core 切到 v0.2.0，旧版会拒绝这里的声明。步骤见
+  [docs/ontology-pilot.md](docs/ontology-pilot.md#upgrading-ontology-core)。
+
 ### 读群里的文件和图片，只在被问到时读（默认关闭，未经真实模型与飞书租户验收）
 
 - 群成员回复一个文件或图片并 @ 它提问，或把图片和问题写在同一条消息里，它读出内容来回答，写明依据哪个文件。

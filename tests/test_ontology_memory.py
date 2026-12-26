@@ -131,6 +131,14 @@ class OntologyMemoryTest(unittest.TestCase):
         entry = self.store.add("fact", "x", source="s", source_group="g1", proposal_id="p1")
         for column in mapping["fields"].values():
             self.assertIn(column["column"] if isinstance(column, dict) else column, entry)
+        # 新增存储字段要在 model.json 声明，否则质证器不检查它
+        columns = {c["column"] if isinstance(c, dict) else c for c in mapping["fields"].values()}
+        declared = model["entities"]["MemoryEntry"]
+        self.assertLessEqual(
+            set(entry),
+            columns | set(declared["attributes"]) | set(declared["relations"])
+            | {"id", "version", "about_person_ref", "about_project_ref"},
+        )
         old = self.store.add("rule", "旧", source="s")
         self.store.correct(old["id"], "新", source="s")
         self.store.withdraw_proposal("p1")
