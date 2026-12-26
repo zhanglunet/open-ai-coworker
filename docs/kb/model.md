@@ -37,12 +37,13 @@
   - 类 `RateLimited`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled, learning)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `question_for(message, bot_id)`
   - 函数 `is_scheduled(job)`
   - 函数 `is_private(job)`
   - 函数 `is_write(job)`
+  - 函数 `is_todo(job)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - 类 `ScheduleStore`：`list(self)`, `get(self, task_id)`, `add(self, name, group_id, at, days, prompt, actor, patrol)`, `set_enabled(self, task_id, enabled, actor)`, `remove(self, task_id, actor)`, `collect(self, enqueue, active, groups)`
   - 函数 `parse_time(text)`
@@ -102,6 +103,25 @@
   - 类 `Writing`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
   - 函数 `parse_plan(text, ids, is_table)`
   - 函数 `outcome_text(change)`
+- `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
+  - 类 `TodoStore`：`creating(self)`, `list(self, status, group_id)`, `get(self, todo_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `add(self, content)`, `decide(self, todo_id, approved, actor, **identity)`, `begin(self, todo_id)`, `created(self, todo_id, guid, url)`, `not_created(self, todo_id, status, reason)`, `close(self, todo_id, status, actor, **identity)`, `mute(self, todo_id, reason, actor, **identity)`, `rescheduled(self, todo_id, due)`, `mark_reminded(self, todo_id, key)`, `recover(self)`
+  - 函数 `parse_create(text)`
+  - 函数 `parse_command(text)`
+  - 函数 `parse_due(text)`
+  - 函数 `due_day(due)`
+  - 函数 `is_past(due, now)`
+  - 函数 `due_text(due)`
+  - 函数 `to_feishu_due(due)`
+  - 函数 `from_feishu_due(due)`
+  - 函数 `reminder_times(due)`
+  - 函数 `due_reminder(todo, now)`
+- `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
+  - 类 `Tasking`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
+  - 函数 `parse_plan(text, count)`
+  - 函数 `surely_not_created(exc)`
+  - 函数 `todo_line(todo)`
+  - 函数 `reminder_text(todo, key)`
+  - 函数 `outcome_text(todo)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -110,6 +130,7 @@
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
+  - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
@@ -135,13 +156,13 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
@@ -208,6 +229,7 @@
 - `tests/test_private_cases.py`：`ScriptTest`
 - `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
 - `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
+- `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -229,6 +251,8 @@
 - `src/open_ai_coworker/changes.py`
 - `src/open_ai_coworker/document_writer.py`
 - `src/open_ai_coworker/writing.py`
+- `src/open_ai_coworker/todos.py`
+- `src/open_ai_coworker/tasking.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -263,4 +287,5 @@
 - `tests/test_private_cases.py`
 - `tests/test_documents.py`
 - `tests/test_writing.py`
+- `tests/test_tasking.py`
 <!-- kb:generated:end -->

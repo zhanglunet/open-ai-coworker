@@ -17,15 +17,15 @@
   - 类 `Onboarding`：`submit(self, actor)`, `approve_supervisor(self, actor, **identity)`, `approve_department(self, actor, **identity)`, `reject(self, actor, **identity)`, `suspend(self, actor)`, `reinstate(self, actor)`, `is_active(self)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - 类 `Handover`
-  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups, auto_learn, private_chat_users, add_documents, remove_documents, write_grants)`
+  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups, auto_learn, private_chat_users, add_documents, remove_documents, write_grants, task_groups)`
   - 函数 `pin_approvers(profile, people)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 
 ### 需求文档（生成）
 

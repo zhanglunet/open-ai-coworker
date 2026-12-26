@@ -26,6 +26,7 @@
 | 自动了解团队：读所在的内部群，整理分工、项目和约定，回答时使用 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 读云文档和多维表格：只读，只读经审批登记给本群的，回答时写明出处 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 写多维表格和云文档：新增或更新一行、在文档末尾追加，每次由直属上级在卡片上批准后才写 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
+| 建飞书任务并跟进：把群里说定的事建成任务，到期前后提醒，跟到办完；每个任务、每条提醒都先批准 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 定时任务：到点自动起草（如晨报），批准后才发 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 交接：换上级或部门不用重建档案，一条命令改好并重新送审 | 已实现，在真实飞书只试过改授权后重新审批，换上级和部门未验收 |
 | 群内巡检：找没人回答的问题和到期未办的承诺 | 已实现、默认关闭；批准后才发；基本流程已在真实飞书走通，未全面验收 |
@@ -135,7 +136,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。要让它根据飞书文档或多维表格回答，用 `handover --add-document` 登记，见[云文档和多维表格](docs/MODEL-DESIGN.md#云文档和多维表格只读登记过的)；要让它往里写，再用 `handover --allow-write` 单独授权，每次写入仍须批准，见[写多维表格和云文档](docs/MODEL-DESIGN.md#写多维表格和云文档每次先批准)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 27 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。要让它根据飞书文档或多维表格回答，用 `handover --add-document` 登记，见[云文档和多维表格](docs/MODEL-DESIGN.md#云文档和多维表格只读登记过的)；要让它往里写，再用 `handover --allow-write` 单独授权，每次写入仍须批准，见[写多维表格和云文档](docs/MODEL-DESIGN.md#写多维表格和云文档每次先批准)。要让它把群里说定的事建成飞书任务并提醒，用 `handover --task-groups` 授权，见[建飞书任务并跟进](docs/MODEL-DESIGN.md#建飞书任务并跟进每个任务每条提醒都先批准)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 27 条虚构的典型问题，人工比较回答。
 
 换直属上级或部门时，用 `handover --supervisor 李小明` 交接：群、授权、记忆和定时任务都保留，重新走入职审批，见 [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md#交接换上级或部门)。
 
@@ -143,7 +144,7 @@ python3 -m open_ai_coworker audit tail
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

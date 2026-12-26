@@ -130,6 +130,10 @@ _DOCUMENT_RULE = """
 _WRITE_RULE = """
 - 你在这里只回答问题，不能改资料。有人想让你往{names}里写内容时，请他重新 @ 你，按「更新「资料名称」：要写的内容」的格式发；整理好后由直属上级批准才会写入。"""
 
+_TODO_RULE = """
+- 你在这里只回答问题，不能建任务，也不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
+按「建任务：做什么，谁负责，哪天之前」的格式发，由直属上级批准才会建；想看还没办完的任务，请他 @ 你说「任务列表」。"""
+
 # 只是多一层提醒：真正的隔离靠不把其他记忆发给模型
 _EXTERNAL_RULE = """
 - 这个群里有公司以外的人员。只说群里已经公开的信息和下面团队记忆里的内容；\
@@ -386,7 +390,8 @@ def generate_reply(
             memories=json.dumps(memories, ensure_ascii=False),
             learned=_LEARNED_RULE if facts else "",
             documents=(_DOCUMENT_RULE if sources else "") + (_WRITE_RULE.format(
-                names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else ""),
+                names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else "")
+            + (_TODO_RULE if not scheduled and group_id in profile.task_groups else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(
                 content=work_requirements,

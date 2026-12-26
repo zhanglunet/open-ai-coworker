@@ -1,10 +1,10 @@
-"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements、practices、changes 或 proposals → memory
+加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos 或 proposals → memory
 （见 coworker 模块）。
 """
 from __future__ import annotations
@@ -39,6 +39,7 @@ from .permissions import (
     READ_GROUP_SCOPE,
     authorize_draft,
     authorize_group_action,
+    authorize_todo,
     authorize_write,
 )
 from .practices import PENDING as PRACTICE_PENDING
@@ -49,6 +50,9 @@ from .proposals import MemoryProposals
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .requirements import RequirementStore
 from .storage import file_lock, write_json
+from .todos import FIXED_KEYS as TODO_KEYS
+from .todos import MAX_REMINDERS, TodoStore, due_text
+from .todos import PENDING as TODO_PENDING
 
 APPROVE = "approve"
 REJECT = "reject"
@@ -60,6 +64,7 @@ KIND_MEMORY = "memory"
 KIND_REQUIREMENTS = "requirements"
 KIND_PRACTICE = "practice"
 KIND_CHANGE = "change"
+KIND_TODO = "todo"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
@@ -83,7 +88,7 @@ class Ticket:
     request: dict
     lines: list[str]
     approvers: list[dict]
-    person_open_id: str = ""  # 卡片上展示的提出人
+    person_open_id: str = ""  # 卡片上展示的提出人；建任务时是负责人
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["practice_note"]]
     if draft.get("document_note"):
         parts += [draft["documents"], draft["document_note"]]
+    if draft.get("todo"):
+        parts += [draft["todo"]]
     return _digest(parts)
 
 
@@ -132,7 +139,10 @@ def _draft_lines(draft: dict) -> list[str]:
         lines.append(f"起草时读取的资料：{draft['document_note']}")
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
-    if draft.get("about"):
+    if draft.get("todo"):
+        lines += [f"任务提醒：{draft['todo']['note']}",
+                  "发出前会再核对一次，已经办完、改期或叫停的不会发。要发的内容："]
+    elif draft.get("about"):
         lines += [f"定时巡检：{draft['schedule']}",
                   "以下引用群成员的原话，由 AI 挑选。批准前请先确认事情还没有处理："]
     elif draft.get("run_id"):
@@ -254,6 +264,25 @@ def _change_lines(change: dict) -> list[str]:
     return lines
 
 
+def _todo_digest(todo: dict) -> str:
+    return _digest([todo[key] for key in TODO_KEYS])
+
+
+def _todo_lines(todo: dict) -> list[str]:
+    return [
+        f"提出人：{todo['requester'] or todo['requester_open_id']}",
+        f"来源群：{todo['group_id']}",
+        f"群成员的要求（原文）：{todo['request']}",
+        f"任务 {todo['number']}：{todo['title']}",
+        f"负责人：{todo['assignee']}（就是最上方显示的人，请确认不是同名的别人）",
+        f"期限：{due_text(todo['due'])}",
+        "任务说明（负责人能看到）：", todo["description"],
+        "以上由 AI 根据群消息整理，请核对负责人和期限。批准后在飞书里建这个任务，并跟进到办完："
+        "期限前 1 个、过后第 1 个和第 3 个工作日各准备一条群里的提醒，"
+        f"每条都另发卡片，批准后才发，一个任务最多 {MAX_REMINDERS} 条",
+    ]
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -315,6 +344,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "每次都由直属上级在卡片上批准后才写入；不能删除。为整理要写的内容，资料、近期群消息和被 @ 的人的姓名会发给上述模型服务：")
         lines += [f"「{doc.name}」可以在这些群里提出写入：{joined(list(doc.write_groups))}"
                   for doc in can_write]
+    if profile.task_groups:
+        lines.append(
+            "注意：在下面写明的群里，任何群成员都可以请它把说定的事建成飞书任务。每个任务由直属上级在卡片上"
+            "批准后才建，每条到期提醒也逐条批准。为整理任务，近期群消息、发言人和被 @ 的人的姓名会发给上述模型服务："
+            f"{joined(profile.task_groups)}")
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines
@@ -332,6 +366,7 @@ class Approvals:
         requirements: RequirementStore,
         practices: PracticeStore,
         changes: ChangeStore,
+        todos: TodoStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -343,6 +378,7 @@ class Approvals:
         self.requirements = requirements
         self.practices = practices
         self.changes = changes
+        self.todos = todos
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -374,6 +410,7 @@ class Approvals:
             KIND_REQUIREMENTS: [profile.supervisor],
             KIND_PRACTICE: [profile.supervisor],
             KIND_CHANGE: [profile.supervisor],
+            KIND_TODO: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -455,6 +492,20 @@ class Approvals:
             KIND_CHANGE, change_id, _change_digest(change), _change_lines(change),
             self._approvers(KIND_CHANGE, onboarding, None), actor)
         return replace(ticket, person_open_id=change["requester_open_id"])
+
+    def create_todo(self, todo_id: str, actor: str) -> Ticket:
+        """为建任务的提议创建请求，只由直属上级审批。可用来重发。"""
+        todo = self.todos.get(todo_id)
+        if todo["status"] != TODO_PENDING:
+            raise ValueError(f"任务 {todo['number']} 已是 {todo['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_todo(onboarding, todo["group_id"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        ticket = self._create(
+            KIND_TODO, todo_id, _todo_digest(todo), _todo_lines(todo),
+            self._approvers(KIND_TODO, onboarding, None), actor)
+        return replace(ticket, person_open_id=todo["assignee_open_id"])
 
     def create_requirements(self, actor: str) -> Ticket:
         """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
@@ -583,7 +634,7 @@ class Approvals:
             apply = {
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
-                KIND_CHANGE: self._apply_change,
+                KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -688,6 +739,24 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.changes.decide(change["id"], decision == APPROVE, person["name"], **identity)
         return _change_lines(change)
+
+    def _apply_todo(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下裁决；建任务放到响应点击之后（见 tasking.Tasking.execute）。"""
+        todo = self.todos.get(request["target"])
+        if todo["status"] != TODO_PENDING:
+            raise _Stale(f"这个任务已是 {todo['status']}，本次点击未生效")
+        if _todo_digest(todo) != request["digest"]:
+            raise ValueError("任务内容与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_todo(onboarding, todo["group_id"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.todos.decide(todo["id"], decision == APPROVE, person["name"], **identity)
+        return _todo_lines(todo)
 
     def _apply_requirements(
         self, request: dict, decision: str, person: dict, identity: dict

@@ -135,6 +135,23 @@ def authorize_write(onboarding: Onboarding, group_id: str, url: str) -> Decision
     return Decision(True, "档案已授权提出写入", requires_approval=True)
 
 
+def authorize_todo(onboarding: Onboarding, group_id: str) -> Decision:
+    """能否为该群提出、批准、建立或跟进飞书任务。只看档案；每个任务、每条提醒另须逐条批准。
+
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    """
+    for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
+        decision = authorize_group_action(onboarding, group_id, scope)
+        if not decision.allowed:
+            return decision
+    profile = onboarding.profile
+    if group_id in profile.sensitive_groups or group_id in profile.external_groups:
+        return Decision(False, "敏感群和有外部人员的群不能建任务")
+    if group_id not in profile.task_groups:
+        return Decision(False, "档案没有授权在该群建任务")
+    return Decision(True, "档案已授权提出任务", requires_approval=True)
+
+
 def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:
     """能否批准或发送这条草稿。"""
     decision = authorize_group_action(onboarding, draft["group_id"], DRAFT_REPLY_SCOPE)

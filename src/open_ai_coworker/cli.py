@@ -6,7 +6,7 @@ inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 learned.json（自动整理的团队情况）、
-jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、tasknet.json（领单幂等与处理状态），
+jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ from .approvals import (
     KIND_PRACTICE,
     KIND_REQUIREMENTS,
     KIND_SUPERVISOR,
+    KIND_TODO,
     Approvals,
     Ticket,
 )
@@ -85,6 +86,7 @@ from .requirements import CLEAR, SHOW, RequirementStore, parse_command
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .schedules import ScheduleStore, describe, next_time
 from .storage import tighten
+from .tasking import Tasking, todo_line
 from .tasknet import (
     DeploymentConfig,
     TasknetClient,
@@ -92,6 +94,10 @@ from .tasknet import (
     TaskStateStore,
     transport_from_config,
 )
+from .todos import OPEN as TODO_OPEN
+from .todos import PENDING as TODO_PENDING
+from .todos import STATUS_NAMES, TodoStore, parse_create
+from .todos import parse_command as parse_todo_command
 from .usage import UsageLog
 from .writing import Writing
 
@@ -102,7 +108,7 @@ STATE_FILES = (
     "coworker.json", "memory.json", "aliases.json", "drafts.json", "audit.jsonl", "inbox.jsonl",
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
-    "learned.json", "changes.json",
+    "learned.json", "changes.json", "todos.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -115,6 +121,7 @@ CARD_TEXT = {
     KIND_MEMORY: ("待审批：记入团队记忆", "批准并记住"),
     KIND_PRACTICE: ("待审批：教 AI 同事一套做法", "批准并启用"),
     KIND_CHANGE: ("待审批：AI 同事要写入资料", "批准并写入"),
+    KIND_TODO: ("待审批：AI 同事要建飞书任务", "批准并建任务"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
 }
 
@@ -162,9 +169,10 @@ class Store:
         self.learned = LearnedStore(self.dir / "learned.json", self.audit)
         self.practices = PracticeStore(self.dir / "practices.json", self.audit)
         self.changes = ChangeStore(self.dir / "changes.json", self.audit)
+        self.todos = TodoStore(self.dir / "todos.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
-            self.proposals, self.requirements, self.practices, self.changes,
+            self.proposals, self.requirements, self.practices, self.changes, self.todos,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -225,6 +233,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             auto_learn=args.auto_learn,
             private_chat_users=_split(args.private_chat),
             documents=documents,
+            task_groups=_split(args.task_groups),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -245,7 +254,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"auto_learn={profile.auto_learn} "
                        f"private_chat_users={','.join(profile.private_chat_users) or '-'} "
                        f"documents={','.join(d.name for d in profile.documents) or '-'} "
-                       f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'}")
+                       f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'} "
+                       f"task_groups={','.join(profile.task_groups) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -299,7 +309,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人和可以读的资料。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料和可以建任务的群。"""
     try:
         added, grants = _documents(args.add_document), _write_grants(args)
     except ValueError as exc:
@@ -315,6 +325,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "private_chat_users": None if args.private_chat is None else _split(args.private_chat),
         "add_documents": added, "remove_documents": args.remove_document,
         "write_grants": grants or None,
+        "task_groups": None if args.task_groups is None else _split(args.task_groups),
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -343,6 +354,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以写的资料", *("；".join(
             f"「{d.name}」用于 {'、'.join(d.write_groups)}" for d in p.documents if d.write_groups)
             for p in (old, new))),
+        ("可以建任务的群", "、".join(old.task_groups), "、".join(new.task_groups)),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -355,7 +367,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
-        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议和工作要求发给现在的审批人")
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议、任务和工作要求发给现在的审批人")
         return _request_onboarding(store, args.actor)
     print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
           "通过后用 draft list --status pending 查看待审批的草稿，"
@@ -381,6 +393,8 @@ def _resend_pending(store: Store, actor: str) -> int:
               for p in store.practices.list(PRACTICE_PENDING)]
     items += [(f"写入提议 [{c['id']}]", store.approvals.create_change, (c["id"],))
               for c in store.changes.list(CHANGE_PENDING)]
+    items += [(f"任务 {t['number']}", store.approvals.create_todo, (t["id"],))
+              for t in store.todos.list(TODO_PENDING)]
     if store.requirements.pending():
         items.append(("工作要求", store.approvals.create_requirements, ()))
     failed = 0
@@ -717,7 +731,8 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                 f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
                 if usage.alert_percent else "用量提醒已关闭"))
             print("自动起草（含定时任务）累计 " + _draft_counts(
-                [d for d in store.drafts.list() if d.get("reply_to") or d.get("run_id")], "条："))
+                [d for d in store.drafts.list()
+                 if (d.get("reply_to") or d.get("run_id")) and not d.get("todo")], "条："))
             return 0
         if args.model_action == "jobs":
             jobs = JobQueue(store.dir / "jobs.json").list()
@@ -841,6 +856,32 @@ def cmd_change(store: Store, args: argparse.Namespace) -> int:
                          store.approvals.create_change(args.change_id, args.by))
     except (FeishuError, OSError, ValueError, KeyError) as exc:
         print(f"发起审批失败：{exc}", file=sys.stderr)
+        return 1
+    print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
+    return 0
+
+
+def cmd_todo(store: Store, args: argparse.Namespace) -> int:
+    """飞书任务：查看、停止提醒、重发审批卡片。提出只能在群里，批准只能在卡片上。"""
+    try:
+        if args.todo_action == "list":
+            todos = store.todos.list(None if args.all else TODO_OPEN, args.group)
+            for t in todos[-args.n:]:
+                print(f"[{t['id']}] {STATUS_NAMES[t['status']]} group={t['group_id']} {todo_line(t)} "
+                      f"提醒 {len(t['reminded'])} 次 {t['reason']}".rstrip())
+            if not todos:
+                print("（没有任务）" if args.all else "（没有还没办完的任务，加 --all 看全部）")
+            return 0
+        todo = store.todos.by_number(args.number)
+        if todo is None:
+            raise ValueError(f"没有任务 {args.number}")
+        if args.todo_action == "mute":
+            store.todos.mute(todo["id"], "管理员停止提醒", args.by)
+            print(f"任务 {args.number} 不再提醒；仍会核对有没有办完，飞书里的任务没有改动")
+            return 0
+        names = _deliver(store, FeishuAdapter.from_env(), store.approvals.create_todo(todo["id"], args.by))
+    except (FeishuError, OSError, ValueError, KeyError) as exc:
+        print(f"任务操作失败：{exc}", file=sys.stderr)
         return 1
     print(f"审批卡片已私聊发给 {names}，24 小时内有效；须运行 serve-webhook 或 serve-ws 才能接收点击结果")
     return 0
@@ -1039,10 +1080,13 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
         except FeishuConfigError as exc:
             print(f"飞书未配置：{exc}", file=sys.stderr)
             return 1
+        tasking = _tasking(
+            store, adapter, Inbox(store.dir / "inbox.jsonl"),
+            lambda person, text: _notify(adapter, person, text))
         try:
             draft = send_draft(
                 store.drafts, args.draft_id, adapter,
-                authorize=lambda d: authorize_draft(store.load_onboarding(), d),
+                authorize=lambda d: _authorize_send(store, tasking, d),
                 actor=args.by,
             )
         except (ValueError, KeyError) as exc:
@@ -1069,6 +1113,41 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _authorize_send(store: Store, tasking: Tasking, draft: dict) -> Decision:
+    """发送前的授权检查；任务提醒另外核对任务还没办完。"""
+    decision = authorize_draft(store.load_onboarding(), draft)
+    return tasking.check_reminder(draft) if decision.allowed and draft.get("todo") else decision
+
+
+def _notify(adapter: FeishuAdapter, person: dict, text: str) -> bool:
+    try:
+        adapter.send_private_text(person["open_id"], text)
+        return True
+    except (FeishuError, OSError, ValueError) as exc:
+        print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
+        return False
+
+
+def _tasking(
+    store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
+    bot_id: Callable[[], str] = str, only: list[str] | None = None,
+) -> Tasking:
+    def deliver_reminder(draft_id: str) -> str:
+        draft = store.drafts.get(draft_id)
+        return _deliver(store, adapter, store.approvals.create_draft(draft_id, draft["created_by"]))
+
+    return Tasking(
+        store.todos, store.coworker, store.drafts, adapter, inbox,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
+        lambda todo: _deliver(store, adapter, store.approvals.create_todo(
+            todo["id"], todo["requester"] or todo["requester_open_id"])),
+        deliver_reminder,
+        lambda draft_id: store.approvals.requested(KIND_DRAFT, draft_id),
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
+        lambda text: _alert(store, notify, text), bot_id, only or [])
+
+
 def _alert(store: Store, notify, text: str) -> bool:
     """私聊通知直属上级，返回是否送达。"""
     try:
@@ -1081,7 +1160,7 @@ def _alert(store: Store, notify, text: str) -> bool:
 def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
     questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
-    bot_id: Callable[[], str] = str, writing: Writing | None = None,
+    bot_id: Callable[[], str] = str, writing: Writing | None = None, tasking: Tasking | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -1144,7 +1223,9 @@ def _auto_drafter(
             store, adapter, store.approvals.create_draft(draft_id, actor)),
         lambda text: _alert(store, notify, text), questions, collect if schedule else None, usage, only, check, patrol,
         send, private, writing,
-        lambda change_id: store.approvals.requested(KIND_CHANGE, change_id),
+        lambda proposal_id: any(
+            store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO)),
+        tasking,
     )
 
 
@@ -1240,6 +1321,30 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def about_todo(message, told: list) -> bool:
+        """「@机器人 建任务：……」排队整理；「任务 3 办完了」这类当场处理，响应飞书后私聊告知。
+
+        群没有授权建任务的，当普通提问。
+        """
+        if message.chat_id not in store.coworker.load().profile.task_groups:
+            return False
+        text = name_mentions(question_for(message, bot_id), message)
+        person = store.people.find_active(open_id=message.sender_id)
+        if command := parse_todo_command(text):
+            try:
+                supervisor = person is not None and store.approvals.supervisor()["id"] == person["id"]
+            except ValueError:
+                supervisor = False
+            told.append((message.sender_id, None, tasking.command(
+                *command, message.chat_id, message.sender_id, supervisor,
+                via="feishu_message", auth=VERIFIED, actor_id=person["id"] if person else "")))
+            return True
+        if not parse_create(text):
+            return False
+        if drafter.queue.add(message, text, todo=True, requester_name=person["name"] if person else ""):
+            drafter.wake()
+        return True
+
     def sink(message, taught: list) -> None:
         if inbox.append(message):
             # 不打印正文：服务输出会进系统日志，不受数据目录权限保护
@@ -1248,7 +1353,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
-            if not ask_to_write(message) and drafter.queue.add(message, question):
+            if not about_todo(message, taught) and not ask_to_write(message) and drafter.queue.add(message, question):
                 drafter.wake()
 
     def requirements_command(message, asked: list) -> bool:
@@ -1325,12 +1430,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 print(f"[people] 核对码发送失败，请重新 invite：{exc}", file=sys.stderr)
 
     def notify(person, text: str) -> bool:
-        try:
-            adapter.send_private_text(person["open_id"], text)
-            return True
-        except (FeishuError, OSError, ValueError) as exc:
-            print(f"[approval] 通知未送达 {person['name']}：{exc}", file=sys.stderr)
-            return False
+        return _notify(adapter, person, text)
 
     drafter, learner, private, bot_id, schedules = None, None, None, "", []
     # 总是建好：没开自动起草时，之前发出的卡片仍可能被批准
@@ -1342,6 +1442,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             change["id"], change["requester"] or change["requester_open_id"])),
         lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
         lambda: bot_id)
+    tasking = _tasking(store, adapter, inbox, notify, lambda: bot_id, only)
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1357,7 +1458,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id, writing)
+                lambda: bot_id, writing, tasking)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -1376,17 +1477,25 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     def send_approved(outcome) -> None:
         """卡片批准后发送；失败则草稿保持 sendable 并私聊通知审批人。"""
         draft_id, person = outcome.request["target"], outcome.person
+        stopped = ""
+
+        def authorize(draft: dict) -> Decision:
+            nonlocal stopped
+            decision = _authorize_send(store, tasking, draft)
+            if draft.get("todo") and not decision.allowed:
+                stopped = f"{draft['todo']['note']}的提醒没有发送：{decision.reason}。"
+            return decision
+
         try:
             send_draft(
                 store.drafts, draft_id, adapter,
-                authorize=lambda d: authorize_draft(store.load_onboarding(), d),
-                actor=person["name"], via="feishu_card", auth=VERIFIED,
+                authorize=authorize, actor=person["name"], via="feishu_card", auth=VERIFIED,
                 actor_id=person["id"], request_id=outcome.request["id"],
             )
             print(f"[approval] 草稿 [{draft_id}] 已批准并发送")
         except (FeishuError, OSError, ValueError, KeyError) as exc:
             print(f"[approval] 草稿 [{draft_id}] 已批准但发送失败：{exc}", file=sys.stderr)
-            notify(person, f"草稿 {draft_id} 已批准，但发送时出错。请先到群里确认是否已收到，"
+            notify(person, stopped or f"草稿 {draft_id} 已批准，但发送时出错。请先到群里确认是否已收到，"
                            "没收到再让管理员运行 feishu send-draft 重试。")
 
     def request_department(outcome) -> None:
@@ -1426,6 +1535,13 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 writing.finish_approved(change_id, open_id)
             else:
                 writing.report_rejected(change_id, open_id)
+            return
+        if kind == KIND_TODO:
+            todo_id, open_id = outcome.request["target"], outcome.person["open_id"]
+            if outcome.approved:
+                tasking.finish_approved(todo_id, open_id)
+            else:
+                tasking.report_rejected(todo_id, open_id)
             return
         if kind == KIND_REQUIREMENTS:
             print(f"[requirements] 新的工作要求{'已生效' if outcome.approved else '未获批准'}")
@@ -1473,6 +1589,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 (KIND_PRACTICE, False): "这套做法不会启用，原有的版本不受影响。",
                 (KIND_CHANGE, True): "正在写入，结果会私聊告诉你。",
                 (KIND_CHANGE, False): "不会写入。",
+                (KIND_TODO, True): "正在建任务，结果会私聊告诉你。",
+                (KIND_TODO, False): "不会建任务。",
                 (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
                 (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
                 (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
@@ -1582,6 +1700,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"回答提问时可以读取 {len(profile.documents)} 份登记的资料（document list 查看）")
     if args.auto_draft and (names := [d.name for d in profile.documents if d.write_groups]):
         print(f"可以提出写入的资料：{'、'.join(names)}（每次由直属上级批准后才写）")
+    if args.auto_draft and profile.task_groups:
+        print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（每个任务、每条提醒都要批准）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -1594,12 +1714,15 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if not schedules:
             print("（还没有定时任务，用 schedule add 添加，不用重启）")
     writing.recover(lambda text: _alert(store, notify, text))
+    tasking.recover()
     if drafter is not None:
         print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
               "不对请设置环境变量 TZ 后重启")
         drafter.start()
     if learner is not None:
         learner.start()
+    if args.auto_draft:
+        tasking.start()  # 一直运行，每次按当前档案判定，授权后不用重启
     try:
         server.run() if long_connection else server.serve_forever()
     except KeyboardInterrupt:
@@ -1608,6 +1731,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"[ws] {exc}", file=sys.stderr)
         return 1
     finally:
+        if args.auto_draft:
+            tasking.stop()
         if learner is not None:
             learner.stop()
         if drafter is not None:
@@ -1656,6 +1781,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--allow-write", action="append", nargs=2, metavar=("名称", "群ID"),
                         help="允许在这些群里提出写这份资料，每次仍由直属上级批准"
                              "（须已用 --document 登记，不能是敏感群）；可写多次")
+    p_init.add_argument("--task-groups", default="",
+                        help="可以提出建飞书任务的群 ID，逗号分隔；每个任务、每条提醒仍逐条批准"
+                             "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -1699,6 +1827,9 @@ def build_parser() -> argparse.ArgumentParser:
                                  "群须已登记可以读，不能是敏感群；整份替换；可写多次")
     p_handover.add_argument("--remove-write", action="append", metavar="名称",
                             help="收回写的授权，仍可以读；可写多次")
+    p_handover.add_argument("--task-groups", default=None,
+                            help="可以提出建飞书任务的群 ID，逗号分隔，整份替换；每个任务、每条提醒"
+                                 "仍逐条批准；填空字符串则全部收回，也不再跟进已建的任务")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
@@ -1821,6 +1952,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_change_request.add_argument("change_id")
     p_change_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_change.set_defaults(func=cmd_change)
+
+    p_todo = sub.add_parser("todo", help="飞书任务的提议和跟进（见 docs/MODEL-DESIGN.md）")
+    todo_sub = p_todo.add_subparsers(dest="todo_action", required=True)
+    p_todo_list = todo_sub.add_parser("list", help="还没办完的任务")
+    p_todo_list.add_argument("--all", action="store_true", help="含待审批、办完、没建成的")
+    p_todo_list.add_argument("--group", default=None)
+    p_todo_list.add_argument("-n", type=int, default=50)
+    for verb, text in (("mute", "停止提醒；仍会核对有没有办完"),
+                       ("request-approval", "把待审批的任务以卡片私聊发给直属上级（重复运行即重发）")):
+        p = todo_sub.add_parser(verb, help=text)
+        p.add_argument("number", type=int, help="任务号")
+        p.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_todo.set_defaults(func=cmd_todo)
 
     p_schedule = sub.add_parser(
         "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")

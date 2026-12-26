@@ -42,6 +42,7 @@ WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
 DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
 BLOCKS_PATH = "/open-apis/docx/v1/documents/{0}/blocks/{0}/children"  # 文档本身就是根块
 TABLE_PATH = "/open-apis/bitable/v1/apps/{}/tables/{}"
+TASKS_PATH = "/open-apis/task/v2/tasks"
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -384,6 +385,28 @@ class FeishuAdapter:
             {"client_token": client_token},
             {"children": [{"block_type": 2, "text": {"elements": [{"text_run": {"content": text}}]}}
                           for text in paragraphs]})
+
+    # ---- 飞书任务（只建经人批准的，只看自己建的，见 tasking） ----
+
+    def create_task(
+        self, title: str, description: str, assignee: str, due: dict, client_token: str,
+    ) -> dict:
+        """建任务，返回含 guid、url 的任务。assignee 是负责人的 open_id。"""
+        task = self._fetch("POST", TASKS_PATH, "建任务", {"user_id_type": "open_id"}, {
+            "summary": title, "description": description, "due": due, "client_token": client_token,
+            "members": [{"id": assignee, "type": "user", "role": "assignee"}],
+        }).get("task") or {}
+        if not task.get("guid"):
+            raise FeishuError("建任务的响应里没有任务编号")
+        return task
+
+    def get_task(self, guid: str) -> dict:
+        """任务现在的状态、期限和成员。"""
+        path = f"{TASKS_PATH}/{urllib.parse.quote(guid, safe='')}"
+        task = self._fetch("GET", path, "读取任务", {"user_id_type": "open_id"}).get("task")
+        if not task:
+            raise FeishuError("读取任务的响应里没有任务")
+        return task
 
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
