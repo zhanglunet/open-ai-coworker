@@ -85,6 +85,15 @@ class ParseTest(unittest.TestCase):
             "工作表「备注」（隐藏的工作表）：", "第 1 行 A=内部"], ""))
         self.fails(xlsx({"空": ""}), "没有文字")
 
+    def test_percentages(self):
+        styles = ('<numFmts><numFmt numFmtId="164" formatCode="0.0%;[Red]-0.0%"/>'
+                  '<numFmt numFmtId="165" formatCode="0&quot;%&quot;"/></numFmts>'
+                  '<cellXfs><xf numFmtId="0"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs>')
+        cells = "".join(f'<c r="{column}1" s="{style}"><v>{value}</v></c>' for column, style, value in (
+            ("A", 1, "0.25"), ("B", 2, "-0.07"), ("C", 0, "0.25"), ("D", 3, "25"), ("E", 1, "1")))
+        text, _ = parse(xlsx({"折扣": f'<row r="1">{cells}</row>'}, styles=styles))
+        self.assertIn("A=25%；B=-7%；C=0.25；D=25；E=100%", text)
+
     def test_long_excel_is_cut_between_rows(self):
         line = ["登录改版" * 5]
         text, note = parse(xlsx({"一": rows(*[line] * 2000), "二": rows(line)}))

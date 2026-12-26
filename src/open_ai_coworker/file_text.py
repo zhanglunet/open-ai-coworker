@@ -159,28 +159,31 @@ def _word(archive: zipfile.ZipFile) -> tuple[str, str]:
 _DATE_FORMATS = frozenset([*range(14, 23), *range(27, 37), 45, 46, 47, *range(50, 59)])
 
 
-def _date_styles(archive: zipfile.ZipFile) -> set[int]:
-    """哪些单元格样式是日期或时间：Excel 里日期存成数字，只有样式能区分。"""
+def _styles(archive: zipfile.ZipFile) -> dict[int, str]:
+    """样式编号 -> date 或 percent：日期和百分比都存成普通数字，只有样式能区分。"""
     if "xl/styles.xml" not in archive.namelist():
-        return set()
+        return {}
     root = _xml(archive, "xl/styles.xml")
-    custom = set()
+    known = {**{str(number): "date" for number in _DATE_FORMATS}, "9": "percent", "10": "percent"}
     for formats in _children(root, "numFmts"):
         for item in formats:
             code = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", _attr(item, "formatCode"))
-            if re.search(r"[ymdhs]", code, re.IGNORECASE) and "General" not in code:
-                custom.add(_attr(item, "numFmtId"))
-    known = custom | {str(number) for number in _DATE_FORMATS}
-    return {index for formats in _children(root, "cellXfs")
+            if "%" in code:
+                known[_attr(item, "numFmtId")] = "percent"
+            elif re.search(r"[ymdhs]", code, re.IGNORECASE) and "General" not in code:
+                known[_attr(item, "numFmtId")] = "date"
+    return {index: known[_attr(item, "numFmtId")] for formats in _children(root, "cellXfs")
             for index, item in enumerate(formats) if _attr(item, "numFmtId") in known}
 
 
-def _number(raw: str, is_date: bool, epoch: datetime) -> str:
+def _number(raw: str, style: str, epoch: datetime) -> str:
     try:
         value = float(raw)
     except ValueError:
         return raw
-    if is_date:
+    if style == "percent":
+        return f"{value * 100:.15g}%"
+    if style == "date":
         try:
             moment = epoch + timedelta(seconds=round(value * 86400))
         except (OverflowError, ValueError):
@@ -200,7 +203,7 @@ def _string(item: ElementTree.Element) -> str:
     return " ".join("".join(parts).split())
 
 
-def _cell(cell: ElementTree.Element, shared: list[str], dates: set[int], epoch: datetime) -> str:
+def _cell(cell: ElementTree.Element, shared: list[str], styles: dict[int, str], epoch: datetime) -> str:
     kind = _attr(cell, "t")
     if kind == "inlineStr":
         return "".join(_string(item) for item in _children(cell, "is"))
@@ -213,7 +216,7 @@ def _cell(cell: ElementTree.Element, shared: list[str], dates: set[int], epoch: 
         return "是" if raw == "1" else "否"
     if kind in ("str", "e", "d"):
         return " ".join(raw.split())
-    return _number(raw, int(_attr(cell, "s") or 0) in dates, epoch)
+    return _number(raw, styles.get(int(_attr(cell, "s") or 0), ""), epoch)
 
 
 def _excel(archive: zipfile.ZipFile) -> tuple[str, str]:
@@ -222,7 +225,7 @@ def _excel(archive: zipfile.ZipFile) -> tuple[str, str]:
                for item in _xml(archive, "xl/_rels/workbook.xml.rels")}
     shared = [_string(item) for item in _xml(archive, "xl/sharedStrings.xml")] \
         if "xl/sharedStrings.xml" in names else []
-    dates = _date_styles(archive)
+    styles = _styles(archive)
     old_mac = any(_attr(item, "date1904") in ("1", "true") for item in _children(book, "workbookPr"))
     epoch = datetime(1904, 1, 1) if old_mac else datetime(1899, 12, 30)
     sheets = [sheet for group in _children(book, "sheets") for sheet in group]
@@ -242,7 +245,7 @@ def _excel(archive: zipfile.ZipFile) -> tuple[str, str]:
                     cells = []
                     for cell in _children(row, "c"):
                         column = re.match(r"[A-Z]*", _attr(cell, "r"))[0]
-                        if text := _cell(cell, shared, dates, epoch):
+                        if text := _cell(cell, shared, styles, epoch):
                             cells.append(f"{column}={text}" if column else text)
                     if cells:
                         out.add(f"第 {_attr(row, 'r') or position} 行 " + "；".join(cells))
