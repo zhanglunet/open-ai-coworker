@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import feishu  # noqa: E402
 from open_ai_coworker.approvals import _change_lines, _profile_lines  # noqa: E402
-from open_ai_coworker.changes import parse_request  # noqa: E402
+from open_ai_coworker.changes import is_explicit, parse_request, wording_note  # noqa: E402
 from open_ai_coworker.document_writer import (  # noqa: E402
     DocumentWriter,
     NothingToChange,
@@ -67,12 +67,14 @@ class FakeDrive:
         }
         self.text = "周会纪要\n1 月 5 日：确定排期\n"
         self.writes, self.before_write = [], lambda: None
+        self.on_request = lambda url: None
 
     def _write(self, method, url, body):
         self.writes.append((method, url, body))
         self.before_write()
 
     def __call__(self, method, url, headers, body):
+        self.on_request(url)
         path, _, query = url.partition("?")
         ok = {"code": 0, "data": {}}
         if path.endswith("/fields"):
@@ -115,6 +117,29 @@ class ParseTest(unittest.TestCase):
         for said in ("更新「需求表」了吗", "更新「需求表」需要谁同意？", "更新「需求表」", "更新「需求表」：",
                      "「需求表」里有几条", "按「产品手册」怎么退款", "记住规则：周五不发布", ""):
             self.assertIsNone(parse_request(said), said)
+
+    def test_explicit(self):
+        """资料没授权时，只有明确要写进去的才直接回绝。"""
+        for said, explicit in {
+            "更新「需求表」：登录改版改成完成": True, "写入「周会纪要」今天定了三件事": True,
+            "在「需求表」里新增一条：导出报表": True, "把登录改版的截止改成 1 月 20 日，更新到「需求表」": True,
+            "写「周报」的开头": False, "请写「产品手册」里的退款流程": False, "写入「需求表」的内容有哪些": False,
+            "哪些需求会登记到「需求表」": False, "在「产品手册」里写的退款流程是什么": False,
+            "更新「需求表」了吗": False, "谁负责官网": False,
+        }.items():
+            self.assertEqual(is_explicit(said), explicit, said)
+
+    def test_wording_note(self):
+        ask = "写入「周会纪要」：1 月 12 日前完成导出。\n不同意提前上线"
+        for request, content in (
+            (ask, "1月12日前完成导出。\n不同意提前上线。"),
+            ("在「周会纪要」里新增一条：下周复盘", "下周复盘"), ("把下周复盘追加到「周会纪要」", "把下周复盘"),
+        ):
+            self.assertEqual(wording_note(request, content), "", content)
+        self.assertIn("多了「2027年」", wording_note(ask, "2027 年 1 月 12 日前完成导出。\n不同意提前上线"))
+        self.assertIn("少了「不」", wording_note(ask, "1 月 12 日前完成导出。\n同意提前上线"))
+        self.assertIn("改动较多", wording_note(
+            "写入「周会纪要」：甲负责导出，乙负责登录，丙测试，丁发布", "赵负责导出，钱负责登录，孙测试，李发布"))
 
     def test_model_output(self):
         plan = parse_plan('```json\n{"操作": "更新", "编号": 2, "字段": {"状态": "完成"}}\n```', ["a", "b"], True)
@@ -483,13 +508,32 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.assertEqual((self.states(), self.sent, self.calls), ([], [], []))
 
     def test_read_only_groups_and_documents_stay_read_only(self):
-        """没授权写的，当普通提问回答，不产生提议。"""
+        """没授权写的直接说明，不读资料、不调用模型；说得不明确的当普通提问。"""
         self.grant("--auto-reply-groups", "g2")
+        reads = []
+        self.drive.on_request = lambda url: reads.append(url)
         with self.model("我不能改资料"), self.running_server("--auto-draft") as post:
-            self.ask(post, chat="g2")
+            for _ in range(2):  # 平台重复推送也只说一次
+                post("", payload=self.event(ASK, chat="g2"))
+            post("", payload=self.event(ASK.replace("需求表", "没有这份"), chat="g2", message_id="om_2"))
+            self.wait_for(lambda: len(self.private("ou_a")) == 2)
+            self.assertEqual((self.jobs(), self.calls, reads), ([], [], []))
+            self.ask(post, "@_user_1 写「需求表」的开头", chat="g2", message_id="om_3")
+        known, unknown = self.private("ou_a")
+        self.assertEqual(known.replace("需求表", "没有这份"), unknown)  # 不透露有没有登记
+        self.assertIn("重发也不会写入", known)
         self.assertEqual((self.states(), self.drive.writes), ([], []))
-        self.assertEqual(self.replies, [("om_q", "我不能改资料")])
-        self.assertNotIn("按「更新", json.loads(self.calls[-1][2])["messages"][0]["content"])
+        self.assertEqual(self.replies, [("om_3", "我不能改资料")])
+        system = json.loads(self.calls[-1][2])["messages"][0]["content"]
+        self.assertNotIn("按「更新", system)
+        self.assertIn("要先由管理员授权", system)
+
+    def test_card_points_out_changed_wording(self):
+        self.grant()
+        with self.model('{"操作": "追加", "内容": "2027 年 1 月 12 日复盘"}'), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 写入「周会纪要」：1 月 12 日复盘")
+        self.assertIn("多了「2027年」", json.dumps(self.cards(), ensure_ascii=False))
 
     def test_auto_reply_does_not_skip_approval(self):
         self.grant("--auto-reply-groups", "g1", "--scopes", "read:group,draft:reply,write:auto")

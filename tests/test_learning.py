@@ -21,6 +21,7 @@ from open_ai_coworker.model import Completion, ModelError  # noqa: E402
 from open_ai_coworker.usage import UsageLog  # noqa: E402
 from test_approvals import ApprovalCase  # noqa: E402
 from test_autodraft import BOT, EndToEndTest as AutoDraftEndToEnd  # noqa: E402
+from test_documents import PLAN  # noqa: E402
 from test_feishu import FakeTransport, make_adapter, token_resp  # noqa: E402
 
 MODEL = ("--model-host", "m.example.com", "--model-name", "m", "--model-groups", "g1", "--force")
@@ -215,6 +216,31 @@ class LearnerTest(LearnerCase):
         self.assertEqual(self.cli("learned", "forget", note_id), 1)
         self.assertEqual(self.contents(), [])
 
+    def test_withdrawn_memory_is_forgotten_here_too(self):
+        """从提出记忆的那条消息整理出的，随团队记忆一起停用；别的消息整理出的留着。"""
+        self.say("@_user_1 记住：周五不发布")
+        self.say("官网改版我负责")
+        self.client.answers = [{"新增": [*added("周五不发布", (1,), "约定")["新增"], *added(basis=(2,))["新增"]]}]
+        self.step()
+        proposal = self.store.proposals.add(self.adapter.messages["g1"][0], "rule", "周五不发布")
+        entry_id = self.store.proposals.decide(proposal["id"], True, "王经理")["entry_id"]
+        newer = self.store.memory.correct(entry_id, "周五晚上不发布", "王经理")
+        self.assertEqual(self.cli("memory", "withdraw", entry_id), 1)  # 旧版本
+        self.assertEqual(self.contents(), ["周五不发布", "李小明负责官网改版"])
+        for _ in range(2):  # 中断后可以重做
+            self.assertEqual(self.cli("memory", "withdraw", newer["id"], "--by", "王经理"), 0)
+        self.assertEqual((self.store.memory.list(), self.contents()), ([], ["李小明负责官网改版"]))
+        self.assertEqual(self.cli("memory", "withdraw", "nope"), 1)
+
+    def test_skipped_messages_are_not_sent(self):
+        self.learner = self.new_learner(skip=lambda message: message.text.startswith("更新"))
+        self.say("更新「需求表」：改成完成")
+        self.step()
+        self.assertEqual(self.client.sent, [])
+        self.say("官网改版我负责", age=0)
+        self.step(3600)
+        self.assertEqual([m["内容"] for m in self.material()["新消息"]], ["官网改版我负责"])
+
     def test_expiry_and_cap(self):
         self.learned.apply("g1", [
             {"replaces": None, "kind": "项目", "content": str(i), "sources": []}
@@ -393,20 +419,27 @@ class EndToEndTest(AutoDraftEndToEnd):
 
     def test_learns_then_answers(self):
         self.init("--model-host", "127.0.0.1", "--model-name", "m", "--model-groups", "g1",
-                  "--auto-reply-groups", "g1", "--auto-learn", "--force")
+                  "--auto-reply-groups", "g1", "--auto-learn", "--force",
+                  "--document", "需求表", PLAN, "g1")
         inner = feishu.urllib_transport
 
         def transport(method, url, headers, body):
             path = url.split("?")[0]
+            if "/bitable/" in path:
+                return {"code": 91403, "msg": "no permission"}
             if path.endswith("/im/v1/chats"):
                 items = [chat()]
             elif path.endswith("/members"):
                 items = [{"member_id": "ou_a", "name": "李小明"}]
             elif method == "GET" and path.endswith("/im/v1/messages"):
-                items = [{"message_id": "om_h", "msg_type": "text",
-                          "create_time": str(int((time.time() - 60) * 1000)),
-                          "sender": {"id": "ou_a", "sender_type": "user"},
-                          "body": {"content": json.dumps({"text": "官网我负责"})}}]
+                items = [
+                    {"message_id": f"om_h{number}", "msg_type": "text",
+                     "create_time": str(int((time.time() - 60) * 1000)),
+                     "sender": {"id": "ou_a", "sender_type": "user"},
+                     "mentions": [{"id": BOT, "key": "@_user_1", "name": "小同"}] if "@" in said else [],
+                     "body": {"content": json.dumps({"text": said})}}
+                    for number, said in enumerate((
+                        "官网我负责", "@_user_1 记住：周五不发布", "@_user_1 更新「需求表」：登录改版改成完成"))]
             else:
                 return inner(method, url, headers, body)
             return {"code": 0, "data": {"items": items, "has_more": False}}
@@ -417,8 +450,10 @@ class EndToEndTest(AutoDraftEndToEnd):
 
         with mock.patch.object(feishu, "urllib_transport", transport), \
                 mock.patch("open_ai_coworker.learning._parse", changes):
-            with self.running_server("--auto-draft") as post:
+            with self.running_server("--auto-draft", "--teach") as post:
                 self.wait_for(lambda: self.store.learned.list("g1"))
+                # 对它下的指令另有审批，不整理
+                self.assertEqual([s["message_id"] for s in self.store.learned.list("g1")[0]["sources"]], ["om_h0"])
                 post("", payload=self.event("@_user_1 谁负责官网？"))
                 self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
         self.assertEqual(len(self.replies), 1)

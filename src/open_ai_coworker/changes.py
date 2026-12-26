@@ -7,6 +7,7 @@ writing，所以中断或重复触发都不会写第二次；写没写成说不�
 """
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import time
@@ -52,6 +53,18 @@ _REQUESTS = (
 )
 # 「更新「需求表」了吗」是在提问，不是要求写入
 _QUESTION = re.compile(r"[了吗没]|.*[?？吗]\s*$", re.DOTALL)
+# 下面这些开头只是引出内容，不算原话
+_LEAD = re.compile(r"\s*(?:一[条段行句])?\s*(?:内容)?\s*[:：,，]?\s*")
+
+
+def _match(text: str) -> tuple[int, re.Match] | None:
+    """对上的是第几种说法，以及匹配结果。"""
+    text = text.strip()
+    for index, pattern in enumerate(_REQUESTS):
+        match = pattern.fullmatch(text)
+        if match is not None and match["rest"].strip(" \t\r\n:：,，。"):
+            return None if _QUESTION.match(match["rest"].strip()) else (index, match)
+    return None
 
 
 def parse_request(text: str) -> str | None:
@@ -59,12 +72,57 @@ def parse_request(text: str) -> str | None:
 
     只按固定说法识别，不调用模型。名称是否登记、能不能写由调用方判断。
     """
-    text = text.strip()
-    for pattern in _REQUESTS:
-        match = pattern.fullmatch(text)
-        if match is not None and match["rest"].strip(" \t\r\n:：,，。"):
-            return None if _QUESTION.match(match["rest"].strip()) else match["name"].strip()
-    return None
+    found = _match(text)
+    return found[1]["name"].strip() if found else None
+
+
+def is_explicit(text: str) -> bool:
+    """是否明确要写进某份资料。
+
+    「写「周报」的开头」也符合 parse_request，却多半是请它起草文字。资料没授权写时，
+    只有明确的才直接回绝，其余当普通提问，免得挡住正常的问题。
+    """
+    found = _match(text)
+    if found is None:
+        return False
+    index, match = found
+    rest = match["rest"].strip()
+    if index == 2:  # 「把……更新到「需求表」」
+        return bool(re.match(r"(?:请|麻烦)?(?:你|帮我|帮忙)?(?:把|将)", rest)
+                    or re.search(r"[,，。:：\n]", rest))
+    if index == 1:  # 「在「需求表」里新增一条：……」
+        return bool(re.match(r"一[条段行句]|[:：]", rest))
+    before = text.strip()[:match.start("name")]
+    return rest[0] in ":：" or (bool(re.search(r"[入到进]\s*「$", before)) and rest[0] != "的")
+
+
+def _plain(text: str) -> str:
+    """比对用：去掉空白和首尾标点。"""
+    return re.sub(r"\s+", "", text).strip("。.!！;；,，")
+
+
+def wording_note(request: str, content: str) -> str:
+    """要追加的文字和群成员的原话有什么不同；一致则为空。
+
+    由程序比对，不靠模型自己说。只忽略空白、换行和首尾标点。
+    """
+    found = _match(request)
+    said = found[1]["rest"] if found else request
+    said, content = _plain(said[_LEAD.match(said).end():]), _plain(content)
+    if said == content:
+        return ""
+    pieces = []
+    for tag, a, b, c, d in difflib.SequenceMatcher(None, said, content, False).get_opcodes():
+        if tag == "insert":
+            pieces.append(f"多了「{content[c:d]}」")
+        elif tag == "delete":
+            pieces.append(f"少了「{said[a:b]}」")
+        elif tag == "replace":
+            pieces.append(f"「{said[a:b]}」写成了「{content[c:d]}」")
+    detail = "，".join(pieces)
+    if len(pieces) > 3 or len(detail) > 120:  # 改得多时逐处列出反而看不清
+        detail = "改动较多"
+    return f"注意：要追加的内容和群成员的原话不同（{detail}），请对照上面的原文核对"
 
 
 class ChangeStore:
