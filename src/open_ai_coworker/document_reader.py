@@ -96,16 +96,17 @@ class DocumentReader:
 
     def read(
         self, documents: list[Document], group_id: str, actor: str,
-        before_each: Callable[[], None] = lambda: None,
+        check: Callable[[], None] = lambda: None,
     ) -> list[Reading]:
-        """依次读取。before_each 在每次访问飞书前核对授权，抛错则停止。"""
+        """依次读取。check 在每一步读取前核对授权，抛错则停止。"""
         readings = []
         for document in documents:
-            before_each()
+            check()
             code = ""
             try:
-                reading = self._read(document)
+                reading = self._read(document, check)
             except (FeishuError, OSError, ValueError) as exc:
+                check()  # 授权已收回的，停止而不是当作读取失败
                 reading = Reading(document, error=_reason(exc))
                 code = getattr(exc, "code", None) or type(exc).__name__
                 print(f"[document] 没有读到资料「{document.name}」：{exc}", file=sys.stderr)
@@ -116,11 +117,12 @@ class DocumentReader:
             readings.append(reading)
         return _fit(readings)
 
-    def _read(self, document: Document) -> Reading:
+    def _read(self, document: Document, check: Callable[[], None]) -> Reading:
         adapter, link = self._connect(), document.link
         kind, token = link.kind, link.token
         if kind == WIKI:
             kind, token = adapter.wiki_node(token)
+            check()
             kind = {"bitable": TABLE}.get(kind, kind)
         if kind == DOCX:
             text = adapter.document_text(token).strip()
@@ -129,16 +131,19 @@ class DocumentReader:
             raise _Unsupported("只能读新版文档和多维表格，这份资料是别的类型")
         if not link.table:
             raise _Unsupported("登记的链接没有指明数据表")
-        return self._table(adapter, document, token)
+        return self._table(adapter, document, token, check)
 
     @staticmethod
-    def _table(adapter: FeishuAdapter, document: Document, app_token: str) -> Reading:
+    def _table(
+        adapter: FeishuAdapter, document: Document, app_token: str, check: Callable[[], None],
+    ) -> Reading:
         link = document.link
         fields = {
             field["field_name"]: field.get("type") or 0
             for field in adapter.table_fields(app_token, link.table, link.view)
             if field.get("field_name") and not field.get("is_hidden")
         }
+        check()
         records, total = adapter.table_records(
             app_token, link.table, link.view, list(fields), MAX_RECORDS) if fields else ([], 0)
         lines = []
@@ -169,7 +174,7 @@ def _fit(readings: list[Reading]) -> list[Reading]:
         if len(reading.text) > limit:
             text = reading.text[:limit]
             if reading.is_table:
-                text = text.rpartition("\n")[0] or text
+                text = text.rpartition("\n")[0]  # 半条记录会让缺的字段看上去是空的
                 note = _partial(reading.total, len(text.splitlines()))
             else:
                 note = f"全文 {len(reading.text)} 字，这里只有开头 {len(text)} 字"

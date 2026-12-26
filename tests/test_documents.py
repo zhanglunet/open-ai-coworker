@@ -206,6 +206,22 @@ class ReaderTest(unittest.TestCase):
         reading, = self.read(("需求表", PLAN))
         self.assertIn("也可能是 AI 同事没有这张表的权限", reading.note)
 
+    def test_grant_withdrawn_between_requests(self):
+        """每一步读取前都核对：已经知道是哪份文档，也不再去取正文。"""
+        self.feishu.data["spaces/get_node"] = {"node": {"obj_type": "docx", "obj_token": "docguide"}}
+        for url, last in ((WIKI, "get_node"), (PLAN, "/fields")):
+            check = mock.Mock(side_effect=[None, ValueError("已停用"), ValueError("已停用")])
+            with self.assertRaisesRegex(ValueError, "已停用"):
+                self.reader.read(docs(("资料", url, ["g1"])), "g1", "小同", check)
+            self.assertIn(last, self.feishu.calls[-1][1])
+
+    def test_oversized_record_is_dropped_whole(self):
+        self.feishu.data["appplan/tables/tblplan/records/search"] = {
+            "total": 1, "items": [{"fields": {"需求": "长" * 500}}]}
+        with mock.patch.object(document_reader, "MAX_TOTAL_CHARS", 300):
+            reading, = self.read(("需求表", PLAN))
+        self.assertEqual((reading.text, reading.note), ("", "共 1 条记录，这里只有 0 条"))
+
     def test_truncation(self):
         self.feishu.data["docguide/raw_content"] = {"content": "长" * 500}
         self.feishu.data["appplan/tables/tblplan/records/search"] = {

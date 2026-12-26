@@ -73,7 +73,7 @@
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
   - 类 `Reading`：`is_table(self)`
   - 类 `_Unsupported`
-  - 类 `DocumentReader`：`read(self, documents, group_id, actor, before_each)`
+  - 类 `DocumentReader`：`read(self, documents, group_id, actor, check)`
   - 函数 `cell_text(value, field_type)`
   - 函数 `summarize(readings, unknown_links)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
