@@ -13,11 +13,15 @@
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`, `is_private(job)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
+- `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
+  - `Reading`, `_Unsupported`, `DocumentReader`, `cell_text(value, field_type)`, `summarize(readings, unknown_links)`
+- `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
+  - `Link`, `Document`, `parse_link(url)`, `check_documents(documents)`, `for_group(documents, group_id)`, `choose(documents, question)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -43,7 +47,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `check_draft_documents(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
@@ -84,6 +88,7 @@
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_build_kb.py`：`BuildKbTest`
+- `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
 - `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`

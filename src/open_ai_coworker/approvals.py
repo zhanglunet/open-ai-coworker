@@ -110,6 +110,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["run_id"], draft["schedule"], draft["question"]]
     if draft.get("practice_note"):
         parts += [draft["practice_note"]]
+    if draft.get("document_note"):
+        parts += [draft["documents"], draft["document_note"]]
     return _digest(parts)
 
 
@@ -122,6 +124,8 @@ def _draft_lines(draft: dict) -> list[str]:
     lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
     if draft.get("practice_note"):
         lines.append(f"参考做法：{draft['practice_note']}")
+    if draft.get("document_note"):
+        lines.append(f"起草时读取的资料：{draft['document_note']}")
     if draft.get("reply_to"):
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
     if draft.get("about"):
@@ -265,6 +269,12 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "内部群的内容和未标注来源群的团队记忆，不用敏感群和外部群的；提问人的姓名会发给上述模型服务："
             f"{joined(profile.private_chat_users)}"
         )
+    if profile.documents:
+        lines.append(
+            "注意：在下面写明的群里被 @ 提问时，它会读取这些飞书文档和表格，内容会发给上述模型服务。群里任何人（包括以后进群的）"
+            "都可能问出其中的内容，不管本人有没有文档权限；表格请按整张数据表来考虑：")
+        lines += [f"「{doc.name}」{doc.url} 用于群：{joined(list(doc.groups))}"
+                  for doc in profile.documents]
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines

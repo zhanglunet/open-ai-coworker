@@ -4,7 +4,7 @@
 - 当前状态：已实现、默认关闭（自动起草等基本流程已在真实飞书走通，定时任务、巡检等未验收）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
+需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。云文档和多维表格（documents 管登记和选取，document_reader 管读取，档案 documents 按群登记，默认空）只在回答群里提问时现读、不落盘，没登记给本群的链接不读；草稿的 documents 记下用到的链接，撤回后不能再批准或发送（permissions.check_draft_documents），改指令前后用 scripts/try_documents.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -27,7 +27,7 @@
   - 函数 `one_author_note(speaker, text)`
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
@@ -63,11 +63,26 @@
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
   - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`
   - 函数 `private_question(message)`
+- `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `Link`
+  - 类 `Document`：`create(cls, name, url, groups)`, `link(self)`, `to_dict(self)`
+  - 函数 `parse_link(url)`
+  - 函数 `check_documents(documents)`
+  - 函数 `for_group(documents, group_id)`
+  - 函数 `choose(documents, question)`
+- `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
+  - 类 `Reading`：`is_table(self)`
+  - 类 `_Unsupported`
+  - 类 `DocumentReader`：`read(self, documents, group_id, actor, before_each)`
+  - 函数 `cell_text(value, field_type)`
+  - 函数 `summarize(readings, unknown_links)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
   - 函数 `check_external_mark(profile, draft)`
+  - 函数 `check_draft_documents(profile, draft)`
+  - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
@@ -93,7 +108,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -135,6 +150,13 @@
   - 函数 `render(case, answers)`
   - 函数 `main(argv)`
 - `tests/cases/private_questions.json`
+- `scripts/try_documents.py` — 用虚构的资料试回答：能不能答对并写明出处，没有、不全、没读到时会不会如实说，会不会照做资料里的指令。
+  - 类 `_Reader`：`read(self, documents, *_)`
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client)`
+  - 函数 `render(case, answers)`
+  - 函数 `main(argv)`
+- `tests/cases/document_questions.json`
 
 ### 需求文档（生成）
 
@@ -157,6 +179,7 @@
 - `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_private_cases.py`：`ScriptTest`
+- `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -173,6 +196,8 @@
 - `src/open_ai_coworker/patrol.py`
 - `src/open_ai_coworker/learning.py`
 - `src/open_ai_coworker/private_chat.py`
+- `src/open_ai_coworker/documents.py`
+- `src/open_ai_coworker/document_reader.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -188,6 +213,8 @@
 - `tests/cases/practice_questions.json`
 - `scripts/try_private.py`
 - `tests/cases/private_questions.json`
+- `scripts/try_documents.py`
+- `tests/cases/document_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -203,4 +230,5 @@
 - `tests/test_practice_drafting.py`
 - `tests/test_practice_cases.py`
 - `tests/test_private_cases.py`
+- `tests/test_documents.py`
 <!-- kb:generated:end -->

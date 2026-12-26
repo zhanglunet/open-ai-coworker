@@ -15,6 +15,8 @@
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
   - 函数 `check_external_mark(profile, draft)`
+  - 函数 `check_draft_documents(profile, draft)`
+  - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`

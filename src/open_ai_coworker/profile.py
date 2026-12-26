@@ -5,6 +5,8 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 
+from .documents import Document, check_documents
+
 
 def _clean_list(values, field_name: str) -> list[str]:
     if values is None:
@@ -55,6 +57,8 @@ class CoworkerProfile:
         自动加入 group_allowlist 和 model_groups，不加入 auto_reply_groups。
     private_chat_users: 可以私聊提问的人的姓名，直接回复、不逐条审批（见 private_chat）。
         启用飞书认证时与审批人一起固定人员 ID。
+    documents: 可以读的云文档和多维表格，各自写明供哪些群使用（见 documents）。
+        群须已在 model_groups 里，不能是有外部人员的群。
     """
 
     name: str
@@ -77,6 +81,7 @@ class CoworkerProfile:
     auto_reply_groups: list[str] = field(default_factory=list)
     auto_learn: bool = False
     private_chat_users: list[str] = field(default_factory=list)
+    documents: list[Document] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -137,6 +142,12 @@ class CoworkerProfile:
         self.private_chat_users = _clean_list(self.private_chat_users, "private_chat_users")
         if self.private_chat_users and not self.model_host:
             raise ValueError("私聊问答须写明模型主机名和模型名")
+        check_documents(self.documents)
+        for doc in self.documents:
+            if unknown := [g for g in doc.groups if g not in self.model_groups]:
+                raise ValueError(f"资料「{doc.name}」的群须先允许发给模型: {unknown}")
+            if external := [g for g in doc.groups if g in self.external_groups]:
+                raise ValueError(f"有外部人员的群不能使用资料「{doc.name}」: {external}")
 
     @property
     def sensitive_model_groups(self) -> list[str]:
@@ -164,6 +175,7 @@ class CoworkerProfile:
             "auto_reply_groups": list(self.auto_reply_groups),
             "auto_learn": self.auto_learn,
             "private_chat_users": list(self.private_chat_users),
+            "documents": [doc.to_dict() for doc in self.documents],
         }
 
     @classmethod
@@ -191,4 +203,6 @@ class CoworkerProfile:
             auto_reply_groups=data.get("auto_reply_groups", []),
             auto_learn=data.get("auto_learn", False),
             private_chat_users=data.get("private_chat_users", []),
+            documents=[Document.create(d["name"], d["url"], d["groups"])
+                       for d in data.get("documents", [])],
         )

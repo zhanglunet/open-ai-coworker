@@ -11,7 +11,7 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -34,7 +34,7 @@
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `history(self, chat_id, start, end)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `history(self, chat_id, start, end)`, `wiki_node(self, token)`, `document_text(self, token)`, `table_fields(self, app_token, table_id, view_id)`, `table_records(self, app_token, table_id, view_id, field_names, limit)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
@@ -62,6 +62,7 @@
   - 函数 `cmd_draft(store, args)`
   - 函数 `cmd_model(store, args)`
   - 函数 `cmd_learned(store, args)`
+  - 函数 `cmd_document(store, args)`
   - 函数 `cmd_schedule(store, args)`
   - 函数 `cmd_patrol(store, args)`
   - 函数 `cmd_tasknet(store, args)`

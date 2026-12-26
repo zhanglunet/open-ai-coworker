@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .audit import AuditLog
+from .documents import Document
 from .drafts import DraftQueue
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, SUSPENDED, Onboarding
 from .people import PeopleStore
@@ -51,6 +52,7 @@ def _handover_profile(
     department_approver: str | None, draft_approvers: list[str] | None,
     allow_same_approver: bool, auto_reply_groups: list[str] | None = None,
     auto_learn: bool | None = None, private_chat_users: list[str] | None = None,
+    add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -79,11 +81,17 @@ def _handover_profile(
         data["private_chat_users"] = private_chat_users
     elif data["supervisor"] != old.supervisor:  # 原上级不留下私聊提问的权限
         data["private_chat_users"] = [n for n in old.private_chat_users if n != old.supervisor]
+    names = [doc.name for doc in old.documents]
+    if missing := [name for name in remove_documents or [] if name not in names]:
+        raise ValueError(f"没有登记过这些资料：{missing}")
+    documents = {doc.name: doc for doc in old.documents if doc.name not in (remove_documents or [])}
+    documents.update({doc.name: doc for doc in add_documents or []})  # 同名的替换
+    data["documents"] = [doc.to_dict() for doc in documents.values()]
     new = CoworkerProfile.from_dict(data)
     if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
-              "auto_reply_groups", "auto_learn", "private_chat_users")
+              "auto_reply_groups", "auto_learn", "private_chat_users", "documents")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -157,8 +165,9 @@ class CoworkerStore:
         department_approver: str | None = None, draft_approvers: list[str] | None = None,
         allow_same_approver: bool = False, auto_reply_groups: list[str] | None = None,
         auto_learn: bool | None = None, private_chat_users: list[str] | None = None,
+        add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -172,7 +181,8 @@ class CoworkerStore:
             old = current.profile
             new = _handover_profile(
                 old, supervisor, department, department_approver, draft_approvers,
-                allow_same_approver, auto_reply_groups, auto_learn, private_chat_users)
+                allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
+                add_documents, remove_documents)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -195,6 +205,8 @@ class CoworkerStore:
                 f"auto_learn={old.auto_learn} -> {new.auto_learn} "
                 f"private_chat_users={','.join(old.private_chat_users) or '-'} -> "
                 f"{','.join(new.private_chat_users) or '-'} "
+                f"documents={','.join(d.name for d in old.documents) or '-'} -> "
+                f"{','.join(d.name for d in new.documents) or '-'} "
                 f"status={current.status} revoked_drafts={revoked}",
             )
             if not suspended:
