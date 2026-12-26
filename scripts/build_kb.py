@@ -110,7 +110,7 @@ REQUIREMENTS: list[dict] = [
     {
         "id": "model",
         "title": "模型接入与自动起草",
-        "status": "已实现、默认关闭（自动起草等基本流程已在真实飞书走通，定时任务、巡检等未验收）",
+        "status": "已实现、默认关闭（自动起草、定时任务、巡检、读文档等基本流程已在真实飞书走通，未全面验收）",
         "docs": ["docs/MODEL-DESIGN.md"],
         "files": [
             "src/open_ai_coworker/model.py",

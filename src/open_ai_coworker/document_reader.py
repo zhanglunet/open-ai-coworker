@@ -149,12 +149,18 @@ class DocumentReader:
         check()
         records, total = adapter.table_records(
             app_token, link.table, link.view, list(fields), MAX_RECORDS) if fields else ([], 0)
-        lines = []
+        lines, blank = [], 0
         for record in records:
             values = record.get("fields") or {}
             cells = [(name, cell_text(values.get(name), kind)) for name, kind in fields.items()]
-            lines.append("；".join(f"{name}：{text}" for name, text in cells if text) or "（空记录）")
-        if not lines:
+            if line := "；".join(f"{name}：{text}" for name, text in cells if text):
+                lines.append(line)
+            else:  # 表格末尾常留着空行，发给模型只会让回答变啰嗦
+                blank += 1
+        total -= blank
+        if blank and not lines:
+            note = "读到的都是空行，没有内容"
+        elif not lines:
             # 开了高级权限而应用没有权限时，飞书可能返回成功但没有数据
             note = "没有读到记录：可能是空表，也可能是 AI 同事没有这张表的权限"
         elif total > len(lines):

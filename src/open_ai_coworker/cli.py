@@ -827,7 +827,7 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
             if args.group in profile.external_groups:
                 print("注意：该群有外部人员，任务要求里不要写内部信息")
             print("到点后只生成草稿，仍须审批人批准才会发到群里；"
-                  "须用 feishu serve-webhook --schedule 运行服务")
+                  "须用 feishu serve-webhook --schedule 或 serve-ws --schedule 运行服务")
         elif action == "try":
             task = store.schedules.get(args.schedule_id)
             if task.get("patrol"):

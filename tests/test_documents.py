@@ -96,8 +96,9 @@ class RegistryTest(unittest.TestCase):
             (f"{link('base', 'appplan')} 有几条", ([plan], 0)),
             (f"看 {PLAN} 和 {link('docx', 'other')}", ([plan], 1)),
             # 没登记过的、同一多维表格里的别的数据表、还不支持的种类，都不打开
-            (f"{link('base', 'appplan', '?table=tblother')} 呢", (items, 1)),
-            (f"{link('sheets', 'x')} {link('minutes', 'y')}", (items, 2)),
+            (f"{link('base', 'appplan', '?table=tblother')} 呢", ([], 1)),
+            (f"{link('sheets', 'x')} {link('minutes', 'y')}", ([], 2)),
+            (f"「产品手册」和 {link('docx', 'other')} 有什么不同", ([guide], 1)),
         ):
             with self.subTest(question=question):
                 self.assertEqual(choose(items, question), expected)
@@ -208,6 +209,18 @@ class ReaderTest(unittest.TestCase):
         reading, = self.read(("需求表", PLAN))
         self.assertIn("也可能是 AI 同事没有这张表的权限", reading.note)
 
+    def test_blank_rows_are_left_out(self):
+        """空行不发给模型，也不算成没读到的记录。"""
+        row, blank = {"fields": {"需求": "登录改版"}}, {"fields": {"截止": None, "需求": []}}
+        for items, total, expected in (
+            ([row, blank, {}], 3, ("需求：登录改版", "", 1)),
+            ([row, blank], 640, ("需求：登录改版", "共 639 条记录，这里只有 1 条", 639)),
+            ([blank], 1, ("", "读到的都是空行，没有内容", 0)),
+        ):
+            self.feishu.data["appplan/tables/tblplan/records/search"] = {"total": total, "items": items}
+            reading, = self.read(("需求表", PLAN))
+            self.assertEqual((reading.text, reading.note, reading.total), expected)
+
     def test_grant_withdrawn_between_requests(self):
         """每一步读取前都核对：已经知道是哪份文档，也不再去取正文。"""
         self.feishu.data["spaces/get_node"] = {"node": {"obj_type": "docx", "obj_token": "docguide"}}
@@ -307,6 +320,13 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.assertNotIn("资料", material)
         self.assertEqual([item["名称"] for item in material["没读到的资料"]], ["问题里的文档链接"])
         self.assertNotIn("产品手册」", json.dumps(material, ensure_ascii=False))
+
+    def test_unregistered_link_does_not_pull_in_other_documents(self):
+        self.grant()
+        _, material = self.ask(f"{link('docx', 'other')} 里写了什么？")
+        self.assertEqual(self.fake.calls, [])
+        self.assertNotIn("资料", material)
+        self.assertEqual(len(material["没读到的资料"]), 1)
 
     def test_nothing_changes_without_documents(self):
         self.init(*MODEL, "--force")

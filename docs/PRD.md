@@ -25,8 +25,8 @@
    - 条目：kind（rule/skill/fact）、content、source（谁纠正/来源）、source_group（来源群）、created_at、version。
    - 纠正时新增新版本，旧条目标记 `superseded` 并保留（可追溯、可回滚）；已 superseded 的条目不能再次被替代。
    - 支持按 kind 查询，默认只看 active。
-   - 群成员可在群里 @ 机器人说「记住……」提出，直属上级在飞书卡片上批准后才写入，来源群为提出时所在的群（docs/FEISHU.md 第 10 节；默认关闭，未经真实租户验收）。
-   - 群成员还可以教一套做法（名称、什么时候用、步骤），同样由直属上级批准，单独保存并保留旧版本；起草时由模型选用或按名称点名（docs/FEISHU.md 第 10 节、docs/MODEL-DESIGN.md；默认关闭，未经真实模型与飞书租户验收）。
+   - 群成员可在群里 @ 机器人说「记住……」提出，直属上级在飞书卡片上批准后才写入，来源群为提出时所在的群（docs/FEISHU.md 第 10 节；默认关闭，基本流程已在真实飞书走通，未全面验收）。
+   - 群成员还可以教一套做法（名称、什么时候用、步骤），同样由直属上级批准，单独保存并保留旧版本；起草时由模型选用或按名称点名（docs/FEISHU.md 第 10 节、docs/MODEL-DESIGN.md；默认关闭，基本流程已在真实飞书走通，未全面验收）。
    - 可关联人员与项目的稳定编号，并按编号查询（docs/ontology-pilot.md）；起草时尚未使用这些关联。
 5. **审计日志**
    - Append-only JSONL：timestamp / actor / action / target / detail，以及 via / auth（操作人身份是否认证）。
@@ -48,7 +48,7 @@
 ## 非目标（第一期不做）
 
 - 钉钉/企微/Slack 真接入（第二期；个人微信不接入）。
-- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱；其中定时起草后来已实现，默认关闭、未经真机验收）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，
+- 模型调用与 Agent 运行时（长程任务、主动工作、沙箱；其中定时起草后来已实现，默认关闭，基本流程已在真实飞书走通，未全面验收）；模型接入方案见 [MODEL-DESIGN.md](MODEL-DESIGN.md)，
   代码已实现、默认关闭，自动起草的基本流程已在真实飞书走通，未全面验收。
 - 多同事分工、技能市场、定制工作台、会中实时互动（技能层引用 Superpowers / livepowers 两个公开技能包，见 docs/SKILLS.md；本期只引用不装配工具）。
 - 用量计费与部门成本归集。
@@ -63,5 +63,5 @@
 
 ## 路线图（第二/三期）
 
-- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执，已实现、未联调）+ 1 个业务系统 MCP 连接器、例行主动工作（定时起草与群内巡检已实现、未经真机验收，催办未做）、用量计量与预警（已实现）、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
+- **第二期**：模型接入（被 @ 后自动起草，优先）、其他 IM（企业微信智能机器人长连接优先，钉钉/Slack 按同一抽象层；个人微信不接入）、任务网领单客户端（出站轮询+回执，已实现、未联调）+ 1 个业务系统 MCP 连接器、例行主动工作（定时起草与群内巡检已实现、基本流程已在真实飞书走通，催办未做）、用量计量与预警（已实现）、技能装配清单与档案 scopes 联动（引用 [Superpowers](https://github.com/obra/superpowers) / [livepowers](https://github.com/zhanglunet/livepowers)，MIT，不自研重复轮子）。
 - **第三期**：多同事分工、技能市场/共享（沿用上述技能格式）、定制工作台、会中实时互动。

@@ -99,8 +99,9 @@ def for_group(documents: list[Document], group_id: str) -> list[Document]:
 def choose(documents: list[Document], question: str) -> tuple[list[Document], int]:
     """这次要读哪几份，以及问题里有几个链接不能打开。documents 须已按群筛过。
 
-    贴了链接或用「名称」点名的，只读点到的；都没有就全读。不能打开的链接不区分
-    原因，以免透露它是否登记给了别的群。
+    贴了链接或用「名称」点名的，只读点到的；都没有就全读。贴的链接都不能打开时
+    什么都不读：问的是那份资料，拿别的来答只会答非所问。不能打开的链接不区分原因，
+    以免透露它是否登记给了别的群。
     """
     picked = [doc for doc in documents if f"「{doc.name}」" in question]
     unknown = 0
@@ -117,4 +118,6 @@ def choose(documents: list[Document], question: str) -> tuple[list[Document], in
                      and (not link.table or doc.link.table in ("", link.table))]
         picked += found
         unknown += not found
-    return [doc for doc in documents if doc in picked] or list(documents), unknown
+    if not picked and not unknown:
+        return list(documents), 0
+    return [doc for doc in documents if doc in picked], unknown
