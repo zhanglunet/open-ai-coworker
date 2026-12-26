@@ -138,6 +138,9 @@ class ParseTest(unittest.TestCase):
             self.assertEqual(wording_note(request, content), "", content)
         self.assertIn("多了「2027年」", wording_note(ask, "2027 年 1 月 12 日前完成导出。\n不同意提前上线"))
         self.assertIn("少了「不」", wording_note(ask, "1 月 12 日前完成导出。\n同意提前上线"))
+        bare = "写入「周会纪要」一行代码都不能删"  # 没有冒号，「一行」是原话
+        self.assertEqual(wording_note(bare, "一行代码都不能删"), "")
+        self.assertIn("少了「一行」", wording_note(bare, "代码都不能删"))
         self.assertIn("改动较多", wording_note(
             "写入「周会纪要」：甲负责导出，乙负责登录，丙测试，丁发布", "赵负责导出，钱负责登录，孙测试，李发布"))
 

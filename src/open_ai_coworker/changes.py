@@ -53,8 +53,8 @@ _REQUESTS = (
 )
 # 「更新「需求表」了吗」是在提问，不是要求写入
 _QUESTION = re.compile(r"[了吗没]|.*[?？吗]\s*$", re.DOTALL)
-# 下面这些开头只是引出内容，不算原话
-_LEAD = re.compile(r"\s*(?:一[条段行句])?\s*(?:内容)?\s*[:：,，]?\s*")
+# 「一条：」这样带冒号的开头只是引出内容，不算原话；没有冒号的分不清，按原话算
+_LEAD = re.compile(r"\s*(?:(?:一[条段行句])?\s*(?:内容)?\s*[:：]|[,，])?\s*")
 
 
 def _match(text: str) -> tuple[int, re.Match] | None:
