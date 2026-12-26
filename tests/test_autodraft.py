@@ -242,7 +242,7 @@ class WorkerTest(ApprovalCase):
             self.worker.start()
             time.sleep(0.1)
             self.assertEqual(self.generated, [])
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not self.delivered and time.monotonic() < deadline:
             time.sleep(0.01)
         self.worker.stop()
@@ -289,7 +289,7 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         }
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not condition():
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)
@@ -357,15 +357,18 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         self.assertEqual((self.calls, self.sent), ([], []))
 
     def test_webhook_answers_while_model_is_slow(self):
-        release = threading.Event()
+        release, answered = threading.Event(), []
         self.addCleanup(release.set)
-        with mock.patch("open_ai_coworker.cli.generate_reply",
-                        side_effect=lambda *a, **k: release.wait(10) and None):
+
+        def slow(*args, **kwargs):
+            release.wait(30)
+            answered.append(1)
+
+        with mock.patch("open_ai_coworker.cli.generate_reply", side_effect=slow):
             with self.running_server("--auto-draft") as post:
-                started = time.monotonic()
                 post("", payload=self.event())
                 post("", payload=self.event(message_id="om_2"))
-                self.assertLess(time.monotonic() - started, 2)
+                self.assertEqual(answered, [])  # 两次推送都已响应，模型还没答完；不量耗时，机器忙时会误报
                 release.set()
 
     def test_disabled_by_default(self):

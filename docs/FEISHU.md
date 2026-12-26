@@ -419,7 +419,7 @@ WantedBy=multi-user.target
 ## 15. 建飞书任务
 
 规则见 [MODEL-DESIGN.md](MODEL-DESIGN.md#建飞书任务并跟进每个任务每条提醒都先批准)。不用就不要开这些权限。
-**以下按 2026-12-26 查到的官方文档写，还没有在真实租户试过。**
+**以下按 2026-12-26 查到的官方文档和后台提示写，还没有在真实租户建过任务。**
 
 1. 开通下面的权限：
 
@@ -429,7 +429,10 @@ WantedBy=multi-user.target
    | `task:task:read` | 核对办完没有、改没改期 | [获取任务详情](https://open.feishu.cn/document/task-v2/task/get) |
    | `im:chat:readonly` | 读群成员姓名，对上负责人（自动了解团队已开过就不用再开） | [获取群成员列表](https://open.feishu.cn/document/server-docs/group/chat-member/get) |
 
-   是否要管理员审核、要不要发布新版本，以后台提示为准。
+   在试过的租户里，`task:task:read` 免审；`task:task:writeonly` 要发布应用新版本，并经企业管理员审核，审核通过后才生效。
+   别的租户可能不同，以后台提示为准。
+   `task:task:writeonly` 还要配置“可指定的人员范围”，默认和应用的可用范围一致。按这个设置的名称推断，
+   范围外的人派不了任务（没有试过），试用前先确认范围包含要派任务的人。
 2. 用 `handover --task-groups 群ID` 授权，两道入职审批通过后生效。
 3. 先在测试群用虚构的事，按文末清单验一遍。
 

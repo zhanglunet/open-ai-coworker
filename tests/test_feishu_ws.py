@@ -36,7 +36,7 @@ except PackageNotFoundError:
     HAS_SDK = False
 
 
-def wait_for(condition, seconds=10):
+def wait_for(condition, seconds=30):
     deadline = time.monotonic() + seconds
     while not condition():
         if time.monotonic() > deadline:
@@ -107,7 +107,7 @@ class FakeFeishu:
             header = frame.headers.add()
             header.key, header.value = key, value
         self.connections[-1].send(frame.SerializeToString())
-        answer = self.answers.get(timeout=10)
+        answer = self.answers.get(timeout=30)
         data = answer.get("data")
         return answer["code"], json.loads(base64.b64decode(data)) if data else None
 

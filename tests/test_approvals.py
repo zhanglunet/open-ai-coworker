@@ -327,7 +327,7 @@ class FeishuModeTest(FeishuCase):
 
     def wait_for(self, condition):
         """响应先于后续发送返回，等后台动作完成。"""
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not condition():
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)

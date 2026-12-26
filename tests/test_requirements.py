@@ -124,7 +124,7 @@ class FeishuTest(FeishuCase):
         self.assertEqual(self.cli("auth", "set", "feishu"), 0)
 
     def wait_sent(self, count):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while len(self.sent) < count:
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)

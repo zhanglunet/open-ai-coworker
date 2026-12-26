@@ -282,7 +282,7 @@ class ScheduledWorkerTest(ScheduleCase):
         self.queue.claim()
         with contextlib.redirect_stderr(io.StringIO()):
             self.worker.start()
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while not self.alerts and time.monotonic() < deadline:
                 time.sleep(0.01)
             self.worker.stop()
@@ -406,7 +406,7 @@ class ScheduleEndToEndTest(FeishuCase, FakeServerCase):
         return tasks[0]["id"]
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not condition():
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)

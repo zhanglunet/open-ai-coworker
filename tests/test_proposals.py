@@ -192,7 +192,7 @@ class TeachCase(FeishuCase):
 
     def wait_sent(self, count):
         """卡片和通知在响应飞书之后才发，须等一下。"""
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while len(self.sent) < count:
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)

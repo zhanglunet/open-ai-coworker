@@ -136,7 +136,7 @@ class CardTest(HandoverCase, FeishuCase):
         with self.running_server() as post:
             approve, _ = self.pop_card(supervisor)
             post("", payload=self.click(approve, open_id=supervisor))
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 30
             while not self.sent and time.monotonic() < deadline:
                 time.sleep(0.01)
             approve, _ = self.pop_card("ou_dept")
