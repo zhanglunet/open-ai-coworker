@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import hmac
+import http.client
 import json
 import os
 import time
@@ -38,6 +39,8 @@ BOT_INFO_PATH = "/open-apis/bot/v3/info"
 CHATS_PATH = "/open-apis/im/v1/chats"
 MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
+MESSAGE_PATH = "/open-apis/im/v1/messages/{}"
+RESOURCE_PATH = "/open-apis/im/v1/messages/{}/resources/{}"
 WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
 DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
 BLOCKS_PATH = "/open-apis/docx/v1/documents/{0}/blocks/{0}/children"  # 文档本身就是根块
@@ -48,6 +51,9 @@ TOKEN_REFRESH_MARGIN_SECONDS = 60
 
 # transport(method, url, headers, body) -> 解析后的 JSON dict
 Transport = Callable[[str, str, dict, "dict | None"], dict]
+# download(url, headers, limit) -> 文件内容；超过 limit 字节抛 FileTooLarge
+Download = Callable[[str, dict, int], bytes]
+DOWNLOAD_SECONDS = 60  # 整个下载的时限；socket 超时只管单次读取
 
 
 # 飞书卡片上限 30 KB，留出余量
@@ -132,6 +138,19 @@ class FeishuConfigError(FeishuError):
     """缺少必要的环境变量配置。"""
 
 
+class FileTooLarge(FeishuError):
+    """文件超过大小上限，没有下载完。"""
+
+
+@dataclass(frozen=True)
+class Attachment:
+    """消息里的一个文件或一张图片。kind 是 file、image，或读不了的种类（media、audio 等）。"""
+
+    kind: str
+    key: str = ""
+    name: str = ""
+
+
 class FeishuVerificationError(FeishuError):
     """回调来源校验失败（token、签名、解密），或未配置校验凭据。"""
 
@@ -146,12 +165,38 @@ def urllib_transport(method: str, url: str, headers: dict, body: dict | None) ->
         with build_opener().open(request, timeout=15) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        code = _error_code(exc)
-        raise FeishuError(
-            f"飞书 API HTTP {exc.code}（{method} {url.split('?')[0]}）"
-            + (f" code={code}" if code is not None else ""), code) from exc
+        raise _http_error(method, url, exc) from exc
     except urllib.error.URLError as exc:
         raise FeishuError(f"飞书 API 网络错误：{exc.reason}") from exc
+
+
+def urllib_download(url: str, headers: dict, limit: int) -> bytes:
+    """默认的文件下载：边读边数，超过 limit 就停，不相信响应头里写的大小。"""
+    deadline, data = time.monotonic() + DOWNLOAD_SECONDS, bytearray()
+    try:
+        with build_opener().open(urllib.request.Request(url, headers=headers), timeout=15) as response:
+            while chunk := response.read1(64 * 1024):
+                data += chunk
+                if len(data) > limit:
+                    raise FileTooLarge("文件超过大小上限")
+                if time.monotonic() > deadline:
+                    raise FeishuError("下载文件超时")
+            if response.length:
+                raise FeishuError("文件没有下载完整")
+    except urllib.error.HTTPError as exc:
+        raise _http_error("GET", url, exc) from exc
+    except urllib.error.URLError as exc:
+        raise FeishuError(f"飞书 API 网络错误：{exc.reason}") from exc
+    except http.client.HTTPException as exc:
+        raise FeishuError(f"飞书 API 网络错误：{type(exc).__name__}") from exc
+    return bytes(data)
+
+
+def _http_error(method: str, url: str, exc: urllib.error.HTTPError) -> FeishuError:
+    code = _error_code(exc)
+    return FeishuError(
+        f"飞书 API HTTP {exc.code}（{method} {url.split('?')[0]}）"
+        + (f" code={code}" if code is not None else ""), code)
 
 
 def _error_code(exc: urllib.error.HTTPError) -> int | None:
@@ -179,6 +224,7 @@ class FeishuAdapter:
         encrypt_key: str | None = None,
         wall_clock: Callable[[], float] = time.time,
         long_connection: bool = False,
+        download: Download | None = None,
     ):
         if not app_id or not app_secret:
             raise FeishuConfigError("app_id / app_secret 不能为空")
@@ -186,6 +232,7 @@ class FeishuAdapter:
         self._app_secret = app_secret
         self._verification_token = verification_token or None
         self._transport = transport or urllib_transport
+        self._download = download or urllib_download
         self._base_url = base_url.rstrip("/")
         self._clock = clock
         self._encrypt_key = encrypt_key or None
@@ -326,6 +373,25 @@ class FeishuAdapter:
                 created_at=_seconds(item.get("create_time")),
                 reply_to=item.get("parent_id") or "",
             )
+
+    # ---- 读群里发的文件和图片（只在有人提问时读，见 file_reader） ----
+
+    def attachments(self, message_id: str) -> tuple[str, list[Attachment]]:
+        """一条消息所在的群，以及其中的文件和图片。已撤回的抛错。"""
+        path = MESSAGE_PATH.format(urllib.parse.quote(message_id, safe=""))
+        items = self._fetch("GET", path, "读取消息", {}).get("items") or []
+        item = next((i for i in items if i.get("message_id") == message_id), None)
+        if item is None or item.get("deleted"):
+            raise FeishuError("消息不存在或已撤回", 230110)
+        return item.get("chat_id") or "", _attachments(
+            item.get("msg_type") or "", (item.get("body") or {}).get("content"))
+
+    def download(self, message_id: str, key: str, kind: str, limit: int) -> bytes:
+        """下载消息里的文件（kind 为 file）或图片（image）到内存。"""
+        path = RESOURCE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (message_id, key)))
+        return self._download(
+            f"{self._base_url}{path}?{urllib.parse.urlencode({'type': kind})}",
+            {"Authorization": f"Bearer {self.tenant_access_token()}"}, limit)
 
     # ---- 读云文档和多维表格（只读；能读哪些由档案登记，见 document_reader） ----
 
@@ -591,6 +657,29 @@ def _seconds(milliseconds) -> float:
         return int(milliseconds or 0) / 1000
     except (TypeError, ValueError):
         return 0.0
+
+
+def _attachments(message_type: str, raw) -> list[Attachment]:
+    """消息内容（JSON 字符串）里的文件和图片，按出现的顺序；没有则为空。"""
+    if message_type in ("media", "audio", "sticker", "folder", "merge_forward"):
+        return [Attachment(message_type)]
+    try:
+        content = json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(content, dict):
+        return []
+    if message_type == "file":
+        return [Attachment("file", str(content.get("file_key") or ""), str(content.get("file_name") or ""))]
+    if message_type == "image":
+        return [Attachment("image", str(content.get("image_key") or ""))]
+    if message_type != "post":
+        return []
+    rows = content.get("content")
+    items = [item for row in (rows if isinstance(rows, list) else []) if isinstance(row, list)
+             for item in row if isinstance(item, dict)]
+    return [Attachment("image", str(item.get("image_key") or "")) if item["tag"] == "img"
+            else Attachment("media") for item in items if item.get("tag") in ("img", "media")]
 
 
 def _message_text(message_type: str, raw) -> str:

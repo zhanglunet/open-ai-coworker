@@ -22,12 +22,15 @@
   - 类 `CardAction`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
+  - 类 `FileTooLarge`
+  - 类 `Attachment`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `history(self, chat_id, start, end)`, `wiki_node(self, token)`, `document_text(self, token)`, `table_fields(self, app_token, table_id, view_id)`, `table_records(self, app_token, table_id, view_id, field_names, limit)`, `table_record(self, app_token, table_id, record_id)`, `add_record(self, app_token, table_id, fields, client_token)`, `update_record(self, app_token, table_id, record_id, fields, client_token)`, `append_text(self, document_id, paragraphs, client_token)`, `create_task(self, title, description, assignee, due, client_token)`, `get_task(self, guid)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `history(self, chat_id, start, end)`, `attachments(self, message_id)`, `download(self, message_id, key, kind, limit)`, `wiki_node(self, token)`, `document_text(self, token)`, `table_fields(self, app_token, table_id, view_id)`, `table_records(self, app_token, table_id, view_id, field_names, limit)`, `table_record(self, app_token, table_id, record_id)`, `add_record(self, app_token, table_id, fields, client_token)`, `update_record(self, app_token, table_id, record_id, fields, client_token)`, `append_text(self, document_id, paragraphs, client_token)`, `create_task(self, title, description, assignee, due, client_token)`, `get_task(self, guid)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`
   - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id)`
   - 函数 `toast_response(message)`
   - 函数 `decision_response(message, lines, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
+  - 函数 `urllib_download(url, headers, limit)`
   - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
 
 ### 需求文档（生成）

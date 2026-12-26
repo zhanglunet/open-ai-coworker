@@ -16,6 +16,7 @@
   - 函数 `authorize_group_action(onboarding, group_id, scope)`
   - 函数 `check_external_mark(profile, draft)`
   - 函数 `check_draft_documents(profile, draft)`
+  - 函数 `check_draft_files(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`

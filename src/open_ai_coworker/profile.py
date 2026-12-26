@@ -62,6 +62,8 @@ class CoworkerProfile:
         不能是敏感群；每次写入仍须直属上级逐条批准。
     task_groups: 可以提出建飞书任务的群，须已在 model_groups 里，不能是敏感群或
         有外部人员的群；每个任务、每条提醒仍须逐条批准（见 tasking）。
+    file_groups: 被 @ 提问时可以读群里的文件和图片并发给模型的群，须已在 model_groups 里，
+        不能是有外部人员的群（见 file_reader）。
     """
 
     name: str
@@ -86,6 +88,7 @@ class CoworkerProfile:
     private_chat_users: list[str] = field(default_factory=list)
     documents: list[Document] = field(default_factory=list)
     task_groups: list[str] = field(default_factory=list)
+    file_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -153,6 +156,11 @@ class CoworkerProfile:
         if guarded := [g for g in self.task_groups
                        if g in self.sensitive_groups or g in self.external_groups]:
             raise ValueError(f"敏感群和有外部人员的群不能建任务: {guarded}")
+        self.file_groups = _clean_list(self.file_groups, "file_groups")
+        if unknown := [g for g in self.file_groups if g not in self.model_groups]:
+            raise ValueError(f"读文件的群须先允许发给模型: {unknown}")
+        if external := [g for g in self.file_groups if g in self.external_groups]:
+            raise ValueError(f"有外部人员的群不能读文件: {external}")
         check_documents(self.documents)
         for doc in self.documents:
             if unknown := [g for g in doc.groups if g not in self.model_groups]:
@@ -192,6 +200,7 @@ class CoworkerProfile:
             "documents": [doc.to_dict() for doc in self.documents],
             # 没授权时不写，升级前发出的入职卡片不作废
             **({"task_groups": list(self.task_groups)} if self.task_groups else {}),
+            **({"file_groups": list(self.file_groups)} if self.file_groups else {}),
         }
 
     @classmethod
@@ -222,4 +231,5 @@ class CoworkerProfile:
             documents=[Document.create(d["name"], d["url"], d["groups"], d.get("write_groups", ()))
                        for d in data.get("documents", [])],
             task_groups=data.get("task_groups", []),
+            file_groups=data.get("file_groups", []),
         )

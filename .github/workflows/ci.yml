@@ -19,6 +19,11 @@ jobs:
         run: |
           python3 -m pip install -r requirements-encrypt.txt
           PYTHONPATH=src python3 -m unittest tests/test_feishu_crypto.py -v
+      - name: PDF reading tests (optional dependency)
+        run: |
+          python3 -m venv /tmp/files
+          /tmp/files/bin/pip install --require-hashes -r requirements-files.txt
+          PYTHONPATH=src /tmp/files/bin/python -m unittest tests/test_files.py -v
       - name: Long connection tests (optional dependency)
         run: |
           python3 -m venv /tmp/ws

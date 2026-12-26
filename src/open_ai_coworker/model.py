@@ -29,6 +29,7 @@ from .safe_http import build_opener
 BASE_URL_ENV = "COWORKER_MODEL_BASE_URL"
 API_KEY_ENV = "COWORKER_MODEL_API_KEY"
 OPTIONS_ENV = "COWORKER_MODEL_OPTIONS"
+IMAGES_ENV = "COWORKER_MODEL_IMAGES"  # 设为 on 表示所用模型能看图
 
 TIMEOUT_SECONDS = 60
 TIMEOUT_GRACE_SECONDS = 0.5
@@ -107,6 +108,7 @@ class ModelClient:
         api_key: str = "",
         options: Mapping | None = None,
         timeout: float = TIMEOUT_SECONDS,
+        images: bool = False,
         sleep: Callable[[float], None] = time.sleep,
     ):
         self._base_url, self.host = _parse_base_url(base_url)
@@ -122,6 +124,7 @@ class ModelClient:
         if unknown:
             raise ModelConfigError(f"不支持的模型参数: {unknown}")
         self._timeout = timeout
+        self.images = images  # 模型能不能看图；接口查不出来，由管理员写明
         self._sleep = sleep
         # 本机请求不走代理，否则明文请求连同密钥会经过代理服务器
         self._opener = build_opener(use_proxy=not _is_loopback(self.host))
@@ -143,8 +146,12 @@ class ModelClient:
             options = None
         if not isinstance(options, dict):
             raise ModelConfigError(f"环境变量 {OPTIONS_ENV} 须是 JSON 对象")
+        images = (env.get(IMAGES_ENV) or "off").strip().lower()
+        if images not in ("on", "off"):
+            raise ModelConfigError(f"环境变量 {IMAGES_ENV} 只能是 on 或 off")
         return cls(
-            env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), options=options, **kwargs
+            env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), options=options,
+            images=images == "on", **kwargs
         )
 
     def complete(
