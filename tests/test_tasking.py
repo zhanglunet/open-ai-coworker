@@ -32,7 +32,7 @@ from open_ai_coworker.todos import (  # noqa: E402
     reminder_times,
     to_feishu_due,
 )
-from test_autodraft import EndToEndTest as AutoDraftEndToEnd  # noqa: E402
+from test_autodraft import BOT, EndToEndTest as AutoDraftEndToEnd  # noqa: E402
 from test_documents import MODEL, profile  # noqa: E402
 from test_model import reply  # noqa: E402
 
@@ -281,6 +281,20 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.store.drafts.approve(draft["id"], "王经理")
         return send_draft(self.store.drafts, draft["id"], feishu.FeishuAdapter.from_env(),
                           lambda d: _authorize_send(self.store, tasking, d))
+
+    def test_requests_and_commands_not_learned_as_team_facts(self):
+        said = (ASK, "@_user_1 把这个建成任务", "@_user_1 任务 3 办完了", "@_user_1 任务列表",
+                "@_user_1 接口文档由李小明负责", "建任务：没有 @ 它的闲聊")
+
+        def skipped(*grant):
+            self.init(*MODEL, *grant, "--auto-learn", "--force")
+            with mock.patch("open_ai_coworker.cli.Learner") as learner, self.running_server("--auto-draft"):
+                skip = learner.call_args.kwargs["skip"]
+                parse = feishu.FeishuAdapter.from_env().parse_event
+                return [skip(parse(self.event(text, mention=BOT if text.startswith("@") else "ou_x"))) for text in said]
+
+        self.assertEqual(skipped("--task-groups", "g1"), [True] * 4 + [False] * 2)
+        self.assertEqual(skipped(), [False] * 6)  # 群没授权建任务的，当普通消息
 
     # ---- 提出和批准 ----
 

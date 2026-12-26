@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from .audit import VERIFIED, AuditLog, utc_now_iso
-from .changes import ADD_RECORD, APPEND, FIXED_KEYS, UPDATE_RECORD, ChangeStore
+from .changes import ADD_RECORD, APPEND, FIXED_KEYS, UPDATE_RECORD, ChangeStore, wording_note
 from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
@@ -257,6 +257,8 @@ def _change_lines(change: dict) -> list[str]:
         lines += ["操作：在文档末尾追加，不改动已有内容",
                   f"文档现在的结尾：{change['tail'] or '（空）'}",
                   "要追加的内容（一行一段）：", change["content"]]
+        if note := wording_note(change["request"], change["content"]):
+            lines.append(note)
     else:
         raise ValueError(f"未知的写入操作：{change['action']}")
     lines.append("以上由 AI 根据群消息整理，请逐项核对；能看这份资料的人都会看到。批准后只写这些内容；"

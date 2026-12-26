@@ -266,6 +266,17 @@ class MemoryStore:
                     entry["status"] = "withdrawn"
                     self._save(entries)
 
+    def withdraw(self, entry_id: str) -> dict:
+        """撤回一条，不再使用：标记 withdrawn，不删除。已撤回的原样返回。"""
+        with file_lock(self.path):
+            entries = self._load()
+            entry = self._find(entries, entry_id)
+            if entry["status"] not in ("active", "withdrawn"):
+                raise ValueError(f"条目 {entry_id} 已是 {entry['status']}，请撤回现行的那一版")
+            entry["status"] = "withdrawn"
+            self._save(entries)
+            return entry
+
     def correct(
         self,
         entry_id: str,

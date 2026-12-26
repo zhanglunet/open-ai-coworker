@@ -13,7 +13,7 @@
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
-  - `ChangeStore`, `parse_request(text)`
+  - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
   - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
@@ -77,7 +77,7 @@
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - `QuotaExceeded`, `RateLimited`, `UsageLog`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
-  - `Writing`, `parse_plan(text, ids, is_table)`, `outcome_text(change)`
+  - `Writing`, `parse_plan(text, ids, is_table)`, `refusal(name)`, `outcome_text(change)`
 
 ## docs/ 文档标题
 

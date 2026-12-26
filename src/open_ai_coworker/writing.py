@@ -38,9 +38,10 @@ from .document_writer import (
     surely_not_written,
     writable_fields,
 )
-from .documents import Document, writable
-from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, format_time, recent_messages
+from .documents import MAX_NAME_CHARS, Document, writable
+from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, recent_messages
 from .feishu import FeishuError
+from .im import strip_mentions
 from .inbox import Inbox
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
@@ -81,6 +82,8 @@ _TABLE_SHAPE = """\
 
 _DOCUMENT_SHAPE = """\
 - 在文档末尾追加：{"操作": "追加", "内容": "要追加的文字"}。每行是一段，不用 Markdown，一般不超过 500 字。
+- 「要求」里已经写好要追加的文字时照抄，不要改写、补充或删减；只把「今天」「下周三」这类说法换成具体日期，\
+原文写了月和日、没写年份的，不要补年份。
 - 只能在末尾追加，不能修改或删除已有内容；要改已有内容时，原因写「不明确」。\
 已有内容里写过的不要重复。"""
 
@@ -138,6 +141,12 @@ def parse_plan(text: str, ids: list[str], is_table: bool) -> dict:
     if number not in [str(i) for i in range(1, len(ids) + 1)]:
         raise ModelError("模型给的记录编号不存在")
     return {"action": UPDATE_RECORD, "record_id": ids[int(number) - 1], "wanted": plan["字段"]}
+
+
+def refusal(name: str) -> str:
+    """资料没授权在本群写时的固定答复。不说是没登记还是没授权，免得透露登记给了别的群。"""
+    return (f"没有写进「{clip(strip_mentions(name), MAX_NAME_CHARS)}」：没有授权在这个群里写这份资料，"
+            "重发也不会写入。需要的话，请联系管理员授权。如果不是要写进资料，请换个说法再问我。")
 
 
 class Writing:

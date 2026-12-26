@@ -128,7 +128,11 @@ _DOCUMENT_RULE = """
 - 「没读到的资料」你没有看到内容，问到时直说没能读到和原因，不要猜里面写了什么。"""
 
 _WRITE_RULE = """
-- 你在这里只回答问题，不能改资料。有人想让你往{names}里写内容时，请他重新 @ 你，按「更新「资料名称」：要写的内容」的格式发；整理好后由直属上级批准才会写入。"""
+- 你在这里只回答问题，不能改资料。有人想让你往{names}里写内容时，请他重新 @ 你，按「更新「资料名称」：要写的内容」的格式发；整理好后由直属上级批准才会写入。\
+想写进别的资料时，直说没有授权在本群写，要先由管理员授权，不要让他重发或换个说法。"""
+
+_NO_WRITE_RULE = """
+- 你不能改资料。有人想让你往资料里写内容时，直说没有授权在本群写，要先由管理员授权，不要让他重发或换个说法。"""
 
 _TODO_RULE = """
 - 你在这里只回答问题，不能建任务，也不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
@@ -373,7 +377,11 @@ def generate_reply(
         wanted, unknown_links = choose(for_group(profile.documents, group_id), question)
         readings = documents.read(wanted, group_id, profile.name, check_profile)
     sources = _document_material(readings, unknown_links)
-    can_write = [] if scheduled else writable(profile.documents, group_id)
+    write_rule = ""
+    if not scheduled and for_group(profile.documents, group_id):
+        can_write = writable(profile.documents, group_id)
+        write_rule = _WRITE_RULE.format(
+            names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else _NO_WRITE_RULE
     instructions = _SCHEDULED_INSTRUCTIONS if scheduled else _INSTRUCTIONS
     material = {"近期消息": recent} if scheduled else {"近期消息": recent, "要回复的问题": readable_mentions(question)}
     lines = len(question.splitlines())
@@ -389,8 +397,7 @@ def generate_reply(
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
             learned=_LEARNED_RULE if facts else "",
-            documents=(_DOCUMENT_RULE if sources else "") + (_WRITE_RULE.format(
-                names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else "")
+            documents=(_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(
