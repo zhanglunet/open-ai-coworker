@@ -99,12 +99,17 @@ def _handover_profile(
             doc = restrict([doc], doc.name, before.askers, before.own_column)[0]
         documents[doc.name] = doc
     current = list(documents.values())
+    # 限定和写不能并存：先收回写、再改限定、最后授权写，一次交接就能从一种换成另一种
+    for name, groups in write_grants or []:
+        if not groups:
+            current = grant_write(current, name, groups)
     for name, askers in asker_limits or []:
         current = restrict(current, name, askers=askers)
     for name, column in own_rows or []:
         current = restrict(current, name, own_column=column)
     for name, groups in write_grants or []:
-        current = grant_write(current, name, groups)
+        if groups:
+            current = grant_write(current, name, groups)
     data["documents"] = [doc.to_dict() for doc in current]
     if task_groups is not None:
         data["task_groups"] = task_groups

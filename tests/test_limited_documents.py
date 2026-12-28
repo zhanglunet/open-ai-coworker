@@ -255,6 +255,11 @@ class EndToEndTest(test_documents.EndToEndTest):
         self.assertEqual(self.store.load_onboarding().profile.documents[0].askers, ())
         self.assertIn("负责人", self.run_cli("document", "list"))
         self.run_cli("handover", "--allow-write", "薪酬表", "g1", code=1)
+        # 一次交接里从限定换成可写，再换回来
+        self.run_cli("handover", "--document-own-rows", "薪酬表", "", "--allow-write", "薪酬表", "g1")
+        self.assertEqual(self.store.load_onboarding().profile.documents[0].write_groups, ("g1",))
+        self.run_cli("handover", "--document-askers", "薪酬表", "李小明", "--remove-write", "薪酬表")
+        self.assertEqual(self.store.load_onboarding().profile.documents[0].write_groups, ())
 
 
 if __name__ == "__main__":
