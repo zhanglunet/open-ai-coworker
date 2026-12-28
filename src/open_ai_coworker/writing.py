@@ -188,12 +188,16 @@ class Writing:
 
     # ---- 提出 ----
 
-    def propose(self, job: dict, delivered: Callable[[str], bool]) -> dict:
-        """整理一条要求并送审。delivered(提议 ID) 表示上次中断前卡片已经发过。"""
+    def propose(
+        self, job: dict, delivered: Callable[[str], bool], check: Callable[[], None] = lambda: None,
+    ) -> dict:
+        """整理一条要求并送审。delivered(提议 ID) 表示上次中断前卡片已经发过；
+        check() 在送审或答复之前调用，要求已被撤回时抛 ValueError。"""
         change = self.changes.find_message(job["message_id"])
         if change is None:
             change = self._draft(job)
         if change["status"] == PENDING and not delivered(change["id"]):
+            check()
             self._submit(change)
         return change
 

@@ -783,7 +783,8 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                  if (d.get("reply_to") or d.get("run_id")) and not d.get("todo")], "条："))
             return 0
         if args.model_action == "jobs":
-            jobs = JobQueue(store.dir / "jobs.json").list()
+            # 比提问先到的撤回只为去重而记，不是任务
+            jobs = [j for j in JobQueue(store.dir / "jobs.json").list() if not j.get("unseen")]
             if not jobs:
                 print("（没有自动起草任务）")
             calls = model_calls(usage.calls())

@@ -215,16 +215,15 @@ class JobQueue:
             schedule_id=task["id"], schedule=task["name"], patrol=task.get("patrol", False),
         )
 
+    def _is_kept(self, job: dict) -> bool:
+        return (job["status"] in (QUEUED, RUNNING)
+                or self._clock() - job["finished_at"] < KEEP_FINISHED_SECONDS)
+
     def _add(
         self, job_id: str, group_id: str, question: str, asked_at: float, **extra
     ) -> bool:
-        now = self._clock()
         with file_lock(self.path):
-            jobs = [
-                job for job in self._load()
-                if job["status"] in (QUEUED, RUNNING)
-                or now - job["finished_at"] < KEEP_FINISHED_SECONDS
-            ]
+            jobs = [job for job in self._load() if self._is_kept(job)]
             if any(job["message_id"] == job_id for job in jobs):
                 return False
             jobs.append({
@@ -297,7 +296,10 @@ class JobQueue:
             write_json(self.path, jobs)
 
     def recall(self, message_id: str, group_id: str) -> bool:
-        """提问被撤回：排队的取消，处理中的做上记号，由处理者停下。没有这条任务则返回 False。"""
+        """提问被撤回：排队的取消，处理中的做上记号，由处理者停下。
+
+        撤回可能比提问先到：没有这条任务时只记下消息 ID，提问到了也不再处理，返回 False。
+        """
         with file_lock(self.path):
             jobs = self._load()
             for job in jobs:
@@ -307,6 +309,14 @@ class JobQueue:
                         self._close(job, SKIPPED, RECALLED_REASON)
                     write_json(self.path, jobs)
                     return True
+            if all(job["message_id"] != message_id for job in jobs):
+                now = self._clock()
+                jobs = [job for job in jobs if self._is_kept(job)] + [{
+                    "message_id": message_id, "group_id": group_id, "question": "", "asked_at": now,
+                    "status": SKIPPED, "attempts": 0, "reason": RECALLED_REASON, "draft_id": "",
+                    "finished_at": now, "recalled": True, "unseen": True,
+                }]
+                write_json(self.path, jobs)
         return False
 
     def is_recalled(self, message_id: str) -> bool:
@@ -616,12 +626,7 @@ class AutoDrafter:
     def _propose(self, handler: Writing | Tasking | Booking, job: dict) -> None:
         if self.queue.is_stale(job):
             raise TooLate("消息已过时，不再处理")
-
-        def submitted(proposal_id: str) -> bool:
-            self._stop_if_recalled(job)  # 提议已存下、卡片还没发
-            return self._submitted(proposal_id)
-
-        handler.propose(job, submitted)
+        handler.propose(job, self._submitted, lambda: self._stop_if_recalled(job))
 
     def _report_request(self, job: dict, status: str, error: Exception | None = None) -> None:
         if status != DONE and (handler := self._handler(job)) is not None:

@@ -133,7 +133,7 @@
   - 函数 `surely_not_written(exc)`
   - 函数 `failure(exc)`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
-  - 类 `Writing`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
+  - 类 `Writing`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
   - 函数 `parse_plan(text, ids, is_table)`
   - 函数 `refusal(name)`
   - 函数 `outcome_text(change)`
@@ -150,7 +150,7 @@
   - 函数 `reminder_times(due)`
   - 函数 `due_reminder(todo, now)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - 类 `Tasking`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
+  - 类 `Tasking`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
   - 函数 `read_object(text)`
   - 函数 `parse_plan(text, count)`
   - 函数 `group_messages(inbox, job, members, bot_id, what)`
@@ -169,7 +169,7 @@
   - 函数 `free_spans(busy, start, end)`
   - 函数 `suggest(spans, seconds)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
-  - 类 `Booking`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
+  - 类 `Booking`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
   - 函数 `parse_plan(text, action, count)`
   - 函数 `check_times(plan, said, now, need_minutes)`
   - 函数 `find_attendees(names, job, sources, members)`

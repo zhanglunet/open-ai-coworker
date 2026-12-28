@@ -161,6 +161,18 @@ class RecallTest(WorkerCase):
         self.assertFalse(self.queue.recall("om_2", "g1"))
         self.assertIsNotNone(self.queue.claim())
 
+    def test_recall_arrives_before_the_question(self):
+        self.assertFalse(self.queue.recall("om_1", "g1"))
+        self.assertFalse(self.queue.add(message(), "问题"))
+        self.assertIsNone(self.queue.claim())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli("model", "jobs")
+        self.assertIn("没有自动起草任务", out.getvalue())
+        self.now += 8 * 86400  # 和其他任务一样保留 7 天
+        self.queue.recall("om_2", "g1")
+        self.assertEqual([j["message_id"] for j in self.queue.list()], ["om_2"])
+
     def recall_while_drafting(self, **kwargs):
         def answer(job):
             self.queue.recall("om_1", "g1")
