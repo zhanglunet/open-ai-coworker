@@ -62,6 +62,8 @@ class CoworkerProfile:
         不能是敏感群；每次写入仍须直属上级逐条批准。
     task_groups: 可以提出建飞书任务的群，须已在 model_groups 里，不能是敏感群或
         有外部人员的群；每个任务、每条提醒仍须逐条批准（见 tasking）。
+    meeting_groups: 可以查群成员忙闲、提出约会议的群，须已在 model_groups 里，不能是敏感群或
+        有外部人员的群；约会议、改期、取消仍须逐条批准（见 booking）。
     file_groups: 被 @ 提问时可以读群里的文件和图片并发给模型的群，须已在 model_groups 里，
         不能是有外部人员的群（见 file_reader）。
     """
@@ -89,6 +91,7 @@ class CoworkerProfile:
     documents: list[Document] = field(default_factory=list)
     task_groups: list[str] = field(default_factory=list)
     file_groups: list[str] = field(default_factory=list)
+    meeting_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -156,6 +159,13 @@ class CoworkerProfile:
         if guarded := [g for g in self.task_groups
                        if g in self.sensitive_groups or g in self.external_groups]:
             raise ValueError(f"敏感群和有外部人员的群不能建任务: {guarded}")
+        self.meeting_groups = _clean_list(self.meeting_groups, "meeting_groups")
+        if unknown := [g for g in self.meeting_groups if g not in self.model_groups]:
+            raise ValueError(f"约会议的群须先允许发给模型: {unknown}")
+        # 日程会离开群，外部人员也不该借它查内部人员的忙闲
+        if guarded := [g for g in self.meeting_groups
+                       if g in self.sensitive_groups or g in self.external_groups]:
+            raise ValueError(f"敏感群和有外部人员的群不能约会议: {guarded}")
         self.file_groups = _clean_list(self.file_groups, "file_groups")
         if unknown := [g for g in self.file_groups if g not in self.model_groups]:
             raise ValueError(f"读文件的群须先允许发给模型: {unknown}")
@@ -201,6 +211,7 @@ class CoworkerProfile:
             # 没授权时不写，升级前发出的入职卡片不作废
             **({"task_groups": list(self.task_groups)} if self.task_groups else {}),
             **({"file_groups": list(self.file_groups)} if self.file_groups else {}),
+            **({"meeting_groups": list(self.meeting_groups)} if self.meeting_groups else {}),
         }
 
     @classmethod
@@ -232,4 +243,5 @@ class CoworkerProfile:
                        for d in data.get("documents", [])],
             task_groups=data.get("task_groups", []),
             file_groups=data.get("file_groups", []),
+            meeting_groups=data.get("meeting_groups", []),
         )

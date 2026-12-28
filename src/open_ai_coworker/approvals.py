@@ -1,10 +1,10 @@
-"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+"""卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos 或 proposals → memory
+加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos、meetings 或 proposals → memory
 （见 coworker 模块）。
 """
 from __future__ import annotations
@@ -24,6 +24,11 @@ from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import DraftQueue
 from .im import has_mentions, mentions_everyone
+from .meetings import CREATE as MEETING_CREATE
+from .meetings import FIXED_KEYS as MEETING_KEYS
+from .meetings import MOVE as MEETING_MOVE
+from .meetings import PENDING as MEETING_PENDING
+from .meetings import MeetingStore, span_text
 from .onboarding import (
     AUTH_FEISHU,
     PENDING_DEPARTMENT,
@@ -39,6 +44,7 @@ from .permissions import (
     READ_GROUP_SCOPE,
     authorize_draft,
     authorize_group_action,
+    authorize_meeting,
     authorize_todo,
     authorize_write,
 )
@@ -65,6 +71,7 @@ KIND_REQUIREMENTS = "requirements"
 KIND_PRACTICE = "practice"
 KIND_CHANGE = "change"
 KIND_TODO = "todo"
+KIND_MEETING = "meeting"
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
@@ -88,7 +95,7 @@ class Ticket:
     request: dict
     lines: list[str]
     approvers: list[dict]
-    person_open_id: str = ""  # 卡片上展示的提出人；建任务时是负责人
+    person_open_id: str = ""  # 卡片上展示的提出人；建任务时是负责人，约会议时没有
 
 
 @dataclass(frozen=True)
@@ -291,6 +298,34 @@ def _todo_lines(todo: dict) -> list[str]:
     ]
 
 
+def _meeting_digest(item: dict) -> str:
+    return _digest([item[key] for key in MEETING_KEYS])
+
+
+def _meeting_lines(item: dict) -> list[str]:
+    name, when = f"会议 {item['number']}：{item['title']}", span_text(item["start"], item["end"])
+    if item["action"] == MEETING_CREATE:
+        what = ["操作：约会议，并邀请参会人", name, f"时间：{when}"]
+        after = "批准后建日程（附飞书视频会议，不订会议室）并邀请这些人"
+    elif item["action"] == MEETING_MOVE:
+        what = ["操作：会议改期", name, f"原来的时间：{span_text(*item['before'])}", f"新的时间：{when}"]
+        after = "批准后改日程的时间，飞书会通知参会人"
+    else:
+        what = ["操作：取消会议", name, f"时间：{when}"]
+        after = "批准后删除日程，飞书会通知参会人"
+    return [
+        *([f"注意：{'、'.join(item['busy'])} 那时有别的安排"] if item["busy"] else []),
+        *item["notes"],
+        f"提出人：{item['requester'] or item['requester_open_id']}",
+        f"来源群：{item['group_id']}",
+        f"群成员的要求（原文）：{item['request']}",
+        *what,
+        f"参会人（{len(item['attendees'])} 人，都是本群成员）：{'、'.join(a['name'] for a in item['attendees'])}",
+        *(["日程说明（参会人能看到）：" + item["description"]] if item["description"] else []),
+        f"以上由 AI 根据群消息整理，请核对时间和参会人。{after}；办之前会再核对一次，情况变了就不办",
+    ]
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -357,6 +392,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：在下面写明的群里，任何群成员都可以请它把说定的事建成飞书任务。每个任务由直属上级在卡片上"
             "批准后才建，每条到期提醒也逐条批准。为整理任务，近期群消息、发言人和被 @ 的人的姓名会发给上述模型服务："
             f"{joined(profile.task_groups)}")
+    if profile.meeting_groups:
+        lines.append(
+            "注意：在下面写明的群里，任何群成员都可以请它查本群成员的忙闲（只有时段，不含日程内容，结果私聊告诉提出人），"
+            "也可以请它约会议、改期或取消，每次由直属上级在卡片上批准后才办。为整理会议，近期群消息、发言人和被 @ 的人的姓名"
+            f"会发给上述模型服务，忙闲不发：{joined(profile.meeting_groups)}")
     if profile.file_groups:
         lines.append(
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
@@ -380,6 +420,7 @@ class Approvals:
         practices: PracticeStore,
         changes: ChangeStore,
         todos: TodoStore,
+        meetings: MeetingStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -392,6 +433,7 @@ class Approvals:
         self.practices = practices
         self.changes = changes
         self.todos = todos
+        self.meetings = meetings
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -424,6 +466,7 @@ class Approvals:
             KIND_PRACTICE: [profile.supervisor],
             KIND_CHANGE: [profile.supervisor],
             KIND_TODO: [profile.supervisor],
+            KIND_MEETING: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -519,6 +562,19 @@ class Approvals:
             KIND_TODO, todo_id, _todo_digest(todo), _todo_lines(todo),
             self._approvers(KIND_TODO, onboarding, None), actor)
         return replace(ticket, person_open_id=todo["assignee_open_id"])
+
+    def create_meeting(self, item_id: str, actor: str) -> Ticket:
+        """为约会议、改期或取消的提议创建请求，只由直属上级审批。可用来重发。"""
+        item = self.meetings.get(item_id)
+        if item["status"] != MEETING_PENDING:
+            raise ValueError(f"会议 {item['number']} 的提议已是 {item['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_meeting(onboarding, item["group_id"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        return self._create(
+            KIND_MEETING, item_id, _meeting_digest(item), _meeting_lines(item),
+            self._approvers(KIND_MEETING, onboarding, None), actor)
 
     def create_requirements(self, actor: str) -> Ticket:
         """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
@@ -648,6 +704,7 @@ class Approvals:
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
                 KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
+                KIND_MEETING: self._apply_meeting,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -770,6 +827,24 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.todos.decide(todo["id"], decision == APPROVE, person["name"], **identity)
         return _todo_lines(todo)
+
+    def _apply_meeting(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下裁决；请求飞书放到响应点击之后（见 booking.Booking.execute）。"""
+        item = self.meetings.get(request["target"])
+        if item["status"] != MEETING_PENDING:
+            raise _Stale(f"这条会议提议已是 {item['status']}，本次点击未生效")
+        if _meeting_digest(item) != request["digest"]:
+            raise ValueError("会议内容与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_meeting(onboarding, item["group_id"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.meetings.decide(item["id"], decision == APPROVE, person["name"], **identity)
+        return _meeting_lines(item)
 
     def _apply_requirements(
         self, request: dict, decision: str, person: dict, identity: dict

@@ -150,16 +150,30 @@ def authorize_todo(onboarding: Onboarding, group_id: str) -> Decision:
 
     scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
     """
+    return _authorize_request(onboarding, group_id, onboarding.profile.task_groups, "建任务")
+
+
+def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
+    """能否为该群查忙闲，提出、批准或执行约会议、改期和取消。只看档案；写日历另须逐条批准。
+
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    """
+    return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议")
+
+
+def _authorize_request(
+    onboarding: Onboarding, group_id: str, granted: list[str], what: str,
+) -> Decision:
     for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
         decision = authorize_group_action(onboarding, group_id, scope)
         if not decision.allowed:
             return decision
     profile = onboarding.profile
     if group_id in profile.sensitive_groups or group_id in profile.external_groups:
-        return Decision(False, "敏感群和有外部人员的群不能建任务")
-    if group_id not in profile.task_groups:
-        return Decision(False, "档案没有授权在该群建任务")
-    return Decision(True, "档案已授权提出任务", requires_approval=True)
+        return Decision(False, f"敏感群和有外部人员的群不能{what}")
+    if group_id not in granted:
+        return Decision(False, f"档案没有授权在该群{what}")
+    return Decision(True, f"档案已授权在该群{what}", requires_approval=True)
 
 
 def authorize_draft(onboarding: Onboarding, draft: dict) -> Decision:

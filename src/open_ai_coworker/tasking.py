@@ -100,15 +100,21 @@ def _single_line(text: str) -> str:
     return " ".join(strip_mentions(text).split())
 
 
-def parse_plan(text: str, count: int) -> dict:
-    """模型的输出。它说不建时抛 ValueError，格式不对抛 ModelError。"""
+def read_object(text: str) -> dict:
+    """模型输出的 JSON 对象，可以包在代码块里；不是则抛 ModelError。"""
     match = re.fullmatch(r"\s*(?:```(?:json)?\s*)?(\{.*\})\s*(?:```)?\s*", text, re.DOTALL)
     try:
-        plan = json.loads(match[1]) if match else None
+        value = json.loads(match[1]) if match else None
     except (ValueError, RecursionError):
-        plan = None
-    if not isinstance(plan, dict):
+        value = None
+    if not isinstance(value, dict):
         raise ModelError("模型没有按要求的格式输出")
+    return value
+
+
+def parse_plan(text: str, count: int) -> dict:
+    """模型的输出。它说不建时抛 ValueError，格式不对抛 ModelError。"""
+    plan = read_object(text)
     if plan.get("操作") == "不建":
         raise ValueError(_DECLINED.get(str(plan.get("原因")), _UNCLEAR))
     sources = plan.get("依据")
@@ -149,6 +155,63 @@ def _find_assignee(name: str, job: dict, sources: list[dict], members: dict[str,
         if len(same) != 1:
             raise ValueError(f"群里不止一位「{name}」，请 @ 本人")
     return same[0]
+
+
+def group_messages(
+    inbox: Inbox, job: dict, members: dict[str, str], bot_id: str, what: str,
+) -> list[dict]:
+    """可以作为依据的群消息，从早到晚。明确回复的那条即使较早也带上，找不到时请提出人写明 what。"""
+    records = [r for r in inbox.recent(job["group_id"], MAX_MESSAGES + 1, LOOKBACK_SECONDS)
+               if r.get("message_id") and r["message_id"] != job["message_id"]][-MAX_MESSAGES:]
+    reply_to = job.get("reply_to")
+    if reply_to and reply_to not in [r["message_id"] for r in records]:
+        older = inbox.recent(job["group_id"], 2000, REPLY_LOOKBACK_SECONDS)
+        found = [r for r in older if r.get("message_id") == reply_to]
+        if not found:
+            raise ValueError(f"没有找到你回复的那条消息，请把{what}直接写出来")
+        records = found + records
+    speakers: dict[str, str] = {}
+    messages = []
+    for record in records:
+        text, sender = record["text"], record.get("sender_id", "")
+        mentions = record.get("mentions") or []
+        for key, open_id in zip(record.get("mention_keys") or [], mentions):
+            text = remove_mention(text, key, "你" if open_id == bot_id else members.get(open_id, ""))
+        messages.append({
+            "message_id": record["message_id"], "sender_id": sender, "time": sent_at(record),
+            "mentions": list(mentions),
+            "speaker": speakers.setdefault(sender, members.get(sender) or f"成员{len(speakers) + 1}"),
+            "text": clip(readable_mentions(text), MAX_MESSAGE_CHARS),
+        })
+    return messages
+
+
+def ask_model(
+    coworker: CoworkerStore, onboarding: Onboarding, group_id: str, client: ModelClient, usage: UsageLog,
+    instructions: str, material: dict,
+) -> str:
+    """把材料发给模型，返回它的输出。没有授权外发，或档案刚变过，都抛 ValueError。"""
+    decision = authorize_model_use(onboarding, group_id, client.host, client.model)
+    if not decision.allowed:
+        raise ValueError(decision.reason)
+
+    def check() -> None:
+        current = coworker.load()
+        if (current.status, current.profile) != (onboarding.status, onboarding.profile):
+            raise ValueError("档案或在职状态已变化，已停止")
+
+    call_id, started = usage.start(group_id, client.host, client.model, False), time.monotonic()
+    try:
+        completion = client.complete([
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
+        ], before_send=check)
+    except Exception:
+        usage.end(call_id, "error", time.monotonic() - started)
+        raise
+    usage.end(call_id, "ok", time.monotonic() - started,
+              completion.input_tokens, completion.output_tokens)
+    return completion.text
 
 
 def surely_not_created(exc: Exception) -> bool:
@@ -224,46 +287,18 @@ class Tasking:
                          f"{due_text(todo['due'])}）已提交给 {names} 审批，批准后才会建到飞书里。")
         return todo
 
-    def _messages(self, job: dict, members: dict[str, str]) -> list[dict]:
-        """可以作为依据的群消息，从早到晚。明确回复的那条即使较早也带上。"""
-        records = [r for r in self._inbox.recent(job["group_id"], MAX_MESSAGES + 1, LOOKBACK_SECONDS)
-                   if r.get("message_id") and r["message_id"] != job["message_id"]][-MAX_MESSAGES:]
-        reply_to = job.get("reply_to")
-        if reply_to and reply_to not in [r["message_id"] for r in records]:
-            older = self._inbox.recent(job["group_id"], 2000, REPLY_LOOKBACK_SECONDS)
-            found = [r for r in older if r.get("message_id") == reply_to]
-            if not found:
-                raise ValueError("没有找到你回复的那条消息，请把做什么、谁负责、哪天之前办完直接写出来")
-            records = found + records
-        speakers: dict[str, str] = {}
-        messages = []
-        for record in records:
-            text, sender = record["text"], record.get("sender_id", "")
-            mentions = record.get("mentions") or []
-            for key, open_id in zip(record.get("mention_keys") or [], mentions):
-                text = remove_mention(text, key, "你" if open_id == self._bot_id() else members.get(open_id, ""))
-            messages.append({
-                "message_id": record["message_id"], "sender_id": sender, "time": sent_at(record),
-                "mentions": list(mentions),
-                "speaker": speakers.setdefault(sender, members.get(sender) or f"成员{len(speakers) + 1}"),
-                "text": clip(readable_mentions(text), MAX_MESSAGE_CHARS),
-            })
-        return messages
-
     def _draft(self, job: dict) -> dict:
         group_id, request = job["group_id"], job["question"]
         if len(request) > MAX_QUESTION_CHARS:
             raise ValueError(f"要求超过 {MAX_QUESTION_CHARS} 字")
         onboarding, client = self._authorize(group_id), self._client()
         profile = onboarding.profile
-        decision = authorize_model_use(onboarding, group_id, client.host, client.model)
-        if not decision.allowed:
-            raise ValueError(decision.reason)
         try:
             members = self._adapter.chat_members(group_id)
         except (FeishuError, OSError) as exc:
             raise ValueError("没能读到群成员名单，请稍后再试") from exc
-        messages = self._messages(job, members)
+        messages = group_messages(
+            self._inbox, job, members, self._bot_id(), "做什么、谁负责、哪天之前办完")
         numbers = {m["message_id"]: n for n, m in enumerate(messages, 1)}
         material = {
             "群消息": [{"编号": n, "时间": format_time(m["time"]), "发言人": m["speaker"],
@@ -274,26 +309,12 @@ class Tasking:
             "要求": request,
         }
 
-        def check() -> None:
-            current = self._coworker.load()
-            if (current.status, current.profile) != (onboarding.status, profile):
-                raise ValueError("档案或在职状态已变化，已停止")
-
-        usage = self._usage()
-        call_id, started = usage.start(group_id, client.host, client.model, False), time.monotonic()
-        try:
-            completion = client.complete([
-                {"role": "system", "content": _INSTRUCTIONS.format(
-                    name=profile.name, department=profile.department, speakers=SPEAKER_RULE,
-                    sources=MAX_SOURCES, asked_at=format_time(job["asked_at"]))},
-                {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-            ], before_send=check)
-        except Exception:
-            usage.end(call_id, "error", time.monotonic() - started)
-            raise
-        usage.end(call_id, "ok", time.monotonic() - started,
-                  completion.input_tokens, completion.output_tokens)
-        content = self._content(job, parse_plan(completion.text, len(messages)), messages, members, profile.name)
+        answer = ask_model(
+            self._coworker, onboarding, group_id, client, self._usage(),
+            _INSTRUCTIONS.format(
+                name=profile.name, department=profile.department, speakers=SPEAKER_RULE,
+                sources=MAX_SOURCES, asked_at=format_time(job["asked_at"])), material)
+        content = self._content(job, parse_plan(answer, len(messages)), messages, members, profile.name)
         with self._coworker.locked():  # 整理期间可能被停用或收回授权
             self._authorize(group_id)
             return self.todos.add(content)

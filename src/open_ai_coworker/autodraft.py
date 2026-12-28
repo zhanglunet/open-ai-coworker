@@ -2,7 +2,7 @@
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
 定时任务、巡检）送审，批准后才发。起草失败时群里不发任何内容。
-请它写资料、建任务的要求（见 writing、tasking）也在这里排队整理，另走自己的审批，不建草稿。
+请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Callable, Collection
 
 from .audit import AuditLog
+from .booking import Booking
 from .coworker import CoworkerStore
 from .drafts import AUTO_REPLY, PENDING, SENDABLE, DraftQueue
 from .im import TEXT_TYPES, InboundMessage, remove_mention
@@ -77,6 +78,10 @@ def is_todo(job: dict) -> bool:
     return bool(job.get("todo"))
 
 
+def is_meeting(job: dict) -> bool:
+    return bool(job.get("meeting"))
+
+
 class JobQueue:
     def __init__(self, path: str | Path, clock: Callable[[], float] = time.time):
         self.path = Path(path)
@@ -96,13 +101,14 @@ class JobQueue:
     def add(
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
         requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
+        meeting: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
         private_to 是私聊提问人的名册人员 ID，群里的提问不填。
         write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
         名册里的姓名，不在名册里则留空。
-        todo 为真时 question 是建任务的要求。
+        todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
@@ -114,8 +120,8 @@ class JobQueue:
         if write_to:
             extra = {"write_to": write_to, "requester": message.sender_id,
                      "requester_name": requester_name}
-        if todo:
-            extra = {"todo": True, "requester": message.sender_id, "requester_name": requester_name,
+        if todo or meeting:
+            extra = {"todo" if todo else "meeting": True, "requester": message.sender_id, "requester_name": requester_name,
                      "mentions": list(message.mentions), "reply_to": message.reply_to}
         return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
 
@@ -221,7 +227,7 @@ class AutoDrafter:
     groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
-    writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的；submitted(提议 ID)
+    writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的；submitted(提议 ID)
     表示卡片已经发过。
     """
 
@@ -245,6 +251,7 @@ class AutoDrafter:
         writing: Writing | None = None,
         submitted: Callable[[str], bool] = lambda proposal_id: False,
         tasking: Tasking | None = None,
+        booking: Booking | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -263,6 +270,7 @@ class AutoDrafter:
         self._private = private
         self._writing = writing
         self._tasking = tasking
+        self._booking = booking
         self._submitted = submitted
         self._collect_error = ""
         self._failures = 0
@@ -310,14 +318,16 @@ class AutoDrafter:
         """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
         if is_private(job):
             return self._questions and self._private is not None
-        if (is_write(job) or is_todo(job)) and self._handler(job) is None:
+        if (is_write(job) or is_todo(job) or is_meeting(job)) and self._handler(job) is None:
             return False
         if self._groups and job["group_id"] not in self._groups:
             return False
         return self._collect is not None if is_scheduled(job) else self._questions
 
-    def _handler(self, job: dict) -> Writing | Tasking | None:
-        """处理写资料或建任务的要求的，都是整理成提议另走审批；普通提问返回 None。"""
+    def _handler(self, job: dict) -> Writing | Tasking | Booking | None:
+        """处理写资料、建任务或会议的要求的，都是整理成提议另走审批；普通提问返回 None。"""
+        if is_meeting(job):
+            return self._booking
         return self._writing if is_write(job) else self._tasking if is_todo(job) else None
 
     def _collect_due(self) -> None:
@@ -388,7 +398,7 @@ class AutoDrafter:
         self._report_request(job, status, error)
         self._check_usage()
 
-    def _propose(self, handler: Writing | Tasking, job: dict) -> None:
+    def _propose(self, handler: Writing | Tasking | Booking, job: dict) -> None:
         if self.queue.is_stale(job):
             raise ValueError("消息已过时，不再处理")
         handler.propose(job, self._submitted)

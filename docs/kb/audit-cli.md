@@ -28,6 +28,7 @@
   - 函数 `cmd_document(store, args)`
   - 函数 `cmd_change(store, args)`
   - 函数 `cmd_todo(store, args)`
+  - 函数 `cmd_meeting(store, args)`
   - 函数 `cmd_schedule(store, args)`
   - 函数 `cmd_patrol(store, args)`
   - 函数 `cmd_tasknet(store, args)`

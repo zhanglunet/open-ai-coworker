@@ -28,6 +28,7 @@ tasknet.json
 learned.json
 changes.json
 todos.json
+meetings.json
 !ontology/aliases.json
 !tests/fixtures/**
 
