@@ -215,12 +215,19 @@ class CheckTest(PatrolCase):
         self.assertEqual(self.kept((1, "2026-01-07"), answered={answered}), [late])
         items = self.sent()[1]
         self.assertEqual(len(items), 4)  # 只做标记，不删：可能是别的问题的答复
-        self.assertEqual([item.get("不用列") for item in items], [None, True, True, True])
+        self.assertEqual([item.get("不用列") for item in items], [None, None, True, True])
+        self.assertEqual([item.get("已答复") for item in items], [None, True, None, None])
+
+    def test_replied_promise_can_still_be_overdue(self):
+        """AI 同事回过「收到」，不等于答应的事做完了。"""
+        promised = self.say("周三前给初稿", 2 * DAY)
+        self.assertEqual(self.kept((1, "2026-01-07"), answered={promised}), [promised])
+        self.assertEqual(self.kept((1,), answered={promised}), [])
 
     def test_nothing_reportable_costs_nothing(self):
-        answered, reminded = self.say(QUESTION, DAY), self.say("谁有账号？", DAY)
+        reminded = self.say(QUESTION, DAY)
         self.say("刚才谁改了配置？", HOUR)
-        result = self.run_patrol(found(), answered={answered}, reminded={reminded})
+        result = self.run_patrol(found(), reminded={reminded})
         self.assertEqual((result.findings, result.message_count, self.calls), ([], 0, []))
         self.assertEqual(self.usage.today()["calls"], 0)
 
