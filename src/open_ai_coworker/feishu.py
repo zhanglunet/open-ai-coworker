@@ -347,13 +347,17 @@ class FeishuAdapter:
                 return
 
     def joined_chats(self) -> list[dict]:
-        """机器人所在的群（不含单聊），含 chat_id、name、description、external。"""
+        """机器人所在的群（不含单聊），含 chat_id、name、description、external、tenant_key。"""
         return list(self._pages(CHATS_PATH, "获取所在的群", page_size=100))
 
     def chat_members(self, chat_id: str) -> dict[str, str]:
         """群成员 open_id -> 姓名，不含机器人。"""
+        return {open_id: name for open_id, (name, _) in self.chat_member_tenants(chat_id).items()}
+
+    def chat_member_tenants(self, chat_id: str) -> dict[str, tuple[str, str]]:
+        """群成员 open_id -> (姓名, 所在企业的 tenant_key)，不含机器人。"""
         path = MEMBERS_PATH.format(urllib.parse.quote(chat_id, safe=""))
-        return {item["member_id"]: item.get("name") or "" for item in self._pages(
+        return {item["member_id"]: (item.get("name") or "", item.get("tenant_key") or "") for item in self._pages(
             path, "获取群成员", member_id_type="open_id", page_size=100) if item.get("member_id")}
 
     def history(self, chat_id: str, start: float, end: float) -> Iterator[InboundMessage]:
@@ -512,14 +516,18 @@ class FeishuAdapter:
 
     def create_event(
         self, calendar_id: str, title: str, description: str, start: float, end: float, client_token: str,
+        open_invite: bool = False,
     ) -> dict:
-        """建日程，附飞书视频会议，还不邀请人。client_token 相同的重复请求只建一个。"""
+        """建日程，附飞书视频会议，还不邀请人。client_token 相同的重复请求只建一个。
+
+        open_invite 表示参会人可以自己再加人。
+        """
         event = self._fetch(
             "POST", EVENTS_PATH.format(urllib.parse.quote(calendar_id, safe="")), "建日程",
             {"idempotency_key": client_token}, {
                 "summary": title, "description": description,
                 "start_time": {"timestamp": str(int(start))}, "end_time": {"timestamp": str(int(end))},
-                "vchat": {"vc_type": "vc"}, "attendee_ability": "can_see_others",
+                "vchat": {"vc_type": "vc"}, "attendee_ability": "can_invite_others" if open_invite else "can_see_others",
             }).get("event") or {}
         if not event.get("event_id"):
             raise FeishuError("建日程的响应里没有日程编号")

@@ -158,19 +158,22 @@ def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
 
     scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
     """
-    return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议")
+    # 有外部人员的群也可以：提出人须是本公司的人，由 booking 向飞书核对
+    return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
 
 
 def _authorize_request(
-    onboarding: Onboarding, group_id: str, granted: list[str], what: str,
+    onboarding: Onboarding, group_id: str, granted: list[str], what: str, external_ok: bool = False,
 ) -> Decision:
     for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
         decision = authorize_group_action(onboarding, group_id, scope)
         if not decision.allowed:
             return decision
     profile = onboarding.profile
-    if group_id in profile.sensitive_groups or group_id in profile.external_groups:
-        return Decision(False, f"敏感群和有外部人员的群不能{what}")
+    if group_id in profile.sensitive_groups:
+        return Decision(False, f"敏感群不能{what}")
+    if group_id in profile.external_groups and not external_ok:
+        return Decision(False, f"有外部人员的群不能{what}")
     if group_id not in granted:
         return Decision(False, f"档案没有授权在该群{what}")
     return Decision(True, f"档案已授权在该群{what}", requires_approval=True)

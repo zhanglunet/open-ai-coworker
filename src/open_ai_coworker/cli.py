@@ -1939,7 +1939,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--meeting-groups", default="",
                         help="可以查群成员忙闲、提出约会议的群 ID，逗号分隔；约会议、改期、取消仍逐条批准"
-                             "（须在 --model-groups 内，不能是敏感群或外部群）")
+                             "（须在 --model-groups 内，不能是敏感群；有外部人员的群可以，但外部人员不能提出）")
     p_init.add_argument("--file-groups", default="",
                         help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）")

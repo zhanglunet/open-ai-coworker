@@ -468,13 +468,16 @@ WantedBy=multi-user.target
    | `calendar:calendar.event:update` | 邀请参会人、改期 | [添加日程参与人](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event-attendee/create)、[更新日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/patch) |
    | `calendar:calendar.event:read` | 办之前和没有回应时核对日程 | [获取日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/get) |
    | `calendar:calendar.event:delete` | 取消会议 | [删除日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/delete) |
-   | `im:chat:readonly` | 读群成员姓名，确认群里没有外部人员（自动了解团队已开过就不用再开） | [获取群成员列表](https://open.feishu.cn/document/server-docs/group/chat-member/get) |
+   | `im:chat:readonly` | 读群成员姓名，分清哪些是公司以外的人（自动了解团队已开过就不用再开） | [获取群成员列表](https://open.feishu.cn/document/server-docs/group/chat-member/get) |
 
    是否要管理员审核、要不要发布新版本，以后台提示为准。日程附飞书视频会议，创建日程的文档没有写要另开权限。
 2. 用 `handover --meeting-groups 群ID` 授权，两道入职审批通过后生效。
 3. 先在测试群用虚构的会议，按文末清单验一遍。
 
 日程建在应用自己的日历上，组织者是应用，所以提出人也作为参会人收到邀请；参会人不能在飞书里改时间，要改就 @ 它说。
+
+有外部人员的群也能约，但应用不能邀请外部人员（见上面「添加日程参与人」的文档：参与人须和组织者在同一个企业），要由参会人
+自己在日程里加；参会人在飞书里能不能加外部联系人，还没有试过。要分清谁是外部人员，机器人至少要在一个内部群里。
 
 ## 真机验收清单
 
@@ -752,5 +755,8 @@ WantedBy=multi-user.target
 - [ ] 改期到和原来重叠的时间，不会把这个会议自己算成「有别的安排」
 - [ ] 送审后让参会人在那时另加一个日程，再批准：不约，提出人和上级收到原因
 - [ ] 群里始终没有出现日程标题、参会人和忙闲（提出人自己写的除外）
-- [ ] 入职审批卡片列出可以约会议的群；有外部人员的群里提出，说明不能约
+- [ ] 入职审批卡片列出可以约会议的群
+- [ ] 真正有外部人员的群（机器人能进的话）：约上外部人员时，卡片最上面写明是谁，不把他们算成同事；批准后同事收到邀请，
+      提出人能在日程里自己加上外部人员
+- [ ] 外部人员在群里查忙闲或约会议：不办，也不透露任何安排
 - [ ] 审计有 `meeting.propose`、`meeting.approve`、`meeting.send`，不含主题、参会人和时间

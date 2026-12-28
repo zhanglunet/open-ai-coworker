@@ -11,10 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import feishu  # noqa: E402
-from open_ai_coworker.approvals import _profile_lines  # noqa: E402
+from open_ai_coworker.approvals import _digest, _meeting_digest, _profile_lines  # noqa: E402
 from open_ai_coworker.booking import check_times, find_attendees, parse_plan, surely_refused  # noqa: E402
 from open_ai_coworker.meetings import (  # noqa: E402
     CREATE,
+    FIXED_KEYS,
     MOVE,
     QUERY,
     free_spans,
@@ -179,7 +180,10 @@ class GrantTest(unittest.TestCase):
         self.assertNotIn("meeting_groups", profile().to_dict())
 
     def test_rules(self):
-        for group, extra in (("g-read", {}), ("g-out", {}),
+        shared = profile(meeting_groups=["g-out"])  # 外部群
+        self.assertTrue(authorize_meeting(Onboarding(shared, status=ACTIVE), "g-out").requires_approval)
+        self.assertIn("其中这些群有外部人员", "\n".join(_profile_lines(shared)))
+        for group, extra in (("g-read", {}),
                              ("g1", {"sensitive_groups": ["g1"], "allow_sensitive_model": True})):
             with self.subTest(group), self.assertRaises(ValueError):
                 profile(meeting_groups=[group], **extra)
@@ -191,6 +195,8 @@ class FakeCalendar:
     def __init__(self):
         self.members = {"ou_a": "赵一", "ou_li": "李小明", "ou_w1": "王芳", "ou_w2": "王芳"}
         self.external = False
+        self.outsiders = set()  # 公司以外的群成员
+        self.chats = [{"chat_id": "g-in", "external": False, "tenant_key": "t-own"}]  # 机器人所在的别的群
         self.busy = {}  # open_id -> [(开始, 结束)]
         self.hidden = set()  # 查不到忙闲的人
         self.events, self.calls, self.queried = {}, [], []
@@ -199,9 +205,11 @@ class FakeCalendar:
     def __call__(self, method, url, body):
         path = url.partition("?")[0]
         if path.endswith("/im/v1/chats"):
-            return self.ok(items=[{"chat_id": "g1", "external": self.external}])
+            return self.ok(items=[{"chat_id": "g1", "external": self.external, "tenant_key": "t-other"}, *self.chats])
         if path.endswith("/members"):
-            return self.ok(items=[{"member_id": key, "name": name} for key, name in self.members.items()])
+            return self.ok(items=[
+                {"member_id": key, "name": name, "tenant_key": "t-x" if key in self.outsiders else "t-own"}
+                for key, name in self.members.items()])
         kind = ("free" if "/freebusy/" in path else "calendar" if path.endswith("/primary")
                 else "invite" if path.endswith("/attendees") else method)
         self.calls.append((kind, body, url))
@@ -381,13 +389,94 @@ class EndToEndTest(test_tasking.EndToEndTest):
                 self.assertIn(why, self.private("ou_a")[-1])
         self.assertEqual((self.items(), self.cards(), self.calendar.events), ([], [], {}))
 
-    def test_group_with_outsiders_is_refused(self):
-        """档案没标外部群，但飞书说有外部人员：不查忙闲，也不约。"""
+    def share_group(self):
+        """群里多了一位公司以外的人。"""
         self.calendar.external = True
+        self.calendar.members["ou_x1"] = "陈晨"
+        self.calendar.outsiders = {"ou_x1"}
+
+    def test_group_with_outsiders(self):
+        """公司以外的人写在卡片上，但不邀请、不查忙闲；以后改动也提醒提出人告诉他们。"""
+        self.share_group()
+        with self.model(plan(参会人=["李小明", "陈晨"])), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK.replace("李小明", "李小明、陈晨"))
+            card = self.text(self.cards()[0])
+            for part in ("参会人里有公司以外的人：陈晨", "公司内的参会人（2 人", "来源群里有公司以外的人"):
+                self.assertIn(part, card)
+            self.assertIn("陈晨 是公司以外的人", self.private("ou_a")[-1])
+            self.decide(post, self.cards()[0])
+            self.assertIn("陈晨 是公司以外的人，飞书不让我邀请", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 1 取消", message_id="om_2")
+            self.assertIn("参会人里有公司以外的人：陈晨", self.text(self.cards()[-1]))
+            self.decide(post, self.cards()[-1])
+            self.assertIn("公司以外的 陈晨 收不到通知", self.private("ou_a")[-1])
+        event, = self.calendar.events.values()
+        self.assertEqual([a["user_id"] for a in event["attendees"]], ["ou_a", "ou_li"])
+        self.assertEqual(event["attendee_ability"], "can_invite_others")
+        self.assertNotIn("ou_x1", [user for users in self.calendar.queried for user in users])
+
+    def test_outsider_who_left_the_group(self):
+        """公司以外的参会人退群后，和公司里的人一样：选时间、批准、改期都不办，只能取消。"""
+        self.share_group()
+        said = ASK.replace("李小明", "李小明、陈晨")
+        both = {"参会人": ["李小明", "陈晨"]}
+        with self.model(plan(**both, **WINDOW), plan(**both), plan(**both), moved("16:00")), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post, said.replace("两点", ""), message_id="om_1")
+            self.assertEqual(self.states(), ["choosing"])
+            del self.calendar.members["ou_x1"]
+            self.ask(post, "@_user_1 会议 1 选 1", message_id="om_2")
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.share_group()
+            self.ask(post, said, message_id="om_3")
+            del self.calendar.members["ou_x1"]
+            self.decide(post, self.cards()[-1])
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.assertEqual((self.states(), self.calendar.events), (["choosing", "failed"], {}))
+            self.share_group()
+            self.ask(post, said, message_id="om_4")
+            self.decide(post, self.cards()[-1])
+            del self.calendar.members["ou_x1"]
+            self.ask(post, "@_user_1 会议 3 改到下午四点", message_id="om_5")
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 3 取消", message_id="om_6")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual((self.states(), self.calendar.count("PATCH")),
+                         (["choosing", "failed", "cancelled", "done"], 0))
+
+    def test_group_with_outsiders_but_none_attending(self):
+        self.share_group()
         with self.model(plan()), self.running_server("--auto-draft") as post:
             self.ask(post, ASK)
-        self.assertIn("外部人员", self.private("ou_a")[-1])
+            self.assertNotIn("参会人里有公司以外的人", self.text(self.cards()[0]))
+            self.decide(post, self.cards()[0])
+        self.assertEqual(self.states(), ["open"])
+        self.assertEqual(self.calendar.events["ev1"]["attendee_ability"], "can_see_others")
+
+    def test_only_an_outsider_invited(self):
+        self.share_group()
+        with self.model(plan(参会人=["陈晨"])), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK.replace("李小明", "陈晨"))
+            self.decide(post, self.cards()[0])
+        self.assertEqual([a["user_id"] for a in self.calendar.events["ev1"]["attendees"]], ["ou_a"])
+
+    def test_outsiders_cannot_ask(self):
+        """公司以外的人不能查忙闲、约会议、看会议列表；不调模型，也不碰日历。"""
+        self.share_group()
+        with self.model(), self.running_server("--auto-draft") as post:
+            for number, said in enumerate((ASK, "@_user_1 查忙闲：李小明 那天下午", "@_user_1 会议列表")):
+                self.ask(post, said, sender="ou_x1", message_id=f"om_{number}")
+                self.assertIn("只有本公司的人能提", self.private("ou_x1")[-1])
         self.assertEqual((self.items(), self.calendar.calls, self.calls), ([], [], []))
+
+    def test_unsure_who_is_an_outsider(self):
+        """机器人不在任何内部群，认不出本公司的人；或飞书没说是不是外部群：不办。"""
+        for number, (external, chats) in enumerate(((True, []), (None, self.calendar.chats))):
+            with self.subTest(external), self.model(), self.running_server("--auto-draft") as post:
+                self.calendar.external, self.calendar.chats = external, chats
+                self.ask(post, ASK, message_id=f"om_{number}")
+                self.assertIn("没能分清", self.private("ou_a")[-1])
+        self.assertEqual((self.items(), self.calendar.calls), ([], []))
 
     def test_choose_from_common_free_times(self):
         self.calendar.busy = {"ou_li": [(when("13:00"), when("15:00"))], "ou_a": [(when("16:00"), when("17:00"))]}
@@ -450,12 +539,38 @@ class EndToEndTest(test_tasking.EndToEndTest):
             post("", payload=self.click(self.buttons(self.cards()[0])[0]))
         self.assertEqual((self.states(), self.calendar.events), (["pending"], {}))
 
+    def test_records_from_before_guests_still_work(self):
+        """升级前的记录没有 guests：等批准的、已约好的都能接着办，也不妨碍约新的。"""
+        def older():
+            data = self.items()
+            for item in data:
+                del item["guests"]
+            self.store.meetings.path.write_text(json.dumps(data), encoding="utf-8")
+            return data[-1]
+
+        with self.model(plan(), plan(主题="周会"), moved("16:00")), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK)
+            item = older()
+            self.assertEqual(_digest([item[key] for key in FIXED_KEYS if key != "guests"]),
+                             _meeting_digest(self.items()[0]))  # 当时卡片上记的摘要仍然对得上
+            self.decide(post, self.cards()[-1])
+            older()
+            self.ask(post, "@_user_1 约会议：周会，和李小明，那天下午两点，一小时", message_id="om_2")
+            self.assertEqual(self.states(), ["open", "pending"])
+            older()
+            self.ask(post, "@_user_1 会议 1 改到下午四点", message_id="om_3")
+            self.decide(post, self.cards()[-1])
+            older()
+            self.ask(post, "@_user_1 会议 1 取消", message_id="om_4")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual(self.states(), ["cancelled", "pending", "done", "done"])
+
     def test_changed_while_waiting_for_approval(self):
         def leave():
             del self.calendar.members["ou_li"]
 
         def outsiders():
-            self.calendar.external = True
+            self.calendar.external, self.calendar.outsiders = True, {"ou_li"}
 
         def taken():
             self.calendar.busy["ou_li"] = [(when("14:00"), when("14:30"))]
@@ -464,10 +579,11 @@ class EndToEndTest(test_tasking.EndToEndTest):
             self.calendar.hidden = {"ou_li"}
 
         for number, (change, why) in enumerate((
-                (leave, "已经不在群里"), (outsiders, "外部人员"), (taken, "有了别的安排"),
+                (leave, "已经不在群里"), (outsiders, "不是本公司的人"), (taken, "有了别的安排"),
                 (hide, "没能查到 李小明 的忙闲"))):
             with self.subTest(why), self.model(plan()), self.running_server("--auto-draft") as post:
                 self.calendar.members["ou_li"], self.calendar.external = "李小明", False
+                self.calendar.outsiders = set()
                 self.calendar.busy = {}
                 self.ask(post, ASK, message_id=f"om_{number}")
                 change()
@@ -727,6 +843,16 @@ class EndToEndTest(test_tasking.EndToEndTest):
         with self.model(self.query(参会人=["王芳"])), self.running_server("--auto-draft") as post:
             self.ask(post, "@_user_1 查忙闲：我和 @_user_2 那天下午", sender="ou_w1", mentions=[("ou_w2", "王芳")])
         self.assertEqual(self.calendar.queried, [["ou_w1", "ou_w2"]])
+
+    def test_query_with_outsiders(self):
+        self.share_group()
+        with self.model(self.query(参会人=["李小明", "陈晨"]), self.query(参会人=["陈晨"])), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 查忙闲：李小明、陈晨 那天下午")
+            self.assertIn("陈晨 是公司以外的人，查不到忙闲，没有算进去", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 查忙闲：陈晨 那天下午", message_id="om_2")
+            self.assertIn("陈晨 是公司以外的人，查不到忙闲", self.private("ou_a")[-1])
+        self.assertEqual(self.calendar.queried, [["ou_li"]])
 
     def test_query_failure_is_said(self):
         self.calendar.before["free"] = self.failing(feishu.FeishuError("x", 99991672))

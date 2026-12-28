@@ -355,7 +355,9 @@ class EndToEndTest(AutoDraftEndToEnd):
             ("好的，已经建好了", ASK, "整理时出错"),
         )):
             with self.subTest(why=why, said=said), self.model(answer), self.running_server("--auto-draft") as post:
+                told = len(self.private("ou_a"))
                 self.ask(post, said, message_id=f"om_{number}")
+                self.wait_for(lambda: len(self.private("ou_a")) > told)  # 没办成的回应在任务结束之后才发
                 self.assertIn(why, self.private("ou_a")[-1])
         self.assertEqual((self.todos(), self.cards(), self.feishu.creates), ([], [], []))
 
