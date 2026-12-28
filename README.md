@@ -108,7 +108,7 @@ python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 # 3. 团队记忆：被纠正的规则沉淀下来，全组受益
 python3 -m open_ai_coworker memory add --kind rule \
   --content "周报周四 17 点前交" --source 王经理纠正
-# 来自某个群的记忆用 --group 标注来源；敏感群的记忆不会出现在其他群的列表里
+# 来自某个群的记忆用 --group 标注来源；只在该群使用，不会出现在其他群的列表里
 # 有外部人员的群，建档案时用 --external-groups 标出，见 docs/FEISHU.md 第 3 节
 python3 -m open_ai_coworker memory list --group oc_group1
 python3 -m open_ai_coworker memory list
@@ -139,7 +139,7 @@ python3 -m open_ai_coworker audit tail
 
 第 1–3 步和第 6 步在本机即可试用；第 4 步的发送和第 5 步需要飞书应用。
 
-想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。要让它根据飞书文档或多维表格回答，用 `handover --add-document` 登记，见[云文档和多维表格](docs/MODEL-DESIGN.md#云文档和多维表格只读登记过的)；要让它往里写，再用 `handover --allow-write` 单独授权，每次写入仍须批准，见[写多维表格和云文档](docs/MODEL-DESIGN.md#写多维表格和云文档每次先批准)。要让它把群里说定的事建成飞书任务并提醒，用 `handover --task-groups` 授权，见[建飞书任务并跟进](docs/MODEL-DESIGN.md#建飞书任务并跟进每个任务每条提醒都先批准)。要让它查忙闲、约会议，用 `handover --meeting-groups` 授权，见[查忙闲和约会议](docs/MODEL-DESIGN.md#查忙闲和约会议每次先批准)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 27 条虚构的典型问题，人工比较回答。
+想让 AI 同事被 @ 后自动起草，须先在档案里授权模型外发并重新入职审批，再配置模型地址与密钥、绑定审批人，最后给 `serve-webhook` 加 `--auto-draft`。步骤见 [docs/MODEL-DESIGN.md](docs/MODEL-DESIGN.md#试用)。不想每条回复都批准的群，用 `handover --auto-reply-groups <群ID>` 授权它直接回答。想让它自己读群了解团队、不用人录入资料，用 `handover --auto-learn on`，见[自动了解团队](docs/MODEL-DESIGN.md#自动了解团队读所在的内部群)。要让它根据飞书文档或多维表格回答，用 `handover --add-document` 登记，见[云文档和多维表格](docs/MODEL-DESIGN.md#云文档和多维表格只读登记过的)；不是群里人人能看的，再用 `--document-askers` 限定谁能问、`--document-own-rows` 只给本人的行，答案私聊发，见[限定谁能问](docs/MODEL-DESIGN.md#限定谁能问)；要让它往里写，再用 `handover --allow-write` 单独授权，每次写入仍须批准，见[写多维表格和云文档](docs/MODEL-DESIGN.md#写多维表格和云文档每次先批准)。要让它把群里说定的事建成飞书任务并提醒，用 `handover --task-groups` 授权，见[建飞书任务并跟进](docs/MODEL-DESIGN.md#建飞书任务并跟进每个任务每条提醒都先批准)。要让它查忙闲、约会议，用 `handover --meeting-groups` 授权，见[查忙闲和约会议](docs/MODEL-DESIGN.md#查忙闲和约会议每次先批准)。同样的授权下，用 `schedule add` 建定时任务、给 `serve-webhook` 加 `--schedule`，就能每天到点起草晨报。语气、格式、侧重点不合适时，直属上级可以随时修改[工作要求](docs/MODEL-DESIGN.md#工作要求)。换模型前后，可用 [scripts/try_cases.py](scripts/try_cases.py) 跑 27 条虚构的典型问题，人工比较回答。
 
 换直属上级或部门时，用 `handover --supervisor 李小明` 交接：群、授权、记忆和定时任务都保留，重新走入职审批，见 [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md#交接换上级或部门)。
 

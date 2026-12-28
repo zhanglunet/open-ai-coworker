@@ -114,7 +114,7 @@ class PracticeStore:
         usable = [
             item for item in items
             if item["status"] == ACTIVE and not policy.is_external_group(item["group_id"])
-            and policy.can_use_memory_across_groups(item["group_id"], group_id).allowed
+            and policy.can_share_across_groups(item["group_id"], group_id).allowed
         ]
         own = {item["name"] for item in usable if item["group_id"] == group_id}
         return [i for i in usable if i["group_id"] == group_id or i["name"] not in own]
@@ -134,7 +134,7 @@ class PracticeStore:
             other["status"] == ACTIVE and other["name"] == item["name"]
             and other["group_id"] != group
             and not policy.is_external_group(other["group_id"])
-            and policy.can_use_memory_across_groups(other["group_id"], group).allowed
+            and policy.can_share_across_groups(other["group_id"], group).allowed
             for other in items
         ):
             raise ValueError(f"别的群已经教过「{item['name']}」，只有那个群能更新，请换个名称")

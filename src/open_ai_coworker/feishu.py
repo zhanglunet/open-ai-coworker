@@ -434,6 +434,24 @@ class FeishuAdapter:
     # ---- 写云文档和多维表格（只写经人批准的内容，见 writing） ----
     # client_token 相同的重复请求，飞书按文档说明只执行一次
 
+    def all_records(
+        self, app_token: str, table_id: str, view_id: str, field_names: list[str], limit: int,
+    ) -> tuple[list[dict], bool]:
+        """逐页读，最多约 limit 条，以及是否读全了。人员以 open_id 表示。"""
+        path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
+        body = {"field_names": field_names, **({"view_id": view_id} if view_id else {})}
+        records, page_token = [], ""
+        while True:
+            query = {"page_size": min(limit, 500), "user_id_type": "open_id",
+                     **({"page_token": page_token} if page_token else {})}
+            data = self._fetch("POST", path + "/records/search", "读取表格记录", query, body)
+            records += data.get("items") or []
+            page_token = data.get("page_token") or ""
+            if not data.get("has_more"):
+                return records, True
+            if len(records) >= limit or not page_token:
+                return records, False
+
     def table_record(self, app_token: str, table_id: str, record_id: str) -> dict | None:
         """按 ID 取一条记录；不存在或没有权限返回 None。"""
         path = TABLE_PATH.format(*(urllib.parse.quote(p, safe="") for p in (app_token, table_id)))
@@ -577,9 +595,9 @@ class FeishuAdapter:
         path = REACTIONS_PATH.format(urllib.parse.quote(message_id, safe=""))
         self._fetch("POST", path, "添加表情回复", {}, {"reaction_type": {"emoji_type": emoji}})
 
-    def send_private_text(self, open_id: str, content: str) -> dict:
-        """私聊发文本。只用于系统文案；AI 生成的内容须走草稿门。"""
-        return self._send("open_id", open_id, "text", {"text": content})
+    def send_private_text(self, open_id: str, content: str, dedup_key: str = "") -> dict:
+        """私聊发文本。直接调用只用于系统文案；AI 生成的内容须走草稿门。dedup_key 同 send_text。"""
+        return self._send("open_id", open_id, "text", {"text": content}, dedup_key)
 
     def send_private_card(self, open_id: str, card: dict) -> dict:
         """私聊发审批卡片。"""

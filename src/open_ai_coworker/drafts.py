@@ -60,6 +60,7 @@ class DraftQueue:
         documents: Collection[str] = (), document_note: str = "",
         todo: dict | None = None,
         file_note: str = "",
+        answer_to: str = "", answer_person: dict | None = None,
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -74,6 +75,8 @@ class DraftQueue:
         source_groups 是起草时可以用到内容的群。
         documents 是起草时读到的资料的链接，批准和发送时据此核对授权；
         document_note 是给审批人看的说明。
+        answer_to 是群里提问人的 open_id：用到了限定范围的资料，只能私聊发给本人，不发到群里；
+        answer_person 是其名册人员 ID 和姓名，不在名册里则为空。
         file_note 是起草时读了哪些群文件和图片的说明，批准和发送时据此核对授权。
         todo 是任务提醒对应的任务和第几次提醒（见 tasking），发送前据此核对任务还没办完。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
@@ -111,6 +114,7 @@ class DraftQueue:
             "document_note": document_note,
             **({"todo": todo} if todo else {}),
             **({"file_note": file_note} if file_note else {}),
+            **({"answer_to": answer_to, "answer_person": answer_person} if answer_to else {}),
         }
         with file_lock(self.path):
             drafts = self._load()
@@ -122,7 +126,7 @@ class DraftQueue:
             detail = f"group={group_id}" + (" mentions=1" if draft["allow_mentions"] else "") + (
                 " external=1" if external else "") + (
                 f" private_to={private_to} source_groups={','.join(source_groups) or '-'}"
-                if private_to else "")
+                if private_to else "") + (f" answer_to={answer_to}" if answer_to else "")
             self.audit.append(created_by, "draft.add", draft["id"], detail,
                               via="auto" if reply_to or run_id else "cli")
         return draft
@@ -274,10 +278,11 @@ def send_draft(
             raise ValueError(decision.reason)
         if has_mentions(draft["content"]) and not draft.get("allow_mentions"):
             raise ValueError("草稿含未经允许的 @ 标签，请重新录入")  # 旧数据
-        options = {"reply_to": draft["reply_to"]} if draft.get("reply_to") else {}
-        adapter.send_text(
-            draft["group_id"], draft["content"], dedup_key=f"draft-{draft['id']}", **options
-        )
-        return queue.mark_sent(
-            draft_id, actor, detail=f"group={draft['group_id']} via={adapter.name}", **identity
-        )
+        detail, dedup_key = f"group={draft['group_id']} via={adapter.name}", f"draft-{draft['id']}"
+        if draft.get("answer_to"):
+            adapter.send_private_text(draft["answer_to"], draft["content"], dedup_key=dedup_key)
+            detail += f" answer_to={draft['answer_to']}"
+        else:
+            options = {"reply_to": draft["reply_to"]} if draft.get("reply_to") else {}
+            adapter.send_text(draft["group_id"], draft["content"], dedup_key=dedup_key, **options)
+        return queue.mark_sent(draft_id, actor, detail=detail, **identity)

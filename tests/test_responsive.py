@@ -404,7 +404,7 @@ class ServiceTest(FeishuCase):
 
         def reply(*args, **kwargs):
             self.release.wait(10)
-            return mock.Mock(completion=mock.Mock(text="下周三发布"), practice_ids=[], practice_note="",
+            return mock.Mock(private=False, completion=mock.Mock(text="下周三发布"), practice_ids=[], practice_note="",
                              documents=[], document_note="", file_note="")
 
         for patcher in (

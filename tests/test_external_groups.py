@@ -47,7 +47,7 @@ class RuleTest(unittest.TestCase):
             ("g-out", "g-out", True),
             ("g1", "g-out", False), (None, "g-out", False),
             ("g-secret", "g-out", False), ("g-out2", "g-out", False),
-            ("g-out", "g1", True), (None, "g1", True), ("g-out", "g-secret", False),
+            ("g-out", "g1", False), (None, "g1", True), ("g-out", "g-secret", False),
         ):
             with self.subTest(source=source, target=target):
                 self.assertEqual(
@@ -64,7 +64,7 @@ class RuleTest(unittest.TestCase):
         self.assertIn("来自外部群", _proposal_lines(proposal, profile())[0])
         lines = _proposal_lines({**proposal, "group_id": "g1"}, profile())
         self.assertNotIn("外部群", "".join(lines))
-        self.assertIn("批准后，其他非敏感的内部群也可使用", lines)
+        self.assertTrue(any("只在来源群使用" in line for line in lines))
 
 
 class FlowTest(TempDirCase, FakeServerCase):
@@ -100,8 +100,9 @@ class FlowTest(TempDirCase, FakeServerCase):
         self.assertIn("公司以外的人员", system)
         self.run_try(group="g1")
         system = json.loads(self.calls[-1][2])["messages"][0]["content"]
-        for text in ("通用底价", "内部群事实", "客户群约定"):
+        for text in ("通用底价", "内部群事实"):
             self.assertIn(text, system)
+        self.assertNotIn("客户群约定", system)
         self.assertNotIn("公司以外的人员", system)
 
     def test_old_version_of_general_memory_stays_hidden(self):

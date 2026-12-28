@@ -130,6 +130,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["documents"], draft["document_note"]]
     if draft.get("file_note"):
         parts += [draft["file_note"]]
+    if draft.get("answer_to"):
+        parts += [draft["answer_to"]]
     if draft.get("todo"):
         parts += [draft["todo"]]
     return _digest(parts)
@@ -149,6 +151,10 @@ def _draft_lines(draft: dict) -> list[str]:
     if draft.get("file_note"):
         lines.append(f"起草时读取的群文件：{draft['file_note']}")
     if draft.get("reply_to"):
+        if draft.get("answer_to"):
+            person = draft.get("answer_person")
+            lines.append("注意：用到了限定范围的资料，批准后只私聊发给提问人"
+                         f"{'「' + person['name'] + '」' if person else ''}，不发到群里")
         lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
     if draft.get("todo"):
         lines += [f"任务提醒：{draft['todo']['note']}",
@@ -183,7 +189,8 @@ def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
         "要记住的内容（群成员所写）：",
         proposal["content"],
         "来自敏感群，只在该群使用" if group in profile.sensitive_groups
-        else "批准后，其他非敏感的内部群也可使用",
+        else "批准后，只在该群使用" if group in profile.external_groups
+        else "批准后，群里只在来源群使用；能私聊提问、也在来源群的人，私聊里也能问到",
     ]
     if group in profile.external_groups:
         lines.insert(0, "注意：来自外部群，提出人可能不是公司人员，请核实内容")
@@ -339,6 +346,10 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
 
+    def limits(doc) -> str:
+        return (f"；只有这些人能问：{joined(list(doc.askers))}" if doc.askers else "") + (
+            f"；只给「{doc.own_column}」列是提问人本人的行" if doc.own_column else "")
+
     lines = [
         f"姓名：{profile.name}",
         f"部门：{profile.department}",
@@ -386,10 +397,12 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
         )
     if profile.documents:
         lines.append(
-            "注意：在下面写明的群里被 @ 提问时，它会读取这些飞书文档和表格，内容会发给上述模型服务。群里任何人（包括以后进群的）"
-            "都可能问出其中的内容，不管本人有没有文档权限；表格请按整张数据表来考虑：")
-        lines += [f"「{doc.name}」{doc.url} 用于群：{joined(list(doc.groups))}"
+            "注意：在下面写明的群里被 @ 提问时，它会读取这些飞书文档和表格，内容会发给上述模型服务。除了写明限定的，"
+            "群里任何人（包括以后进群的）都可能问出其中的内容，不管本人有没有文档权限；表格请按整张数据表来考虑：")
+        lines += [f"「{doc.name}」{doc.url} 用于群：{joined(list(doc.groups))}{limits(doc)}"
                   for doc in profile.documents]
+        if any(doc.restricted for doc in profile.documents):
+            lines.append("限定了的资料，答案私聊发给提问人；需要逐条批准的群里，批准人也会看到答案。它不核对飞书里的文档权限，名单要人工维护")
     if can_write := [doc for doc in profile.documents if doc.write_groups]:
         lines.append(
             "注意：在下面写明的群里，任何群成员都可以请它往这些资料里写内容（新增或更新表格的一行、在文档末尾追加）。"

@@ -16,6 +16,8 @@ from .feishu import FeishuAdapter, FeishuError
 
 MAX_TOTAL_CHARS = 20000  # 一次提问最多发给模型的资料字数，各份合计
 MAX_RECORDS = 200  # 每张表最多读多少条记录
+MAX_SCANNED = 5000  # 只给本人的行时，最多翻多少条来找
+PERSON = 11  # 人员字段
 
 _DATE_TYPES = (5, 1001, 1002)
 _NO_ACCESS = (1770032, 131006, 1254302)
@@ -143,6 +145,36 @@ def read_table(
     return Table(fields, kept, total - blank, blank)
 
 
+def _is_owner(value, open_id: str) -> bool:
+    return bool(open_id) and isinstance(value, list) and any(
+        isinstance(item, dict) and item.get("id") == open_id for item in value)
+
+
+def read_own_rows(
+    adapter: FeishuAdapter, app_token: str, document: Document, open_id: str, check: Callable[[], None],
+) -> tuple[list[str], str]:
+    """人员列里有 open_id 的行，和说明。逐行由程序核对，不靠飞书筛选；说明里不写别人有多少行。"""
+    link, column = document.link, document.own_column
+    fields = adapter.table_fields(app_token, link.table, link.view)
+    if not any(f.get("field_name") == column and f.get("type") == PERSON for f in fields):
+        raise Unsupported("登记的人员列不存在或不是人员字段，请联系管理员")
+    shown = [f for f in fields if f.get("field_name") and not f.get("is_hidden")]
+    names = list(dict.fromkeys([*(f["field_name"] for f in shown), column]))
+    check()
+    records, complete = adapter.all_records(app_token, link.table, link.view, names, MAX_SCANNED)
+    rows = [text for record in records
+            if _is_owner((values := record.get("fields") or {}).get(column), open_id)
+            and (text := row_text(values, shown))]
+    note = f"只有「{column}」是提问人本人的记录，别人的没有给你，不要推断"
+    if not rows:
+        note = f"没有找到「{column}」是提问人本人的记录"
+    if not complete:
+        note += "；表格太大，没有找完，可能不全"
+    if len(rows) > MAX_RECORDS:
+        note += f"；共 {len(rows)} 条，这里只有 {MAX_RECORDS} 条"
+    return rows[:MAX_RECORDS], note
+
+
 class DocumentReader:
     def __init__(self, connect: Callable[[], FeishuAdapter], audit: AuditLog):
         self._connect = connect
@@ -150,15 +182,18 @@ class DocumentReader:
 
     def read(
         self, documents: list[Document], group_id: str, actor: str,
-        check: Callable[[], None] = lambda: None,
+        check: Callable[[], None] = lambda: None, asker: str = "",
     ) -> list[Reading]:
-        """依次读取。check 在每一步读取前核对授权，抛错则停止。"""
+        """依次读取。check 在每一步读取前核对授权，抛错则停止。
+
+        asker 是提问人的 open_id，只给本人的行时用来筛选；不给则一行也没有。谁能问哪份由调用方判定。
+        """
         readings = []
         for document in documents:
             check()
             code = ""
             try:
-                reading = self._read(document, check)
+                reading = self._read(document, check, asker)
             except (FeishuError, OSError, ValueError) as exc:
                 check()  # 授权已收回的，停止而不是当作读取失败
                 reading = Reading(document, error=reason(exc))
@@ -166,17 +201,21 @@ class DocumentReader:
                 print(f"[document] 没有读到资料「{document.name}」：{exc}", file=sys.stderr)
             self._audit.append(
                 actor, "document.read", document.name,
-                f"group={group_id} " + (f"error={code}" if code else f"chars={len(reading.text)}"),
+                f"group={group_id} " + (f"error={code}" if code else f"chars={len(reading.text)}")
+                + (f" asker={asker or '-'}" if document.restricted else ""),
                 via="auto")
             readings.append(reading)
         return _fit(readings)
 
-    def _read(self, document: Document, check: Callable[[], None]) -> Reading:
+    def _read(self, document: Document, check: Callable[[], None], asker: str) -> Reading:
         adapter, link = self._connect(), document.link
         kind, token = resolve(adapter, link, check)
         if kind == DOCX:
             text = adapter.document_text(token).strip()
             return Reading(document, text, "" if text else "文档里没有文字")
+        if document.own_column:
+            rows, note = read_own_rows(adapter, token, document, asker, check)
+            return Reading(document, "\n".join(rows), note, total=len(rows))
         table = read_table(adapter, token, link, check)
         if table.rows:
             note = partial(table.total, len(table.rows)) if table.total > len(table.rows) else ""
@@ -202,7 +241,9 @@ def _fit(readings: list[Reading]) -> list[Reading]:
             text = reading.text[:limit]
             if reading.is_table:
                 text = text.rpartition("\n")[0]  # 半条记录会让缺的字段看上去是空的
-                note = partial(reading.total, len(text.splitlines()))
+                shown = partial(reading.total, len(text.splitlines()))
+                # 「只有本人的记录」这类说明要留着
+                note = f"{reading.note}；{shown}" if reading.document.own_column else shown
             else:
                 note = f"全文 {len(reading.text)} 字，这里只有开头 {len(text)} 字"
             reading = replace(reading, text=text, note=note)
@@ -213,7 +254,8 @@ def _fit(readings: list[Reading]) -> list[Reading]:
 
 def summarize(readings: list[Reading], unknown_links: int = 0) -> str:
     """给审批人看的一行说明，不含正文。"""
-    parts = ["、".join(f"「{r.document.name}」" + ("（只读到一部分或为空）" if r.note else "")
+    parts = ["、".join(f"「{r.document.name}」" + (
+        "（只有提问人本人的行）" if r.document.own_column else "（只读到一部分或为空）" if r.note else "")
                       for r in readings if not r.error)]
     if failed := "、".join(f"「{r.document.name}」" for r in readings if r.error):
         parts.append(f"没有读到：{failed}")

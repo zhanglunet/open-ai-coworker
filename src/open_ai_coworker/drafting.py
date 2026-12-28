@@ -25,7 +25,7 @@ from .inbox import Inbox
 from .memory import MemoryStore
 from .model import Completion, ModelClient, ModelError
 from .onboarding import Onboarding
-from .permissions import PermissionPolicy, authorize_learning, authorize_model_use
+from .permissions import PermissionPolicy, authorize_learning, authorize_model_use, may_ask
 from .practices import PracticeStore
 from .profile import CoworkerProfile
 from .requirements import RequirementStore
@@ -204,6 +204,7 @@ class Reply:
     documents: list[str] = field(default_factory=list)  # 发给模型的资料链接
     document_note: str = ""  # 给审批人看的说明；没有读资料时为空
     file_note: str = ""  # 同上，群文件和图片的
+    private: bool = False  # 用到了限定范围的资料，只能私聊发给提问人
 
 
 def format_time(timestamp: float) -> str:
@@ -236,8 +237,7 @@ def one_author_note(speaker: str, text: str) -> dict:
 def _memories(profile: CoworkerProfile, group_id: str, memory: MemoryStore) -> list[dict]:
     """可发给模型的记忆，新的优先，总长有上限。
 
-    普通群之间可以共享记忆，但来源群没有获准外发时，其记忆也不能
-    借别的群发出去。未标注来源群的记忆视为内部通用，可以外发，但不用于外部群。
+    只用本群的和未标注来源群的。来源群没有获准外发时，其记忆不能发出去。未标注来源群的记忆视为内部通用，可以外发，但不用于外部群。
     """
     entries = [
         entry for entry in memory.list_for_group(group_id, PermissionPolicy(profile))
@@ -363,6 +363,8 @@ def generate_reply(
     files: FileReader | None = None,
     files_from: list[str] | None = None,
     purpose: str = "",
+    asker: str = "",
+    asker_person: dict | None = None,
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
@@ -373,6 +375,8 @@ def generate_reply(
     learned(群 ID) 返回自动整理的团队情况，档案授权了自动了解团队才使用。
     documents 用来读档案登记给本群的资料，只在回答提问时使用，每次现读。
     files 用来读 files_from 这些消息里的文件和图片，档案授权了该群才读。
+    asker 是提问人的 open_id，asker_person 是其在名册里的记录，用来判定限定了谁能问的资料；
+    不给就当作不能问，和没有登记一样。用到这种资料的，返回的 private 为真，不能发在群里。
     purpose 只用于用量统计，不填则按 scheduled 记为定时任务或群里提问。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
@@ -413,13 +417,15 @@ def generate_reply(
     readings, unknown_links = [], 0
     if documents is not None and profile.documents and not scheduled:
         # 问的是某个文件时，没点名的资料不读：答不到点上，还多外发内容
-        wanted, unknown_links = choose(
-            for_group(profile.documents, group_id), question, only_named=bool(file_readings))
-        readings = documents.read(wanted, group_id, profile.name, check_profile)
+        allowed = [doc for doc in for_group(profile.documents, group_id)
+                   if not doc.restricted or asker and may_ask(profile, doc, asker_person)]
+        wanted, unknown_links = choose(allowed, question, only_named=bool(file_readings))
+        readings = documents.read(wanted, group_id, profile.name, check_profile, asker)
     sources = _document_material(readings, unknown_links)
     file_rule = _FILE_RULE if file_readings else _FILE_HINT if can_read_files else ""
     write_rule = ""
-    if not scheduled and for_group(profile.documents, group_id):
+    # 只登记了限定范围的资料时不提，免得别人知道有
+    if not scheduled and any(not doc.restricted for doc in for_group(profile.documents, group_id)):
         can_write = writable(profile.documents, group_id)
         write_rule = _WRITE_RULE.format(
             names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else _NO_WRITE_RULE
@@ -488,4 +494,5 @@ def generate_reply(
                  learned_count=len(facts), practice_note=note,
                  documents=[r.document.url for r in readings if not r.error],
                  document_note=summarize(readings, unknown_links),
-                 file_note=summarize_files(file_readings))
+                 file_note=summarize_files(file_readings),
+                 private=any(r.document.restricted for r in readings))

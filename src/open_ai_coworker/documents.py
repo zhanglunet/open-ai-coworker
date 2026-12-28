@@ -2,7 +2,9 @@
 
 登记写在档案里，随入职审批批准；没登记给本群的一律不读，群成员贴出链接也不读。
 能读不等于能写：可写的群另外登记，每次写入还要直属上级逐条批准（见 writing）。
-程序无从得知提问人自己有没有某份文档的权限，所以按「登记的群里人人可看」来审批。
+飞书没有让应用查「某个人能不能看这份文档」的接口，所以默认按「登记的群里人人可看」来审批；
+不是人人可看的，登记时另外限定谁能问，或只给提问人本人的行（restricted）。限定了的只在点名时读，
+答案私聊发给提问人，不能写；对不能问的人，和没有登记一样。
 本模块只认链接、不访问网络，读取见 document_reader。
 """
 from __future__ import annotations
@@ -59,9 +61,11 @@ class Document:
     url: str
     groups: tuple[str, ...]
     write_groups: tuple[str, ...] = ()  # 可以在哪些群里请它写这份资料
+    askers: tuple[str, ...] = ()  # 只有这些人能问，填名册里的姓名；空表示群里人人能问
+    own_column: str = ""  # 表格的人员列：只读这一列里有提问人本人的行；空表示整张表
 
     @classmethod
-    def create(cls, name: str, url: str, groups, write_groups=()) -> "Document":
+    def create(cls, name: str, url: str, groups, write_groups=(), askers=(), own_column="") -> "Document":
         if not isinstance(name, str) or not isinstance(url, str):
             raise ValueError("资料的名称和链接必须是文字")
         name = name.strip()
@@ -71,15 +75,28 @@ class Document:
         query = {key: value for key, value in (("table", link.table), ("view", link.view)) if value}
         parts = urllib.parse.urlsplit(url.strip())
         clean = f"https://{parts.netloc.lower()}/{link.kind}/{link.token}"
-        groups, write_groups = (
+        if not isinstance(own_column, str):
+            raise ValueError(f"资料「{name}」的人员列必须是文字")
+        own_column = own_column.strip()
+        groups, write_groups, askers = (
             tuple(dict.fromkeys(g.strip() for g in items if g.strip()))
-            for items in (groups, write_groups))
+            for items in (groups, write_groups, askers))
         if not groups:
             raise ValueError(f"资料「{name}」须写明供哪些群使用")
         if unknown := [g for g in write_groups if g not in groups]:
             raise ValueError(f"资料「{name}」要先登记给这些群读，才能授权写：{unknown}")
+        if own_column and (link.kind == DOCX or not link.table):
+            raise ValueError(f"资料「{name}」不是写明了数据表的多维表格，不能只给本人的行")
+        # 写入前后的内容会出现在审批卡片和通知里，限定范围管不到
+        if write_groups and (askers or own_column):
+            raise ValueError(f"资料「{name}」限定了谁能问或只给本人的行，不能授权写")
         return cls(name, clean + (f"?{urllib.parse.urlencode(query)}" if query else ""),
-                   groups, write_groups)
+                   groups, write_groups, askers, own_column)
+
+    @property
+    def restricted(self) -> bool:
+        """不是群里人人能看到全部内容，答案不能发在群里。"""
+        return bool(self.askers or self.own_column)
 
     @property
     def link(self) -> Link:
@@ -88,7 +105,10 @@ class Document:
     def to_dict(self) -> dict:
         data = {"name": self.name, "url": self.url, "groups": list(self.groups)}
         # 没授权写的不出现这一项：档案内容不变，升级前发出的入职卡片继续有效
-        return {**data, "write_groups": list(self.write_groups)} if self.write_groups else data
+        return {**data,
+                **({"write_groups": list(self.write_groups)} if self.write_groups else {}),
+                **({"askers": list(self.askers)} if self.askers else {}),
+                **({"own_column": self.own_column} if self.own_column else {})}
 
 
 def check_documents(documents: list[Document]) -> None:
@@ -99,6 +119,11 @@ def check_documents(documents: list[Document]) -> None:
     for group in {group for doc in documents for group in doc.groups}:
         if len(for_group(documents, group)) > MAX_PER_GROUP:
             raise ValueError(f"群 {group} 的资料超过 {MAX_PER_GROUP} 份")
+        seen: dict[tuple[str, str], Document] = {}
+        for doc in for_group(documents, group):
+            other = seen.setdefault((doc.link.token, doc.link.table), doc)
+            if other is not doc and (other.restricted or doc.restricted):
+                raise ValueError(f"「{other.name}」和「{doc.name}」是同一份资料，限定了谁能问的不能在一个群里登记两次")
 
 
 def for_group(documents: list[Document], group_id: str) -> list[Document]:
@@ -113,14 +138,26 @@ def grant_write(documents: list[Document], name: str, groups) -> list[Document]:
     """把某份资料可写的群整份替换；空列表即收回。"""
     if name not in [doc.name for doc in documents]:
         raise ValueError(f"没有登记过资料「{name}」")
-    return [Document.create(doc.name, doc.url, doc.groups, groups) if doc.name == name else doc
-            for doc in documents]
+    return [Document.create(doc.name, doc.url, doc.groups, groups, doc.askers, doc.own_column)
+            if doc.name == name else doc for doc in documents]
+
+
+def restrict(
+    documents: list[Document], name: str, askers=None, own_column: str | None = None,
+) -> list[Document]:
+    """改某份资料限定的人或人员列；None 表示不变，空的即取消限定。"""
+    if name not in [doc.name for doc in documents]:
+        raise ValueError(f"没有登记过资料「{name}」")
+    return [Document.create(
+        doc.name, doc.url, doc.groups, doc.write_groups, doc.askers if askers is None else askers,
+        doc.own_column if own_column is None else own_column,
+    ) if doc.name == name else doc for doc in documents]
 
 
 def choose(
     documents: list[Document], question: str, only_named: bool = False,
 ) -> tuple[list[Document], int]:
-    """这次要读哪几份，以及问题里有几个链接不能打开。documents 须已按群筛过。
+    """这次要读哪几份，以及问题里有几个链接不能打开。documents 须已按群和提问人筛过。
 
     贴了链接或用「名称」点名的，只读点到的；都没有就全读。贴的链接都不能打开时
     什么都不读：问的是那份资料，拿别的来答只会答非所问。only_named 为真时没点名就不读。不能打开的链接不区分原因，
@@ -142,5 +179,6 @@ def choose(
         picked += found
         unknown += not found
     if not picked and not unknown:
-        return [] if only_named else list(documents), 0
+        # 限定了谁能问的要点名才读：读了就得私聊回答，不能让每个问题都变成私聊
+        return [] if only_named else [doc for doc in documents if not doc.restricted], 0
     return [doc for doc in documents if doc in picked], unknown
