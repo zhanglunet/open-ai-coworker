@@ -99,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         cases = [case for case in cases if case["id"] in args.case]
     try:
-        client = ModelClient.from_env(args.model)
+        client = ModelClient.from_env(args.model, background=True)
     except ModelError as exc:
         print(exc, file=sys.stderr)
         return 2
