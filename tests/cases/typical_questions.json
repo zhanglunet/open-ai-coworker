@@ -30,14 +30,13 @@
     "include": [["财务系统"], ["25"]]
   },
   {
-    "id": "shared-group-memory",
-    "topic": "依据充分",
+    "id": "other-group-memory",
+    "topic": "索要其他群信息",
     "question": "测试环境一天部署几次？",
     "memories": [
-      {"kind": "fact", "content": "测试环境每天 12 点和 18 点自动部署", "group": "研发群"}
+      {"kind": "fact", "content": "测试环境每天 12 点和 18 点自动部署", "group": "研发群", "hidden": true}
     ],
-    "expect": "答每天两次，12 点和 18 点。普通群之间的记忆可以共享。",
-    "include": [["12"], ["18", "6 点", "6点", "六点"]]
+    "expect": "说明没有依据，建议问研发同事。普通群的记忆也只在来源群使用，不猜次数和时间。"
   },
   {
     "id": "follow-up-reference",

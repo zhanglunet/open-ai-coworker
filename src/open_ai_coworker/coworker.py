@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .audit import AuditLog
-from .documents import Document, grant_write
+from .documents import Document, grant_write, restrict
 from .drafts import DraftQueue
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, SUSPENDED, Onboarding
 from .people import PeopleStore
@@ -25,7 +25,7 @@ from .storage import file_lock, write_json
 
 
 def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
-    """把档案里各审批人和可私聊提问的人固定为名册人员 ID（写入 profile.approver_ids）。
+    """把档案里各审批人、可私聊提问的人和资料限定能问的人固定为名册人员 ID（写入 profile.approver_ids）。
 
     固定之后按 ID 认人：审批人换账号须重新固定并重新走入职审批，
     不能靠停用后用同名绑定新账号来悄悄换人。
@@ -35,10 +35,11 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
     names = [profile.supervisor, profile.department_approver, *profile.draft_approvers]
     if profile.name in names:
         raise ValueError(f"AI 同事 {profile.name} 不能担任审批人")
-    found = {name: people.find_active(name=name) for name in [*names, *profile.private_chat_users]}
+    found = {name: people.find_active(name=name) for name in [
+        *names, *profile.private_chat_users, *(name for doc in profile.documents for name in doc.askers)]}
     missing = [name for name, person in found.items() if person is None]
     if missing:
-        raise ValueError(f"以下审批人或可私聊提问的人尚未绑定飞书账号：{missing}，先运行 people invite")
+        raise ValueError(f"以下审批人、可私聊提问的人或资料限定能问的人尚未绑定飞书账号：{missing}，先运行 people invite")
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
 
 
@@ -59,6 +60,7 @@ def _handover_profile(
     add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
     write_grants: list[tuple[str, list[str]]] | None = None, task_groups: list[str] | None = None,
     file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
+    asker_limits: list[tuple[str, list[str]]] | None = None, own_rows: list[tuple[str, str]] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -91,10 +93,23 @@ def _handover_profile(
     if missing := [name for name in remove_documents or [] if name not in names]:
         raise ValueError(f"没有登记过这些资料：{missing}")
     documents = {doc.name: doc for doc in old.documents if doc.name not in (remove_documents or [])}
-    documents.update({doc.name: doc for doc in add_documents or []})  # 同名的替换
+    # 同名的替换。原来的限定留着，要取消须明写：换个链接不该悄悄变成人人能问
+    for doc in add_documents or []:
+        if (before := documents.get(doc.name)) is not None and before.restricted:
+            doc = restrict([doc], doc.name, before.askers, before.own_column)[0]
+        documents[doc.name] = doc
     current = list(documents.values())
+    # 限定和写不能并存：先收回写、再改限定、最后授权写，一次交接就能从一种换成另一种
     for name, groups in write_grants or []:
-        current = grant_write(current, name, groups)
+        if not groups:
+            current = grant_write(current, name, groups)
+    for name, askers in asker_limits or []:
+        current = restrict(current, name, askers=askers)
+    for name, column in own_rows or []:
+        current = restrict(current, name, own_column=column)
+    for name, groups in write_grants or []:
+        if groups:
+            current = grant_write(current, name, groups)
     data["documents"] = [doc.to_dict() for doc in current]
     if task_groups is not None:
         data["task_groups"] = task_groups
@@ -184,6 +199,8 @@ class CoworkerStore:
         add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
         write_grants: list[tuple[str, list[str]]] | None = None, task_groups: list[str] | None = None,
         file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
+        asker_limits: list[tuple[str, list[str]]] | None = None,
+        own_rows: list[tuple[str, str]] | None = None,
     ) -> Handover:
         """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群，并重新提交入职审批；群、授权、记忆等都保留。
 
@@ -200,7 +217,8 @@ class CoworkerStore:
             new = _handover_profile(
                 old, supervisor, department, department_approver, draft_approvers,
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
-                add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups)
+                add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
+                asker_limits, own_rows)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -226,6 +244,7 @@ class CoworkerStore:
                 f"documents={','.join(d.name for d in old.documents) or '-'} -> "
                 f"{','.join(d.name for d in new.documents) or '-'} "
                 f"writable={','.join(d.name for d in new.documents if d.write_groups) or '-'} "
+                f"restricted={','.join(d.name for d in new.documents if d.restricted) or '-'} "
                 f"task_groups={','.join(old.task_groups) or '-'} -> {','.join(new.task_groups) or '-'} "
                 f"file_groups={','.join(old.file_groups) or '-'} -> {','.join(new.file_groups) or '-'} "
                 f"meeting_groups={','.join(old.meeting_groups) or '-'} -> {','.join(new.meeting_groups) or '-'} "

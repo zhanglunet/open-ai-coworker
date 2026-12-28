@@ -1,6 +1,6 @@
 """权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
 
-默认策略：不在白名单的群不可读；敏感群的记忆不跨群使用；
+默认策略：不在白名单的群不可读；群里的记忆只在来源群使用；
 外部群只使用该群自己的记忆，连未标注来源群的通用记忆也不用；
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
 被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批；
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .documents import for_group, writable
+from .documents import Document, for_group, writable
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
 
@@ -52,7 +52,17 @@ class PermissionPolicy:
     def can_use_memory_across_groups(
         self, source_group: str | None, target_group: str
     ) -> Decision:
-        """source_group 沉淀的记忆能否在 target_group 使用；None 表示未标注来源群。"""
+        """source_group 沉淀的记忆能否在 target_group 使用；None 表示未标注来源群。
+
+        提问人不一定在来源群里，所以记忆不出来源群；要各群都能用的，录入时不标来源群。
+        """
+        decision = self.can_share_across_groups(source_group, target_group)
+        if decision.allowed and source_group not in (None, target_group):
+            return Decision(False, f"群 {source_group} 的记忆只在该群使用")
+        return decision
+
+    def can_share_across_groups(self, source_group: str | None, target_group: str) -> Decision:
+        """普通内部群之间能否共用。上级批准过的做法按这条，记忆更严，见上。"""
         if source_group == target_group:
             return Decision(True, "同群使用")
         if self.is_external_group(target_group):
@@ -66,7 +76,7 @@ class PermissionPolicy:
             return Decision(False, f"敏感群 {source_group} 的记忆不跨群使用")
         if self.is_sensitive_group(target_group):
             return Decision(False, f"不向敏感群 {target_group} 注入其他群的记忆")
-        return Decision(True, "普通群之间可共享团队记忆")
+        return Decision(True, "普通群之间可以共用")
 
     def check_write(self, action: str, scope: str | None = None) -> Decision:
         """写操作判定。scope 给定时先查能力范围；默认需要人工审批。"""
@@ -104,11 +114,31 @@ def check_external_mark(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "外部群标记一致")
 
 
+def may_ask(profile: CoworkerProfile, document: Document, person: dict | None) -> bool:
+    """此人能不能问这份资料。person 是名册里已生效的人员，查不到则为 None。"""
+    if not document.askers:
+        return True
+    if person is None or person["name"] not in document.askers:
+        return False
+    # 启用飞书认证时固定了人员 ID，换过绑定的要重新走入职审批
+    return not profile.approver_ids or profile.approver_ids.get(person["name"]) == person["id"]
+
+
 def check_draft_documents(profile: CoworkerProfile, draft: dict) -> Decision:
-    """起草时读过的资料，现在仍须登记给该群；撤回后，用到它的草稿不能再批准或发送。"""
-    allowed = {doc.url for doc in for_group(profile.documents, draft["group_id"])}
-    if not set(draft.get("documents", ())) <= allowed:
-        return Decision(False, "起草时用到的资料已不再供该群使用，请重新起草")
+    """起草时读过的资料，现在仍须登记给该群、提问人仍须能问；否则用到它的草稿不能再批准或发送。"""
+    current = {doc.url: doc for doc in for_group(profile.documents, draft["group_id"])}
+    for url in draft.get("documents", ()):
+        if url not in current:
+            return Decision(False, "起草时用到的资料已不再供该群使用，请重新起草")
+        if not current[url].restricted:
+            continue
+        if not draft.get("answer_to"):
+            return Decision(False, "起草时用到的资料现在限定了谁能问，不能发在群里，请重新提问")
+        if not may_ask(profile, current[url], draft.get("answer_person")):
+            return Decision(False, "提问人现在不能问起草时用到的资料")
+        column = current[url].own_column
+        if column and draft.get("own_columns", {}).get(url) != column:
+            return Decision(False, "起草之后才限定只给本人的行，或换了人员列，请重新提问")
     return Decision(True, "资料授权有效")
 
 

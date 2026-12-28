@@ -359,7 +359,8 @@ class MemoryIsolationTest(TempDirCase):
         self.store.add("fact", "通用", "公告")
         self.store.add("fact", "普通群", "公告", source_group="g1")
         self.store.add("fact", "机密", "公告", source_group="g-secret")
-        self.assertEqual(self.usable("g2"), {"通用", "普通群"})
+        self.assertEqual(self.usable("g1"), {"通用", "普通群"})
+        self.assertEqual(self.usable("g2"), {"通用"})
         self.assertEqual(self.usable("g-secret"), {"通用", "机密"})
 
     def test_group_removed_from_allowlist_stays_isolated(self):
