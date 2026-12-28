@@ -27,7 +27,7 @@
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - `Link`, `Document`, `parse_link(url)`, `check_documents(documents)`, `for_group(documents, group_id)`, `writable(documents, group_id)`, `grant_write(documents, name, groups)`, `choose(documents, question, only_named)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -55,7 +55,7 @@
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - `InvalidTransition`, `Onboarding`
 - `src/open_ai_coworker/patrol.py` — 群内巡检：找出没人回答的问题和到期未办的承诺，拼成一条提醒（方案见 docs/MODEL-DESIGN.md）。
-  - `Finding`, `PatrolResult`, `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, scheduled)`, `reminder(findings, now)`
+  - `Finding`, `PatrolResult`, `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, job)`, `reminder(findings, now)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
@@ -77,13 +77,13 @@
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - `make_private_dir(path)`, `private_opener(path, flags)`, `tighten(directory, names)`, `file_lock(path, suffix)`, `write_json(path, data)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
+  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
 - `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
   - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
   - `TodoStore`, `parse_create(text)`, `parse_command(text)`, `parse_due(text)`, `due_day(due)`, `is_past(due, now)`, `due_text(due)`, `to_feishu_due(due)`, `from_feishu_due(due)`, `reminder_times(due)`, `due_reminder(todo, now)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
-  - `QuotaExceeded`, `RateLimited`, `UsageLog`
+  - `QuotaExceeded`, `RateLimited`, `Limit`, `Alert`, `Price`, `Call`, `_Running`, `UsageLog`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
   - `Writing`, `parse_plan(text, ids, is_table)`, `refusal(name)`, `outcome_text(change)`
 
@@ -138,6 +138,7 @@
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
+- `tests/test_usage.py`：`LimitTest`, `RecordTest`, `UsageCommandTest`
 - `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
 
 开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。

@@ -28,14 +28,19 @@
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
   - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
   - 类 `RateLimited`
-  - 类 `UsageLog`：`from_env(cls, path, env)`, `start(self, group_id, host, model, scheduled, learning)`, `end(self, call_id, result, seconds, input_tokens, output_tokens)`, `today(self)`, `pending_alert(self)`, `mark_alerted(self, level)`
+  - 类 `Limit`：`describe(self, used)`, `exceeded(self)`
+  - 类 `Alert`
+  - 类 `Price`
+  - 类 `Call`：`tokens(self)`
+  - 类 `_Running`：`done(self, completion)`
+  - 类 `UsageLog`：`from_env(cls, path, env)`, `limits(self)`, `period_start(self, period)`, `calls(self, since)`, `start(self, group_id, host, model, purpose, job)`, `end(self, call_id, result, seconds, input_tokens, output_tokens, job)`, `call(self, group_id, client, purpose, job)`, `has_room(self, group_id, purpose, share)`, `used(self)`, `summarize(self, calls)`, `today(self)`, `pending_alerts(self)`, `mark_alerted(self, alert)`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
   - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
@@ -56,7 +61,7 @@
 - `src/open_ai_coworker/patrol.py` — 群内巡检：找出没人回答的问题和到期未办的承诺，拼成一条提醒（方案见 docs/MODEL-DESIGN.md）。
   - 类 `Finding`
   - 类 `PatrolResult`
-  - 函数 `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, scheduled)`
+  - 函数 `run_patrol(load_onboarding, group_id, client, inbox, usage, answered, reminded, now, job)`
   - 函数 `reminder(findings, now)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
   - 类 `BadOutput`
@@ -137,7 +142,7 @@
   - 函数 `read_object(text)`
   - 函数 `parse_plan(text, count)`
   - 函数 `group_messages(inbox, job, members, bot_id, what)`
-  - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material)`
+  - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`
   - 函数 `surely_not_created(exc)`
   - 函数 `todo_line(todo)`
   - 函数 `reminder_text(todo, key)`

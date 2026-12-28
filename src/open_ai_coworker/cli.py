@@ -17,7 +17,7 @@ import os
 import sys
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -107,7 +107,7 @@ from .todos import OPEN as TODO_OPEN
 from .todos import PENDING as TODO_PENDING
 from .todos import STATUS_NAMES, TodoStore, parse_create
 from .todos import parse_command as parse_todo_command
-from .usage import UsageLog
+from .usage import DAY, MONTH, PRICES_ENV, PURPOSE_NAMES, SCHEDULE, TRY, Call, UsageLog
 from .writing import Writing, refusal
 
 DEFAULT_DATA_DIR = "./.coworker"
@@ -767,14 +767,10 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
     try:
         usage = UsageLog.from_env(store.dir / "usage.jsonl")
         if args.model_action == "usage":
-            today = usage.today()
-            print(f"今天调用 {today['calls']}/{usage.daily_limit} 次，成功 {today['succeeded']} 次；"
-                  f"输入 {today['input_tokens']}、输出 {today['output_tokens']} token"
-                  + (f"（另有 {today['unknown_tokens']} 次未返回完整 token 数）"
-                     if today["unknown_tokens"] else ""))
-            print(f"其中定时任务 {today['scheduled']} 次、自动了解团队 {today['learning']} 次；" + (
-                f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
-                if usage.alert_percent else "用量提醒已关闭"))
+            if args.by:
+                _print_usage_by(store, usage, args.by, args.days, args.group, args.n)
+                return 0
+            _print_usage(usage)
             print("自动起草（含定时任务）累计 " + _draft_counts(
                 [d for d in store.drafts.list()
                  if (d.get("reply_to") or d.get("run_id")) and not d.get("todo")], "条："))
@@ -793,6 +789,71 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
         return 1
 
 
+def _usage_line(total: dict) -> str:
+    """「3 次（失败 1）；输入 900、输出 120 token；约 0.0021 元」。"""
+    failed = total["calls"] - total["succeeded"]
+    line = (f"{total['calls']} 次" + (f"（失败或未完成 {failed}）" if failed else "")
+            + f"；输入 {total['input_tokens']}、输出 {total['output_tokens']} token"
+            + (f"（另有 {total['unknown_tokens']} 次未返回完整 token 数）" if total["unknown_tokens"] else ""))
+    if total["cost"] is not None:
+        cost = total["cost"]
+        line += f"；约 {cost:.4f} 元" if cost < 1 else f"；约 {cost:.2f} 元"
+        if total["uncosted"]:
+            line += f"（{total['uncosted']} 次没有单价或 token 数，未折算）"
+    return line
+
+
+def _print_usage(usage: UsageLog) -> None:
+    for name, period in (("今天", DAY), ("本月", MONTH)):
+        total = usage.summarize(usage.calls(usage.period_start(period)))
+        print(f"{name}调用 {_usage_line(total)}")
+        if total["calls"]:
+            print("  其中" + "、".join(
+                f"{PURPOSE_NAMES.get(purpose, purpose)} {count} 次"
+                for purpose, count in total["purposes"].most_common()))
+    print("上限：")
+    for limit, used in usage.used():
+        print(f"  {f'群 {limit.group} ' if limit.group else ''}{limit.describe(used)}")
+    print(f"  每个群每分钟最多 {usage.minute_limit} 次")
+    print(f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
+          if usage.alert_percent else "用量提醒已关闭")
+    if not usage.prices:
+        print(f"没有填模型单价（{PRICES_ENV}），只显示 token")
+
+
+def _print_usage_by(
+    store: Store, usage: UsageLog, by: str, days: int, group: str | None, most: int,
+) -> None:
+    """最近几天的用量，按天、群、用途、模型或任务分组。除按天外，用 token 多的在前。"""
+    since = datetime.fromtimestamp(usage.period_start(DAY)) - timedelta(days=days - 1)
+    calls = [c for c in usage.calls(since.timestamp()) if group in (None, c.group)]
+    print(f"{since:%Y-%m-%d} 至今{f'，群 {group}' if group else ''}：{_usage_line(usage.summarize(calls))}")
+    key: Callable[[Call], str] = {
+        "day": lambda c: f"{datetime.fromtimestamp(c.time):%Y-%m-%d}",
+        "group": lambda c: c.group,
+        "purpose": lambda c: PURPOSE_NAMES.get(c.purpose, c.purpose),
+        "model": lambda c: c.model,
+        "job": lambda c: c.job or c.id,  # 命令行试用、自动了解团队没有任务，每次调用单独算
+    }[by]
+    groups: dict[str, list[Call]] = {}
+    for call in calls:
+        groups.setdefault(key(call), []).append(call)
+    if by == "day":
+        rows = sorted(groups.items(), reverse=True)
+    else:
+        rows = sorted(groups.items(), key=lambda row: sum(c.tokens for c in row[1]), reverse=True)
+    for name, items in rows[:most]:
+        first = items[0]
+        if by == "job":
+            draft = store.drafts.find_reply(first.job) if first.job else None
+            name = (f"{datetime.fromtimestamp(first.time):%m-%d %H:%M} "
+                    f"{PURPOSE_NAMES.get(first.purpose, first.purpose)} group={first.group} "
+                    f"job={first.job or '-'} draft={draft['id'] if draft else '-'}")
+        print(f"  {name}：{_usage_line(usage.summarize(items))}")
+    if len(rows) > most:
+        print(f"  （另有 {len(rows) - most} 项没有列出，用 -n 调整）")
+
+
 def _try_model(
     store: Store, group: str, content: str, actor: str, usage: UsageLog, scheduled: bool = False,
 ) -> int:
@@ -807,6 +868,7 @@ def _try_model(
             store.load_onboarding, group, content, client,
             Inbox(store.dir / "inbox.jsonl"), store.memory, usage, asked_at=asked_at,
             scheduled=scheduled, requirements=store.requirements, practices=store.practices,
+            purpose=SCHEDULE if scheduled else TRY,
             learned=store.learned.for_model,
             documents=DocumentReader(FeishuAdapter.from_env, store.audit),
         )
@@ -989,7 +1051,7 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
         elif action == "try":
             task = store.schedules.get(args.schedule_id)
             if task.get("patrol"):
-                return _try_patrol(store, task["group_id"], args.actor, scheduled=True)
+                return _try_patrol(store, task["group_id"], args.actor)
             return _try_model(store, task["group_id"], task["prompt"], args.actor,
                               UsageLog.from_env(store.dir / "usage.jsonl"), scheduled=True)
         elif action == "remove":
@@ -1005,21 +1067,21 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
 
 
 def _patrol(store: Store, client: ModelClient, inbox: Inbox, usage: UsageLog,
-            group_id: str, now: float, scheduled: bool) -> PatrolResult:
+            group_id: str, now: float, job: str = "") -> PatrolResult:
     """巡检一次。AI 同事回复过的、以前起草过提醒的（不论批没批准）都不再提。"""
     drafts = store.drafts.list()
     return run_patrol(
         store.coworker.load, group_id, client, inbox, usage,
         answered={d["reply_to"] for d in drafts if d["status"] == DRAFT_SENT and d.get("reply_to")},
         reminded={message_id for d in drafts for message_id in d.get("about", [])},
-        now=now, scheduled=scheduled)
+        now=now, job=job)
 
 
 def cmd_patrol(store: Store, args: argparse.Namespace) -> int:
     return _try_patrol(store, args.group, args.actor)
 
 
-def _try_patrol(store: Store, group_id: str, actor: str, scheduled: bool = False) -> int:
+def _try_patrol(store: Store, group_id: str, actor: str) -> int:
     """巡检一次并打印结果，不建草稿、不发消息。"""
     now, detail = time.time(), "result=error"
     try:
@@ -1030,7 +1092,7 @@ def _try_patrol(store: Store, group_id: str, actor: str, scheduled: bool = False
         try:
             result = _patrol(
                 store, client, Inbox(store.dir / "inbox.jsonl"),
-                UsageLog.from_env(store.dir / "usage.jsonl"), group_id, now, scheduled)
+                UsageLog.from_env(store.dir / "usage.jsonl"), group_id, now)
             detail = f"result=ok messages={result.message_count} findings={len(result.findings)}"
         finally:
             store.audit.append(actor, "patrol.try", group_id,
@@ -1284,7 +1346,7 @@ def _auto_drafter(
             raise ValueError("档案未授权使用模型")
         now = time.time()
         findings = _patrol(store, ModelClient.from_env(current.model_name), inbox, usage,
-                           job["group_id"], now, True).findings
+                           job["group_id"], now, job["message_id"]).findings
         return (reminder(findings, now) if findings else "",
                 [finding.message_id for finding in findings])
 
@@ -1317,7 +1379,7 @@ def _auto_drafter(
         send, private, writing,
         lambda proposal_id: any(
             store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO, KIND_MEETING)),
-        tasking, booking,
+        tasking, booking, lambda group_id: store.learned.groups().get(group_id, {}).get("name") or group_id,
     )
 
 
@@ -1893,6 +1955,12 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive(text: str) -> int:
+    if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 3660):
+        raise argparse.ArgumentTypeError("须是 1 到 3660 的整数")
+    return int(text)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="open-ai-coworker", description="开源 AI 同事")
     parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR, help="数据目录（默认 ./.coworker）")
@@ -2086,7 +2154,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_try.add_argument("--group", required=True)
     p_try.add_argument("--content", required=True, help="要回复的问题")
     p_try.add_argument("--actor", default="admin", help="操作人（记审计）")
-    model_sub.add_parser("usage", help="今天的调用次数与 token")
+    p_usage = model_sub.add_parser("usage", help="今天和本月的用量、上限；加 --by 看明细")
+    p_usage.add_argument("--by", choices=["day", "group", "purpose", "model", "job"], default=None,
+                         help="按天、群、用途、模型或单个任务分组")
+    p_usage.add_argument("--days", type=_positive, default=7, help="最近几天（含今天），默认 7；配合 --by")
+    p_usage.add_argument("--group", default=None, help="只看一个群；配合 --by")
+    p_usage.add_argument("-n", type=_positive, default=20, help="最多列几项，默认 20；配合 --by")
     p_jobs = model_sub.add_parser("jobs", help="最近的自动起草任务及失败、跳过原因")
     p_jobs.add_argument("-n", type=int, default=20)
     p_model.set_defaults(func=cmd_model)

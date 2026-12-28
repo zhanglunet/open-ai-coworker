@@ -27,7 +27,7 @@ from .private_chat import PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .tasking import Tasking
-from .usage import ALERT_FULL, RateLimited, UsageLog
+from .usage import ALERT_FULL, CALLS, DAY, RateLimited, UsageLog
 from .writing import Writing
 
 QUEUED = "queued"
@@ -228,7 +228,7 @@ class AutoDrafter:
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的；submitted(提议 ID)
-    表示卡片已经发过。
+    表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     """
 
     def __init__(
@@ -252,6 +252,7 @@ class AutoDrafter:
         submitted: Callable[[str], bool] = lambda proposal_id: False,
         tasking: Tasking | None = None,
         booking: Booking | None = None,
+        group_name: Callable[[str], str] = str,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -272,6 +273,7 @@ class AutoDrafter:
         self._tasking = tasking
         self._booking = booking
         self._submitted = submitted
+        self._group_name = group_name
         self._collect_error = ""
         self._failures = 0
         self.busy = threading.Lock()  # 处理任务期间占用，见 learning
@@ -504,15 +506,21 @@ class AutoDrafter:
             self._private.report_failure(job, error)
 
     def _check_usage(self) -> None:
-        """每日用量到预警线、到上限时各通知一次；没送达则下个任务后再试。"""
-        if self._usage is None or (pending := self._usage.pending_alert()) is None:
+        """每个限额到预警线、到上限时各通知一次；没送达则下个任务后再试。"""
+        if self._usage is None:
             return
-        level, calls = pending
-        limit = self._usage.daily_limit
-        text = f"今天的模型调用已用 {calls}/{limit} 次（{calls * 100 // limit}%，含定时任务）。" + (
-            "已到上限，今天不再自动起草，群里不会有任何提示；零点后恢复。"
-            if level == ALERT_FULL else "到上限后，今天就不再自动起草，群里不会有任何提示。"
-        ) + "要调整上限，请联系管理员。"
-        if self._alert(text):
-            self._usage.mark_alerted(level)
-            self.audit.append("auto-draft", "usage.alert", level, f"calls={calls}/{limit}", via="auto")
+        for alert in self._usage.pending_alerts():
+            limit = alert.limit
+            where = f"群「{self._group_name(limit.group)}」" if limit.group else ""
+            text = where + limit.describe(alert.used) + (
+                "，含定时任务。" if (limit.unit, limit.group) == (CALLS, "") else "。") + (
+                f"已到上限，{where}{'今天' if limit.period == DAY else '本月'}不再调用模型，提问人会收到固定说明；"
+                f"{'零点后' if limit.period == DAY else '下月 1 日'}恢复。"
+                if alert.level == ALERT_FULL else "到上限后就不再调用模型，提问人会收到固定说明。"
+            ) + "要调整上限，请联系管理员。"
+            if self._alert(text):
+                self._usage.mark_alerted(alert)
+                self.audit.append(
+                    "auto-draft", "usage.alert", alert.level,
+                    f"{limit.period} {limit.unit}={alert.used}/{limit.value} group={limit.group or '-'}",
+                    via="auto")

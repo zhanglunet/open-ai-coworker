@@ -45,7 +45,7 @@ from .todos import (
     parse_due,
     to_feishu_due,
 )
-from .usage import UsageLog
+from .usage import TODO, UsageLog
 
 MAX_TITLE_CHARS = 100
 MAX_SOURCES = 3
@@ -188,9 +188,9 @@ def group_messages(
 
 def ask_model(
     coworker: CoworkerStore, onboarding: Onboarding, group_id: str, client: ModelClient, usage: UsageLog,
-    instructions: str, material: dict,
+    instructions: str, material: dict, purpose: str, job: str,
 ) -> str:
-    """把材料发给模型，返回它的输出。没有授权外发，或档案刚变过，都抛 ValueError。"""
+    """把材料发给模型，返回它的输出。purpose 和 job 只用于用量统计。没有授权外发，或档案刚变过，都抛 ValueError。"""
     decision = authorize_model_use(onboarding, group_id, client.host, client.model)
     if not decision.allowed:
         raise ValueError(decision.reason)
@@ -200,18 +200,11 @@ def ask_model(
         if (current.status, current.profile) != (onboarding.status, onboarding.profile):
             raise ValueError("档案或在职状态已变化，已停止")
 
-    call_id, started = usage.start(group_id, client.host, client.model, False), time.monotonic()
-    try:
-        completion = client.complete([
+    with usage.call(group_id, client, purpose, job) as call:
+        return call.done(client.complete([
             {"role": "system", "content": instructions},
             {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-        ], before_send=check)
-    except Exception:
-        usage.end(call_id, "error", time.monotonic() - started)
-        raise
-    usage.end(call_id, "ok", time.monotonic() - started,
-              completion.input_tokens, completion.output_tokens)
-    return completion.text
+        ], before_send=check)).text
 
 
 def surely_not_created(exc: Exception) -> bool:
@@ -313,7 +306,7 @@ class Tasking:
             self._coworker, onboarding, group_id, client, self._usage(),
             _INSTRUCTIONS.format(
                 name=profile.name, department=profile.department, speakers=SPEAKER_RULE,
-                sources=MAX_SOURCES, asked_at=format_time(job["asked_at"])), material)
+                sources=MAX_SOURCES, asked_at=format_time(job["asked_at"])), material, TODO, job["message_id"])
         content = self._content(job, parse_plan(answer, len(messages)), messages, members, profile.name)
         with self._coworker.locked():  # 整理期间可能被停用或收回授权
             self._authorize(group_id)

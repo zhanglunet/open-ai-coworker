@@ -33,7 +33,11 @@ python3 -m open_ai_coworker model usage
 | `COWORKER_MODEL_OPTIONS` | 附加参数，JSON 对象，如 `{"max_tokens": 800}` |
 | `COWORKER_MODEL_DAILY_LIMIT` | 每天调用上限，默认 200 |
 | `COWORKER_MODEL_GROUP_MINUTE_LIMIT` | 每群每分钟上限，默认 5 |
-| `COWORKER_MODEL_ALERT_PERCENT` | 当天用到上限的百分之几时提醒直属上级，默认 80，填 0 不提醒 |
+| `COWORKER_MODEL_DAILY_TOKEN_LIMIT` | 每天 token 上限（输入加输出），默认不限 |
+| `COWORKER_MODEL_MONTHLY_TOKEN_LIMIT` | 每个自然月 token 上限，默认不限 |
+| `COWORKER_MODEL_GROUP_LIMITS` | 单个群的上限，JSON 对象，见「[费用与限额](#费用与限额)」 |
+| `COWORKER_MODEL_PRICES` | 模型单价，JSON 对象，填了才折算金额，见「[费用与限额](#费用与限额)」 |
+| `COWORKER_MODEL_ALERT_PERCENT` | 用到上限的百分之几时提醒直属上级，默认 80，填 0 不提醒 |
 | `TZ` | 系统标准变量，如 `Asia/Shanghai`；服务器时区与团队所在地不一致时设置 |
 
 「今天」是哪天取决于时区。很多服务器和容器默认是 UTC，北京时间早上 8 点前
@@ -156,7 +160,7 @@ python3 -m open_ai_coworker learned forget <条目ID>     # 删除一条，不�
   **发言人和被 @ 的人的姓名**，以及已整理的内容。不发群 ID 和 `open_id`。
 - **存什么**：`learned.json` 只存整理出的内容，以及依据的消息编号、时间和发言人，
   不存这样读来的群消息原文。每群最多 60 条在用。
-- **用量**：计入每日上限，但最多用掉四分之一，每分钟至多一次，留出名额回答提问。
+- **用量**：计入各项上限，但最多用掉每项的四分之一，每分钟至多一次，留出名额回答提问。
 - **读取失败**会重试，连续 3 次后私聊告诉直属上级。
 
 没有人先看过，所以靠下面几条防误学：
@@ -578,13 +582,13 @@ python3 scripts/try_practices.py --model <模型名> --output 报告.md
 
 ## 用量预警
 
-服务以 `--auto-draft` 或 `--schedule` 运行时，当天的模型调用次数到每日上限的
-80%、以及到达上限时，各私聊提醒直属上级一次（同一天不重复，重启也一样；改了
-上限会重新算）。定时任务和 `model try` 都计入同一个上限。
+服务以 `--auto-draft` 或 `--schedule` 运行时，每个上限（每日次数、每日和每月 token、
+单个群的上限）用到 80%、以及到达时，各私聊提醒直属上级一次（同一天或同一个月不重复，
+重启也一样；改了上限会重新算）。定时任务和 `model try` 都计入。
 
 - 在每次起草任务结束后检查。没送达的，下一个任务结束后再试。
 - 每群每分钟的限额一分钟后自动恢复，不提醒。
-- 只按调用次数，不按 token 或金额。
+- 不按金额提醒。
 
 ## 一句话结论
 
@@ -752,13 +756,50 @@ python3 scripts/try_practices.py --model <模型名> --output 报告.md
 
 ## 费用与限额
 
-- 每天最多 200 次调用、每群每分钟最多 5 次，均可配置；达到上限就跳过
-  并写日志，不排队等第二天。快到和到达每日上限时提醒直属上级（见「用量预警」）。按服务器本地时区的自然日计算；失败的调用也
+- 每天最多 200 次调用、每群每分钟最多 5 次，均可配置；另可按 token 和单个群设上限；达到上限就跳过
+  并写日志，不排队等第二天。快到和到达上限时提醒直属上级（见「用量预警」）。按服务器本地时区的自然日计算；失败的调用也
   计数；一次调用内部的网络重试不另计，所以实际请求数最多是 3 倍。
 - 同时只处理一条任务。
-- 用量写入 `usage.jsonl`：时间、群、模型、输入输出 token、耗时、结果，
-  **不记录消息内容**。供以后按部门归集成本。
-- 接口不返回 token 数时记为未知，不估算。
+- 用量写入 `usage.jsonl`：时间、群、模型、用途、任务编号（消息 ID 或定时运行编号）、输入输出 token、
+  耗时、结果，**不记录消息内容**。供以后按部门归集成本。
+- 接口不返回 token 数时记为未知，不估算。输出被截断、过长或格式不对的调用同样花了钱，
+  接口给了 token 数就照样记下。
+
+### 看用量
+
+```bash
+python3 -m open_ai_coworker model usage                  # 今天和本月的合计、各项上限用了多少
+python3 -m open_ai_coworker model usage --by purpose     # 最近 7 天按用途：群里提问、定时任务、巡检等
+python3 -m open_ai_coworker model usage --by job         # 单个任务用了多少，最费的在前
+python3 -m open_ai_coworker model usage --by day --days 30 --group oc_xxx
+```
+
+`--by` 还可以是 `group`、`model`。`--by job` 把同一个任务的几次调用加在一起，并列出对应的草稿编号，
+用 `draft list` 能查到它写了什么。自动了解团队和命令行试用没有任务，每次调用单独列。
+升级前的旧记录没有用途：定时任务和巡检都显示为定时任务，提问、写资料等显示为「未分类」。
+
+### 设上限
+
+```bash
+COWORKER_MODEL_DAILY_TOKEN_LIMIT=500000
+COWORKER_MODEL_MONTHLY_TOKEN_LIMIT=8000000
+COWORKER_MODEL_GROUP_LIMITS='{"oc_xxx": {"daily_calls": 50, "daily_tokens": 100000, "monthly_tokens": 1500000}}'
+```
+
+- 数字只是写法示例，请先看几天实际用量再定。单个群的三项都可以只写其中几项；没写的群只受总的上限约束。
+- 上限改了要重启服务。不同的 AI 同事各有自己的数据目录和环境变量，所以分别设限。
+- token 要等一次调用结束才知道，所以到上限后拦的是**下一次**调用，最后一次（同时处理几条时是几次）会超出一些。
+- **接口不返回 token 数时，按 token 的上限不起作用**，`model usage` 会写明有几次没返回；这时请改用次数上限。
+- 按服务器本地时区的自然日、自然月计算，跨零点的调用算在开始那天。
+
+### 折算金额
+
+```bash
+COWORKER_MODEL_PRICES='{"<模型名>": {"input": 1.0, "output": 4.0}}'   # 元/百万 token，示例数字
+```
+
+没填单价的模型只显示 token，不估算。金额只供参考：历史用量也按现在填的单价算；不含缓存折扣、阶梯价、
+图片等另行计费的部分，也不含网络重试时服务端可能已计费的请求。以模型服务商的账单为准。
 
 ## 失败时怎么办
 

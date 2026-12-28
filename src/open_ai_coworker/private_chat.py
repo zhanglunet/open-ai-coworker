@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from datetime import datetime
 from typing import Callable, Collection
 
@@ -32,13 +31,12 @@ from .permissions import (
     authorize_private_reply, private_chat_groups,
 )
 from .requirements import RequirementStore
-from .usage import QuotaExceeded, UsageLog
+from .usage import PRIVATE, UsageLog
 
 MAX_EARLIER = 5  # 接着上文问时，最多带上几轮
 EARLIER_SECONDS = 3600
 
 FAILED_NOTE = f"这个问题我没能答上来，请稍后再问（问题不要超过 {MAX_QUESTION_CHARS} 字）。一直这样的话，请联系管理员。"
-QUOTA_NOTE = "我的模型调用次数暂时用完了，这个问题没有回答，请稍后再问。"
 
 _INSTRUCTIONS = """你是{name}，{department}的 AI 同事。同事{asker}正在私聊里问你问题，请直接回答。\
 写好后会直接发给对方，发出前没有人检查。
@@ -227,15 +225,8 @@ class PrivateChat:
             if self._requirements.text() != requirements:
                 raise ValueError("工作要求已变化，已停止发送")
 
-        call_id = self._usage.start(job["group_id"], client.host, client.model)
-        started = time.monotonic()
-        try:
-            completion = client.complete(messages, before_send=check_unchanged)
-        except Exception:
-            self._usage.end(call_id, "error", time.monotonic() - started)
-            raise
-        self._usage.end(call_id, "ok", time.monotonic() - started,
-                        completion.input_tokens, completion.output_tokens)
+        with self._usage.call(job["group_id"], client, PRIVATE, job["message_id"]) as call:
+            completion = call.done(client.complete(messages, before_send=check_unchanged))
         return completion.text, {"private_to": person["id"], "source_groups": sorted(groups)}
 
     def report_failure(self, job: dict, error: Exception | None = None) -> None:
@@ -245,6 +236,6 @@ class PrivateChat:
             return
         try:
             self._adapter.send_private_text(
-                person["open_id"], QUOTA_NOTE if isinstance(error, QuotaExceeded) else FAILED_NOTE)
+                person["open_id"], getattr(error, "notice", "") or FAILED_NOTE)
         except (FeishuError, OSError) as exc:
             print(f"[private] 没能告诉提问人：{exc}", file=sys.stderr)
