@@ -196,14 +196,14 @@ def check_times(plan: dict, said: list[str], now: float, need_minutes: bool = Fa
 
 
 def find_attendees(names: list[str], job: dict, sources: list[dict], members: dict[str, str]) -> list[str]:
-    """参会人的 open_id，提出人总在最前。只认原话里点到的群成员；对不上或分不清时不猜。"""
+    """names 里各人的 open_id；提出人只有被算进去时才在内。只认原话里点到的群成员；对不上或分不清时不猜。"""
     requester = job["requester"]
     if requester not in members:
         raise ValueError("没有在群成员名单里找到你，请稍后再试")
     spoken = _plain(" ".join([job["question"], *(s["text"] for s in sources)]))
     mentioned = set(job["mentions"]).union(*(s["mentions"] for s in sources))
     speakers = {requester} | {s["sender_id"] for s in sources}
-    found = [requester]
+    found = []
     for name in dict.fromkeys(names):
         same = [open_id for open_id, member in members.items() if member and member == name]
         if not same:
@@ -430,9 +430,6 @@ class Booking:
         if not plan["参会人"]:
             raise ValueError(_DECLINED["没有参会人"])
         people = find_attendees(plan["参会人"], job, [], members)
-        # 提出人只有把自己也算进去时才查
-        if members[job["requester"]] not in plan["参会人"]:
-            people.remove(job["requester"])
         attendees = self._attendees(people, members)
         now = self._clock()
         times = check_times({**plan, "开始": ""}, [job["question"]], now)
@@ -474,7 +471,8 @@ class Booking:
         title = _single_line(plan["主题"])
         if not title or len(title) > MAX_TITLE_CHARS:
             raise ModelError("模型给的主题为空或过长")
-        people = find_attendees(plan["参会人"], job, sources, members)
+        # 提出人总是参会，排在最前
+        people = list(dict.fromkeys([job["requester"], *find_attendees(plan["参会人"], job, sources, members)]))
         if len(people) < 2:
             raise ValueError(_DECLINED["没有参会人"])
         attendees = self._attendees(people, members)

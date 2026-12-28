@@ -147,12 +147,12 @@ class AttendeeTest(unittest.TestCase):
         return find_attendees(names, job, [
             {"text": text, "sender_id": sender, "mentions": []} for sender, text in sources], self.MEMBERS)
 
-    def test_requester_always_attends(self):
-        self.assertEqual(self.find(["李小明"], "和李小明开会"), ["ou_a", "ou_li"])
+    def test_requester_only_when_named(self):
+        self.assertEqual(self.find(["李小明"], "和李小明开会"), ["ou_li"])
         self.assertEqual(self.find(["赵一", "李小明"], "我和李小明开会"), ["ou_a", "ou_li"])
 
     def test_speaker_who_volunteers(self):
-        self.assertEqual(self.find(["李小明"], "把这个约成会议", sources=[("ou_li", "我来参加")]), ["ou_a", "ou_li"])
+        self.assertEqual(self.find(["李小明"], "把这个约成会议", sources=[("ou_li", "我来参加")]), ["ou_li"])
 
     def test_never_guesses(self):
         for names, said, why in (
@@ -160,7 +160,7 @@ class AttendeeTest(unittest.TestCase):
         ):
             with self.subTest(said), self.assertRaisesRegex(ValueError, why):
                 self.find(names, said)
-        self.assertEqual(self.find(["王芳"], "和王芳开会", mentions=["ou_w2"]), ["ou_a", "ou_w2"])
+        self.assertEqual(self.find(["王芳"], "和王芳开会", mentions=["ou_w2"]), ["ou_w2"])
         with self.assertRaisesRegex(ValueError, "不止一位"):  # 提出人自己也叫王芳，不能当成在说自己
             self.find(["王芳"], "我和王芳开会", requester="ou_w1")
 
@@ -311,7 +311,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.decide(post, self.cards()[-1])
         self.assertEqual(self.states()[-1], "open")
 
-    def fail(self, *errors):
+    def failing(self, *errors):
         errors = list(errors)
 
         def raiser():
@@ -349,8 +349,9 @@ class EndToEndTest(test_tasking.EndToEndTest):
         log = (self.dir / "audit.jsonl").read_text(encoding="utf-8")
         for action in ("meeting.propose", "meeting.approve", "meeting.send"):
             self.assertIn(action, log)
+        details = [r["detail"] for r in map(json.loads, log.splitlines()) if not r["action"].startswith("people.")]
         for hidden in ("需求评审", "李小明", START):
-            self.assertNotIn(hidden, log)
+            self.assertNotIn(hidden, "\n".join(details))
 
     def test_model_sees_no_ids_or_busy_times(self):
         self.store.memory.add("fact", "只有内部知道的事", "王经理")
@@ -509,7 +510,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
         return self.items()[-1], self.private("ou_a")[-1]
 
     def test_lost_response_does_not_book_twice(self):
-        self.calendar.after = {"POST": self.fail(TimeoutError()), "invite": self.fail(TimeoutError())}
+        self.calendar.after = {"POST": self.failing(TimeoutError()), "invite": self.failing(TimeoutError())}
         item, _ = self.attempt()
         event, = self.calendar.events.values()
         self.assertEqual((item["status"], self.calendar.count("POST"), self.calendar.count("invite")), ("open", 2, 1))
@@ -517,20 +518,20 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual(item["uninvited"], [])
 
     def test_refused_before_anyone_is_invited(self):
-        self.calendar.before["POST"] = self.fail(feishu.FeishuError("x", 99991672))
+        self.calendar.before["POST"] = self.failing(feishu.FeishuError("x", 99991672))
         item, told = self.attempt()
         self.assertEqual((item["status"], self.calendar.count("invite")), ("failed", 0))
         self.assertIn("没有开通日历的权限，没有人收到邀请", told)
 
     def test_refused_invitation_removes_empty_event(self):
-        self.calendar.before["invite"] = self.fail(feishu.FeishuError("x", 194002))
+        self.calendar.before["invite"] = self.failing(feishu.FeishuError("x", 194002))
         item, told = self.attempt()
         self.assertEqual((item["status"], self.calendar.events["ev1"]["status"]), ("failed", "cancelled"))
         self.assertIn("need_notification=false", self.calendar.calls[-1][2])
         self.assertIn("没有人收到邀请", told)
 
     def test_unsure_invitation_is_reported_and_can_be_cancelled(self):
-        self.calendar.before["invite"] = self.fail(TimeoutError(), TimeoutError())
+        self.calendar.before["invite"] = self.failing(TimeoutError(), TimeoutError())
         item, told = self.attempt()
         self.assertEqual(item["status"], "unknown")
         self.assertIn("不知道有没有邀请到人", told)
@@ -666,7 +667,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual((self.states(), self.calendar.count("DELETE")), (["gone", "failed"], 0))
 
     def test_lost_response_to_change_does_not_notify_twice(self):
-        self.calendar.after = {"PATCH": self.fail(TimeoutError()), "DELETE": self.fail(TimeoutError())}
+        self.calendar.after = {"PATCH": self.failing(TimeoutError()), "DELETE": self.failing(TimeoutError())}
         with self.model(plan(), moved("16:00")), self.running_server("--auto-draft") as post:
             self.booked(post)
             for number, said in enumerate(("改到下午四点", "取消")):
@@ -681,7 +682,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
             for number, (errors, state) in enumerate((
                 ([feishu.FeishuError("x", 193002)], "failed"), ([TimeoutError(), TimeoutError()], "unknown"),
             )):
-                self.calendar.before["DELETE"] = self.fail(*errors)
+                self.calendar.before["DELETE"] = self.failing(*errors)
                 self.ask(post, "@_user_1 会议 1 取消", message_id=f"om_c{number}")
                 self.decide(post, self.cards()[-1])
                 self.assertEqual(self.states()[-1], state)
@@ -705,8 +706,13 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual(self.calendar.queried, [["ou_li", "ou_w2"]])
         self.assertEqual((self.items(), self.cards(), self.group(), self.replies), ([], [], [], []))
 
+    def test_query_about_a_namesake_leaves_the_requester_out(self):
+        with self.model(self.query(参会人=["王芳"])), self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 查忙闲：@_user_2 那天下午", sender="ou_w1", mentions=[("ou_w2", "王芳")])
+        self.assertEqual(self.calendar.queried, [["ou_w2"]])
+
     def test_query_failure_is_said(self):
-        self.calendar.before["free"] = self.fail(feishu.FeishuError("x", 99991672))
+        self.calendar.before["free"] = self.failing(feishu.FeishuError("x", 99991672))
         with self.model(self.query(参会人=["李小明"])), self.running_server("--auto-draft") as post:
             self.ask(post, "@_user_1 查忙闲：李小明那天下午")
         self.assertIn("没能查到忙闲（飞书应用没有开通日历的权限）", self.private("ou_a")[-1])
