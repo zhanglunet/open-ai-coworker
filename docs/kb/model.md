@@ -143,7 +143,7 @@
   - 函数 `reminder_text(todo, key)`
   - 函数 `outcome_text(todo)`
 - `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
-  - 类 `MeetingStore`：`sending(self)`, `list(self, status, group_id)`, `get(self, item_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `pending_of(self, number)`, `add(self, content)`, `choose(self, item_id, message_id, start, end, busy, notes)`, `decide(self, item_id, approved, actor, **identity)`, `begin(self, item_id)`, `event_created(self, item_id, calendar_id, event_id, url)`, `finish(self, item_id, status, reason, **update)`, `synced(self, meeting_id, start, end)`, `gone(self, meeting_id)`, `recover(self)`
+  - 类 `MeetingStore`：`sending(self)`, `list(self, status, group_id)`, `get(self, item_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `pending_of(self, number)`, `add(self, content)`, `choose(self, item_id, message_id, start, end, busy, unseen, notes)`, `decide(self, item_id, approved, actor, **identity)`, `begin(self, item_id)`, `event_created(self, item_id, calendar_id, event_id, url)`, `finish(self, item_id, status, reason, **update)`, `synced(self, meeting_id, start, end)`, `gone(self, meeting_id)`, `recover(self)`
   - 函数 `parse_request(text)`
   - 函数 `parse_moment(text)`
   - 函数 `moment(timestamp)`

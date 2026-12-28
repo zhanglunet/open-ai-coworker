@@ -334,12 +334,17 @@ class Booking:
 
     def _conflicts(
         self, attendees: list[dict], start: float, end: float, own: tuple[float, float] | None = None,
-    ) -> tuple[list[str], list[str]]:
-        """这段时间里有安排的人，和没查到忙闲的人。own 是这个会议自己现在占的时段，不算。"""
+    ) -> tuple[list[dict], list[dict]]:
+        """这段时间里有安排的参会人，和没查到忙闲的参会人。own 是这个会议自己现在占的时段，不算。"""
         found = self._busy([a["open_id"] for a in attendees], start, end)
-        busy = [a["name"] for a in attendees if any(
+        busy = [a for a in attendees if any(
             span != own and span[0] < end and span[1] > start for span in found.get(a["open_id"], []))]
-        return busy, [a["name"] for a in attendees if a["open_id"] not in found]
+        return busy, [a for a in attendees if a["open_id"] not in found]
+
+    @staticmethod
+    def _check_still_here(attendees: list[dict], members: dict[str, str]) -> None:
+        if gone := [a for a in attendees if a["open_id"] not in members]:
+            raise ValueError(f"{_names(gone)} 已经不在群里")
 
     def _free(
         self, attendees: list[dict], low: float, high: float, own: tuple[float, float] | None = None,
@@ -367,7 +372,7 @@ class Booking:
             names = self._deliver(item)
             print(f"[meeting] 会议 {item['number']} [{item['id']}] 审批卡片已发给 {names}")
             what = {CREATE: "才会发出邀请", MOVE: "才会改期", CANCEL: "才会取消"}[item["action"]]
-            busy = f"\n注意：{'、'.join(item['busy'])} 那时有别的安排。" if item["busy"] else ""
+            busy = f"\n注意：{_names(item['busy'])} 那时有别的安排。" if item["busy"] else ""
             self._notify(job["requester"], f"{_title(item)}（{span_text(item['start'], item['end'])}）"
                                            f"已提交给 {names} 审批，批准后{what}。{busy}")
 
@@ -479,23 +484,21 @@ class Booking:
             **self._source(job, members), "action": CREATE, "title": title, "attendees": attendees,
             "description": f"由 AI 同事 {_single_line(onboarding.profile.name)} 代约，"
                            f"提出人：{attendees[0]['name']}。",
-            "start": "", "end": "", "busy": [], "notes": notes,
+            "start": "", "end": "", "busy": [], "unseen": [], "notes": notes,
         }
         if "start" in times:
-            content.update(self._check_time(attendees, times["start"], times["seconds"], notes))
+            content.update(self._check_time(attendees, times["start"], times["seconds"]))
         else:
             options, note = self._options(attendees, times["range"], times["seconds"])
             content.update(options=options, notes=[*notes, *([note] if note else [])])
         return self._add(group_id, content)
 
     def _check_time(
-        self, attendees: list[dict], start: float, seconds: float, notes: list[str],
-        own: tuple[float, float] | None = None,
+        self, attendees: list[dict], start: float, seconds: float, own: tuple[float, float] | None = None,
     ) -> dict:
-        """定下时间，并查好谁那时有安排，写在卡片上。"""
-        busy, missing = self._conflicts(attendees, start, start + seconds, own)
-        return {"start": moment(start), "end": moment(start + seconds), "busy": busy, "notes": [
-            *notes, *([f"注意：没有查到 {'、'.join(missing)} 的忙闲"] if missing else [])]}
+        """定下时间，并查好谁那时有安排、谁的忙闲没查到，写在卡片上。"""
+        busy, unseen = self._conflicts(attendees, start, start + seconds, own)
+        return {"start": moment(start), "end": moment(start + seconds), "busy": busy, "unseen": unseen}
 
     def _options(
         self, attendees: list[dict], scope: tuple[float, float], seconds: float,
@@ -518,12 +521,13 @@ class Booking:
         start, end = (parse_moment(value) for value in meeting["options"][choice - 1])
         if start <= self._clock():
             raise ValueError("这个时间已经过了，请重新约")
+        self._check_still_here(meeting["attendees"], self._members(job["group_id"]))
         # 当时没查到谁的说明已经过时，按现在重新查
         notes = [note for note in meeting["notes"] if note.startswith("注意：")]
-        checked = self._check_time(meeting["attendees"], start, end - start, notes)
+        checked = self._check_time(meeting["attendees"], start, end - start)
         with self._coworker.locked():
             self._authorize(job["group_id"])
-            return self.meetings.choose(meeting["id"], job["message_id"], **checked)
+            return self.meetings.choose(meeting["id"], job["message_id"], notes=notes, **checked)
 
     def _change(self, job: dict, onboarding: Onboarding, meeting: dict, action: str) -> dict | None:
         """提出改期或取消。"""
@@ -533,6 +537,8 @@ class Booking:
         if meeting["status"] not in ((OPEN,) if action == MOVE else (OPEN, UNKNOWN)):
             raise ValueError(f"{_title(meeting)}现在的状态是「{STATUS_NAMES[meeting['status']]}」，不能改动")
         members = self._members(job["group_id"])
+        if action == MOVE:
+            self._check_still_here(meeting["attendees"], members)
         try:
             meeting = self._sync(meeting)
         except (FeishuError, OSError) as exc:
@@ -547,7 +553,8 @@ class Booking:
             **self._source(job, members), "action": action, "meeting_id": meeting["id"],
             "number": meeting["number"], "title": meeting["title"], "description": "",
             "attendees": meeting["attendees"], "before": [meeting["start_now"], meeting["end_now"]],
-            "start": meeting["start_now"], "end": meeting["end_now"], "busy": [], "notes": [],
+            "start": meeting["start_now"], "end": meeting["end_now"], "busy": [], "unseen": [],
+            "notes": [],
         }
         if action == MOVE:
             plan = parse_plan(self._ask(job, onboarding, _MOVE_INSTRUCTIONS, {
@@ -564,7 +571,7 @@ class Booking:
                 return None
             if (times["start"], times["start"] + seconds) == own:
                 raise ValueError(f"{_title(meeting)}现在就是这个时间")
-            content.update(self._check_time(meeting["attendees"], times["start"], seconds, [], own))
+            content.update(self._check_time(meeting["attendees"], times["start"], seconds, own))
         return self._add(job["group_id"], content)
 
     def _sync(self, meeting: dict) -> dict:
@@ -640,10 +647,9 @@ class Booking:
         self._authorize(item["group_id"])
         members = self._members(item["group_id"])
         start, end, own = parse_moment(item["start"]), parse_moment(item["end"]), None
-        if item["action"] == CREATE:
-            if gone := [a["name"] for a in item["attendees"] if a["open_id"] not in members]:
-                raise ValueError(f"{'、'.join(gone)} 已经不在群里")
-        else:
+        if item["action"] != CANCEL:  # 有人退群后，会议还可以取消
+            self._check_still_here(item["attendees"], members)
+        if item["action"] != CREATE:
             meeting = self._sync(self.meetings.get(item["meeting_id"]))
             if meeting["status"] not in (OPEN, UNKNOWN):
                 raise ValueError(f"会议{STATUS_NAMES[meeting['status']]}")
@@ -654,9 +660,12 @@ class Booking:
             return
         if start <= self._clock():
             raise ValueError("批准时已经过了开始时间")
-        busy, _ = self._conflicts(item["attendees"], start, end, own)
-        if new := [name for name in busy if name not in item["busy"]]:
-            raise ValueError(f"送审之后 {'、'.join(new)} 那时有了别的安排")
+        busy, unseen = self._conflicts(item["attendees"], start, end, own)
+        # 按人比，不按名字比：参会人可能重名
+        if new := [a for a in busy if a not in item["busy"]]:
+            raise ValueError(f"送审之后 {_names(new)} 那时有了别的安排")
+        if new := [a for a in unseen if a not in item["unseen"] and a not in item["busy"]]:
+            raise ValueError(f"这次没能查到 {_names(new)} 的忙闲")
 
     def _send_create(self, item: dict) -> dict:
         """先建日程，再邀请人。建日程这一步出错时还没有人收到通知。"""

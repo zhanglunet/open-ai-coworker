@@ -458,15 +458,34 @@ class EndToEndTest(test_tasking.EndToEndTest):
         def taken():
             self.calendar.busy["ou_li"] = [(when("14:00"), when("14:30"))]
 
+        def hide():
+            self.calendar.hidden = {"ou_li"}
+
         for number, (change, why) in enumerate((
-                (leave, "已经不在群里"), (outsiders, "外部人员"), (taken, "有了别的安排"))):
+                (leave, "已经不在群里"), (outsiders, "外部人员"), (taken, "有了别的安排"),
+                (hide, "没能查到 李小明 的忙闲"))):
             with self.subTest(why), self.model(plan()), self.running_server("--auto-draft") as post:
                 self.calendar.members["ou_li"], self.calendar.external = "李小明", False
+                self.calendar.busy = {}
                 self.ask(post, ASK, message_id=f"om_{number}")
                 change()
                 self.decide(post, self.cards()[-1])
                 self.assertIn(why, self.private("ou_a")[-1])
-        self.assertEqual((self.states(), self.calendar.events), (["failed"] * 3, {}))
+        self.assertEqual((self.states(), self.calendar.events), (["failed"] * 4, {}))
+
+    def test_new_conflict_of_a_namesake_is_noticed(self):
+        """两位参会人同名：一位送审时就有安排，另一位送审之后才有。"""
+        with self.model(plan(参会人=["王芳"])), self.running_server("--auto-draft") as post:
+            self.calendar.busy["ou_w1"] = [(when("14:00"), when("15:00"))]
+            self.ask(post, "@_user_1 约会议：需求评审，和 @_user_2，那天下午两点，一小时", sender="ou_w1",
+                     mentions=[("ou_w2", "王芳")])
+            self.assertEqual([a["open_id"] for a in self.items()[0]["busy"]], ["ou_w1"])
+            self.calendar.busy["ou_w2"] = self.calendar.busy["ou_w1"]
+            told = len(self.private("ou_w1"))
+            post("", payload=self.click(self.buttons(self.cards()[-1])[0]))
+            self.wait_for(lambda: len(self.private("ou_w1")) > told)
+            self.assertIn("有了别的安排", self.private("ou_w1")[-1])
+        self.assertEqual((self.states(), self.calendar.events), (["failed"], {}))
 
     def test_ungranted_group_is_ordinary_question(self):
         self.init(*MODEL, "--meeting-groups", "g1", "--auto-reply-groups", "g2", "--force")
@@ -571,6 +590,21 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual((meeting["status"], meeting["start_now"], self.calendar.count("PATCH")),
                          ("open", f"{DAY} 14:30", 1))
         self.assertEqual(self.states(), ["open", "done"])
+
+    def test_no_move_after_an_attendee_left_the_group(self):
+        with self.model(plan(), moved("16:00")), self.running_server("--auto-draft") as post:
+            self.booked(post)
+            self.ask(post, "@_user_1 会议 1 改到下午四点", message_id="om_2")
+            del self.calendar.members["ou_li"]
+            queried = len(self.calendar.queried)
+            self.decide(post, self.cards()[-1])
+            self.assertIn("李小明 已经不在群里", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 1 改到下午五点", message_id="om_3")
+            self.assertIn("李小明 已经不在群里", self.private("ou_a")[-1])
+            self.assertEqual(len(self.calendar.queried), queried)
+            self.ask(post, "@_user_1 会议 1 取消", message_id="om_4")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual((self.states(), self.calendar.count("PATCH")), (["cancelled", "failed", "done"], 0))
 
     def test_move_within_a_range_offers_times(self):
         with self.model(plan(), moved(**WINDOW)), self.running_server("--auto-draft") as post:

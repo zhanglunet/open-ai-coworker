@@ -59,7 +59,7 @@ MAX_RANGE_DAYS = 14  # 飞书一次最多查两周的忙闲
 FIXED_KEYS = (
     "id", "action", "number", "meeting_id", "client_token", "message_id", "group_id",
     "requester_open_id", "requester", "request", "title", "description", "attendees",
-    "start", "end", "before", "busy", "notes",
+    "start", "end", "before", "busy", "unseen", "notes",
 )
 
 _POLITE = r"(?:请|麻烦)?(?:你|帮我|帮忙)?"
@@ -307,10 +307,13 @@ class MeetingStore:
             f"action={item['action']} number={item['number']} group={item['group_id']} {detail}".rstrip(),
             **identity)
 
-    def choose(self, item_id: str, message_id: str, start: str, end: str, busy: list[str], notes: list[str]) -> dict:
+    def choose(
+        self, item_id: str, message_id: str, start: str, end: str,
+        busy: list[dict], unseen: list[dict], notes: list[str],
+    ) -> dict:
         """提出人选定了时间，转为待审。"""
         item = self._move(item_id, (CHOOSING,), status=PENDING, chosen_by=message_id,
-                          start=start, end=end, busy=busy, notes=notes)
+                          start=start, end=end, busy=busy, unseen=unseen, notes=notes)
         self._record(item["requester"] or item["requester_open_id"], "meeting.choose", item,
                      via="feishu_message", auth=VERIFIED)
         return item

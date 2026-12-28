@@ -303,6 +303,9 @@ def _meeting_digest(item: dict) -> str:
 
 
 def _meeting_lines(item: dict) -> list[str]:
+    def names(people: list[dict]) -> str:
+        return "、".join(a["name"] for a in people)
+
     name, when = f"会议 {item['number']}：{item['title']}", span_text(item["start"], item["end"])
     if item["action"] == MEETING_CREATE:
         what = ["操作：约会议，并邀请参会人", name, f"时间：{when}"]
@@ -314,13 +317,14 @@ def _meeting_lines(item: dict) -> list[str]:
         what = ["操作：取消会议", name, f"时间：{when}"]
         after = "批准后删除日程，飞书会通知参会人"
     return [
-        *([f"注意：{'、'.join(item['busy'])} 那时有别的安排"] if item["busy"] else []),
+        *([f"注意：{names(item['busy'])} 那时有别的安排"] if item["busy"] else []),
+        *([f"注意：没有查到 {names(item['unseen'])} 的忙闲"] if item["unseen"] else []),
         *item["notes"],
         f"提出人：{item['requester'] or item['requester_open_id']}",
         f"来源群：{item['group_id']}",
         f"群成员的要求（原文）：{item['request']}",
         *what,
-        f"参会人（{len(item['attendees'])} 人，都是本群成员）：{'、'.join(a['name'] for a in item['attendees'])}",
+        f"参会人（{len(item['attendees'])} 人，都是本群成员）：{names(item['attendees'])}",
         *(["日程说明（参会人能看到）：" + item["description"]] if item["description"] else []),
         f"以上由 AI 根据群消息整理，请核对时间和参会人。{after}；办之前会再核对一次，情况变了就不办",
     ]
