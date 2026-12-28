@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 import sys
-import time
 from typing import Callable
 
 from .changes import (
@@ -46,7 +45,7 @@ from .inbox import Inbox
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import authorize_model_use, authorize_write
-from .usage import UsageLog
+from .usage import WRITE, UsageLog
 
 ACTION_NAMES = {ADD_RECORD: "新增一行", UPDATE_RECORD: "更新一行", APPEND: "在末尾追加一段内容"}
 
@@ -234,15 +233,8 @@ class Writing:
                 shape=_TABLE_SHAPE if is_table else _DOCUMENT_SHAPE)},
             {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
         ]
-        usage = self._usage()
-        call_id, started = usage.start(group_id, client.host, client.model, False), time.monotonic()
-        try:
-            completion = client.complete(messages, before_send=check)
-        except Exception:
-            usage.end(call_id, "error", time.monotonic() - started)
-            raise
-        usage.end(call_id, "ok", time.monotonic() - started,
-                  completion.input_tokens, completion.output_tokens)
+        with self._usage().call(group_id, client, WRITE, job["message_id"]) as call:
+            completion = call.done(client.complete(messages, before_send=check))
         plan = parse_plan(completion.text, ids, is_table)
         try:
             content = self._writer.build(document, check=check, **plan)

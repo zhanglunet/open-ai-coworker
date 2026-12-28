@@ -1,4 +1,4 @@
-"""自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
+"""自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
 定时任务、巡检）送审，批准后才发。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
@@ -28,11 +28,11 @@ from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
 from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
-from .private_chat import FAILED_NOTE, QUOTA_NOTE, PrivateChat
+from .private_chat import FAILED_NOTE, PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .tasking import Tasking
-from .usage import ALERT_FULL, QuotaExceeded, RateLimited, UsageLog
+from .usage import ALERT_FULL, CALLS, DAY, QuotaExceeded, RateLimited, UsageLog
 from .writing import Writing
 
 QUEUED = "queued"
@@ -355,7 +355,7 @@ class AutoDrafter:
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的；submitted(提议 ID)
-    表示卡片已经发过。
+    表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
     """
@@ -381,6 +381,7 @@ class AutoDrafter:
         submitted: Callable[[str], bool] = lambda proposal_id: False,
         tasking: Tasking | None = None,
         booking: Booking | None = None,
+        group_name: Callable[[str], str] = str,
         reply_note: Callable[[dict, str], object] | None = None,
         withdraw: Callable[[str], object] | None = None,
         parallel: int = 1,
@@ -404,6 +405,7 @@ class AutoDrafter:
         self._tasking = tasking
         self._booking = booking
         self._submitted = submitted
+        self._group_name = group_name
         self._reply_note = reply_note
         self._withdraw = withdraw or drafts.withdraw
         self.parallel = parallel
@@ -591,7 +593,7 @@ class AutoDrafter:
         if isinstance(error, TooLate):
             return STALE_NOTE
         if isinstance(error, QuotaExceeded):
-            return getattr(error, "notice", "") or QUOTA_NOTE
+            return error.notice
         return FAILED_NOTE
 
     def _report_group(self, job: dict, text: str) -> None:
@@ -723,15 +725,21 @@ class AutoDrafter:
             self._private.report_failure(job, error)
 
     def _check_usage(self) -> None:
-        """每日用量到预警线、到上限时各通知一次；没送达则下个任务后再试。"""
-        if self._usage is None or (pending := self._usage.pending_alert()) is None:
+        """每个限额到预警线、到上限时各通知一次；没送达则下个任务后再试。"""
+        if self._usage is None:
             return
-        level, calls = pending
-        limit = self._usage.daily_limit
-        text = f"今天的模型调用已用 {calls}/{limit} 次（{calls * 100 // limit}%，含定时任务）。" + (
-            "已到上限，今天不再自动起草，群里不会有任何提示；零点后恢复。"
-            if level == ALERT_FULL else "到上限后，今天就不再自动起草，群里不会有任何提示。"
-        ) + "要调整上限，请联系管理员。"
-        if self._alert(text):
-            self._usage.mark_alerted(level)
-            self.audit.append("auto-draft", "usage.alert", level, f"calls={calls}/{limit}", via="auto")
+        for alert in self._usage.pending_alerts():
+            limit = alert.limit
+            where = f"群「{self._group_name(limit.group)}」" if limit.group else ""
+            text = where + limit.describe(alert.used) + (
+                "，含定时任务。" if (limit.unit, limit.group) == (CALLS, "") else "。") + (
+                f"已到上限，{where}{'今天' if limit.period == DAY else '本月'}不再调用模型，提问人会收到固定说明；"
+                f"{'零点后' if limit.period == DAY else '下月 1 日'}恢复。"
+                if alert.level == ALERT_FULL else "到上限后就不再调用模型，提问人会收到固定说明。"
+            ) + "要调整上限，请联系管理员。"
+            if self._alert(text):
+                self._usage.mark_alerted(alert)
+                self.audit.append(
+                    "auto-draft", "usage.alert", alert.level,
+                    f"{limit.period} {limit.unit}={alert.used}/{limit.value} group={limit.group or '-'}",
+                    via="auto")

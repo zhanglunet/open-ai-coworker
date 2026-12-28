@@ -58,7 +58,7 @@ from .tasking import (
     group_messages,
     read_object,
 )
-from .usage import UsageLog
+from .usage import MEETING, UsageLog
 
 MAX_ATTENDEES = 20
 MAX_MINUTES = 8 * 60
@@ -432,7 +432,7 @@ class Booking:
             template.format(
                 name=onboarding.profile.name, department=onboarding.profile.department,
                 rules=_RULES.format(times=_TIMES), speakers=SPEAKER_RULE, sources=MAX_SOURCES,
-                asked_at=format_time(job["asked_at"])), material)
+                asked_at=format_time(job["asked_at"])), material, MEETING, job["message_id"])
 
     def _add(self, group_id: str, content: dict) -> dict:
         with self._coworker.locked():  # 整理期间可能被停用或收回授权

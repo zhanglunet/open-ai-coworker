@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Iterable
 
 from .drafts import AUTO_REPLY, PENDING, RECALLED
+from .usage import Call
 
 QUEUE = "排队"  # 从消息发出算起，含平台推送的延迟
 PREPARE = "准备"  # 查权限、读资料和文件、组装材料，到第一次请求模型为止
@@ -21,14 +22,13 @@ def _timestamp(text: str) -> float:
     return datetime.fromisoformat(text).timestamp()
 
 
-def model_calls(records: Iterable[dict]) -> dict[str, tuple[float, float]]:
-    """用量记录 -> 任务 ID 对应的（第一次请求模型的时刻，模型耗时合计）。没记任务 ID 的不算。"""
+def model_calls(records: Iterable[Call]) -> dict[str, tuple[float, float]]:
+    """每次调用 -> 任务 ID 对应的（第一次请求模型的时刻，模型耗时合计）。没记任务 ID 的不算。"""
     calls: dict[str, tuple[float, float]] = {}
     for record in records:
-        if not (job := record.get("job")):
-            continue
-        first, seconds = calls.get(job, (record["time"], 0.0))
-        calls[job] = (min(first, record["time"]), seconds + (record.get("seconds") or 0))
+        if record.job:
+            first, seconds = calls.get(record.job, (record.time, 0.0))
+            calls[record.job] = (min(first, record.time), seconds + record.seconds)
     return calls
 
 

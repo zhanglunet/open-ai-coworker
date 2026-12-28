@@ -20,7 +20,7 @@ from open_ai_coworker.autodraft import (  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.private_chat import FAILED_NOTE  # noqa: E402
 from open_ai_coworker.timings import describe, model_calls, stages, summarize  # noqa: E402
-from open_ai_coworker.usage import QuotaExceeded, UsageLog  # noqa: E402
+from open_ai_coworker.usage import Call, QuotaExceeded, UsageLog  # noqa: E402
 from test_approvals import ApprovalCase, FeishuCase  # noqa: E402
 import test_autodraft  # noqa: E402
 from test_autodraft import message  # noqa: E402
@@ -74,11 +74,11 @@ class NoteTest(WorkerCase):
     def test_failures_explained_with_fixed_text(self):
         self.fail_with(ModelError("模型服务 HTTP 500"))
         self.run_one("om_1")
-        self.fail_with(QuotaExceeded("今天的模型调用已达上限 200 次"))
+        self.fail_with(QuotaExceeded("今天的模型调用已达上限 200 次", "今天的额度用完了。"))
         self.run_one("om_2")
         self.run_one("om_3", created_at=self.now - 31 * 60)
         self.assertEqual([n[0] for n in self.notes], ["om_1", "om_2", "om_3"])
-        self.assertEqual((self.notes[0][1], self.notes[2][1]), (FAILED_NOTE, STALE_NOTE))
+        self.assertEqual([n[1] for n in self.notes], [FAILED_NOTE, "今天的额度用完了。", STALE_NOTE])
         for _, text in self.notes:  # 不带错误细节
             self.assertNotRegex(text, "HTTP|达上限")
 
@@ -322,9 +322,8 @@ class TimingTest(unittest.TestCase):
 
     def test_stages(self):
         calls = model_calls([
-            {"event": "start", "job": "om_1", "time": 105.0},
-            {"event": "end", "job": "om_1", "time": 115.0, "seconds": 10.0},
-            {"event": "start", "time": 90.0}, {"event": "start", "job": "om_2", "time": 1.0}])
+            Call("c1", 105.0, "g1", "m", "question", "om_1", seconds=10.0),
+            Call("c2", 90.0, "g1", "m", "try"), Call("c3", 1.0, "g1", "m", "question", "om_2")])
         draft = {"status": "sent", "created_at": "2026-01-05T09:00:00+00:00",
                  "decided_at": "2026-01-05T09:02:00+00:00", "decided_by": "王经理"}
         found = stages(self.JOB, calls["om_1"], draft)

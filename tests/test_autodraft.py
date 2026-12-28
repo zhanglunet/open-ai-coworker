@@ -329,7 +329,9 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.cli("model", "usage")
+            self.cli("model", "jobs")
         self.assertIn("累计 1 条：批准 1", out.getvalue())
+        self.assertRegex(out.getvalue(), "排队 .*、准备 .*、模型 .*、发送 .*、审批 ")
 
     def test_mention_placeholders_are_readable(self):
         """占位符不发给模型：@ 本机器人写成「@你」，@ 别人不给姓名。"""

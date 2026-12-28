@@ -32,7 +32,7 @@ from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import LEARN_LOOKBACK_DAYS, authorize_learning
 from .storage import file_lock, write_json
-from .usage import QuotaExceeded, UsageLog
+from .usage import LEARNING, QuotaExceeded, UsageLog
 
 KINDS = ("分工", "项目", "约定", "术语", "常见问题")
 
@@ -56,7 +56,7 @@ SYNC_SECONDS = 10 * 60  # 多久查一次所在的群
 READ_SECONDS = 3600  # 每个群多久读一次
 RETRY_SECONDS = 10 * 60
 CALL_GAP_SECONDS = 60  # 补读历史时也留出每分钟的名额给提问
-DAILY_SHARE = 4  # 最多用掉每日模型调用上限的几分之一
+QUOTA_SHARE = 4  # 最多用掉每个模型用量上限的几分之一
 ALERT_AFTER_FAILURES = 3
 
 # 进新群时发的说明。唯一不经草稿门发到群里的内容：文字固定，不含 AI 生成的内容，每个新群一次
@@ -374,11 +374,11 @@ class Learner:
             if not authorize_learning(
                     self.coworker.load(), group_id, client.host, client.model).allowed:
                 continue
-            if self._usage.today()["learning"] >= max(1, self._usage.daily_limit // DAILY_SHARE):
-                return
-            calls = self._usage.today()["learning"]
+            if not self._usage.has_room(group_id, LEARNING, QUOTA_SHARE):
+                continue  # 可能只是这个群的份额用完了
+            calls = self._usage.today()["purposes"][LEARNING]
             self._attempt(group_id, lambda: self._read(group_id, client))
-            if self._usage.today()["learning"] > calls:
+            if self._usage.today()["purposes"][LEARNING] > calls:
                 self._next_call = now + CALL_GAP_SECONDS
                 return
 
@@ -506,20 +506,13 @@ class Learner:
             if not decision.allowed:
                 raise ValueError(decision.reason)
 
-        call_id = self._usage.start(group_id, client.host, client.model, learning=True)
-        started = time.monotonic()
-        try:
-            completion = client.complete([
+        with self._usage.call(group_id, client, LEARNING) as call:
+            completion = call.done(client.complete([
                 {"role": "system", "content": _INSTRUCTIONS},
                 {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-            ], before_send=check)
+            ], before_send=check))
             changes = _parse(completion.text, notes, sources)
             check()  # 等待期间收回授权的，不再写入
-        except Exception:
-            self._usage.end(call_id, "error", time.monotonic() - started)
-            raise
-        self._usage.end(call_id, "ok", time.monotonic() - started,
-                        completion.input_tokens, completion.output_tokens)
         return changes
 
 

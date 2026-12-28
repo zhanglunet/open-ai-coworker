@@ -103,7 +103,7 @@ def run_case(case: dict, client: ModelClient, in_group: bool = False) -> str:
             _Chats(), lambda: client,
         )
         return chat.generate({
-            "private_to": ASKER["id"], "group_id": "私聊", "question": case["question"],
+            "message_id": "om_try", "private_to": ASKER["id"], "group_id": "私聊", "question": case["question"],
             "asked_at": ASKED_AT,
         })[0]
 
