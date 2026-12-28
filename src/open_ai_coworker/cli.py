@@ -6,7 +6,7 @@ inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 learned.json（自动整理的团队情况）、
-jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、tasknet.json（领单幂等与处理状态），
+jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、filings.json（代拟的审批单，办完即清空内容）、prechecks.json（审批预审的结论，不含审批内容）、tasknet.json（领单幂等与处理状态），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -25,7 +25,9 @@ from .approvals import (
     KIND_CHANGE,
     KIND_DEPARTMENT,
     KIND_DRAFT,
+    KIND_FILING,
     KIND_MEETING,
+    KIND_PRECHECK,
     KIND_MEMORY,
     KIND_PRACTICE,
     KIND_REQUIREMENTS,
@@ -34,6 +36,9 @@ from .approvals import (
     Approvals,
     Ticket,
 )
+from .applying import Applying
+from .approval_forms import cannot_file, parse_fields
+from .approval_types import ApprovalEdits, ApprovalType, types_for
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
 from .autodraft import (
     QUEUED_EMOJI, WORKING_EMOJI, AutoDrafter, JobQueue, can_respond, is_scheduled, note_key,
@@ -57,12 +62,18 @@ from .feishu import (
     FeishuVerificationError,
     approval_card,
     decision_response,
+    done_response,
+    notice_card,
     process_webhook,
     toast_response,
 )
 from .feishu_ws import LongConnection, LongConnectionError, uses_proxy
 from .file_reader import FileReader
 from .file_text import pdf_available
+from .filings import PENDING as FILING_PENDING
+from .filings import STATUS_NAMES as FILING_STATUS_NAMES
+from .filings import FilingStore
+from .filings import parse_request as parse_filing_request
 from .im import strip_mentions
 from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
@@ -91,6 +102,8 @@ from .permissions import (
 from .practices import ACTIVE as PRACTICE_ACTIVE
 from .practices import PENDING as PRACTICE_PENDING
 from .practices import PracticeStore, parse_practice
+from .prechecking import Prechecking, summary
+from .prechecks import PrecheckStore
 from .private_chat import PrivateChat, private_question
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
@@ -124,6 +137,7 @@ STATE_FILES = (
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
+    "filings.json", "prechecks.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -138,6 +152,7 @@ CARD_TEXT = {
     KIND_CHANGE: ("待审批：AI 同事要写入资料", "批准并写入"),
     KIND_TODO: ("待审批：AI 同事要建飞书任务", "批准并建任务"),
     KIND_MEETING: ("待审批：AI 同事要约会议或改动会议", "批准并执行"),
+    KIND_FILING: ("请你本人确认：AI 同事代拟的审批单", "确认提交"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
 }
 
@@ -152,6 +167,36 @@ def _documents(values: list[list[str]] | None) -> list[Document] | None:
     """命令行的「名称 链接 群ID」；没填返回 None。"""
     return None if values is None else [
         Document.create(name, url, _split(groups)) for name, url, groups in values]
+
+
+def _approval_edits(args: argparse.Namespace) -> ApprovalEdits | None:
+    """命令行上对飞书审批的登记；都没写返回 None。"""
+    edits = ApprovalEdits(
+        remove=getattr(args, "remove_approval", None) or [],
+        add=[ApprovalType.create(name, code, _split(groups)) for name, code, groups in args.approval or []],
+        remove_checks=getattr(args, "remove_precheck", None) or [],
+        checks=[(name, _read_checks(path)) for name, path in args.precheck or []],
+        nodes=[(name, _split(nodes)) for name, nodes in args.precheck_nodes or []],
+        tables=[(name, url) for name, url in args.precheck_table or []])
+    return edits or None
+
+
+def _read_checks(path: str) -> list[str]:
+    try:
+        checks = [line.strip() for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"读不了预审清单 {path}：{type(exc).__name__}") from exc
+    if not checks:
+        raise ValueError(f"预审清单 {path} 是空的")
+    return checks
+
+
+def _describe_type(item: ApprovalType) -> str:
+    text = f"「{item.name}」{item.code} 用于 {'、'.join(item.groups) or '（无）'}"
+    if item.checks:
+        text += (f"，预审 {len(item.checks)} 项（节点：{'、'.join(item.nodes) or '全部'}"
+                 f"{f'；登记到 {item.table}' if item.table else ''}）")
+    return text
 
 
 def _write_grants(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
@@ -187,10 +232,12 @@ class Store:
         self.changes = ChangeStore(self.dir / "changes.json", self.audit)
         self.todos = TodoStore(self.dir / "todos.json", self.audit)
         self.meetings = MeetingStore(self.dir / "meetings.json", self.audit)
+        self.filings = FilingStore(self.dir / "filings.json", self.audit)
+        self.prechecks = PrecheckStore(self.dir / "prechecks.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
-            self.meetings,
+            self.meetings, self.filings, self.prechecks,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -230,6 +277,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         documents = _documents(args.document) or []
         for name, groups in _write_grants(args):
             documents = grant_write(documents, name, groups)
+        approvals = _approval_edits(args)
         profile = CoworkerProfile(
             name=args.name,
             department=args.department,
@@ -254,6 +302,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             task_groups=_split(args.task_groups),
             file_groups=_split(args.file_groups),
             meeting_groups=_split(args.meeting_groups),
+            approval_types=approvals.apply([]) if approvals else [],
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -277,7 +326,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'} "
                        f"task_groups={','.join(profile.task_groups) or '-'} "
                        f"file_groups={','.join(profile.file_groups) or '-'} "
-                       f"meeting_groups={','.join(profile.meeting_groups) or '-'}")
+                       f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
+                       f"approval_types={','.join(t.name for t in profile.approval_types) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -292,6 +342,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print("注意：入职后会读取登记的资料来回答提问，用 document list 查看")
     if profile.file_groups:
         print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
+    if checked := [t.name for t in profile.approval_types if t.checks]:
+        print(f"注意：入职后会把「{'」「'.join(checked)}」审批单的内容和附件发给模型预审，意见私聊给审批人")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -333,9 +385,9 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群和可以读文件的群。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群和可以用的飞书审批。"""
     try:
-        added, grants = _documents(args.add_document), _write_grants(args)
+        added, grants, approvals = _documents(args.add_document), _write_grants(args), _approval_edits(args)
     except ValueError as exc:
         print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
         return 1
@@ -352,6 +404,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "task_groups": None if args.task_groups is None else _split(args.task_groups),
         "file_groups": None if args.file_groups is None else _split(args.file_groups),
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
+        "approvals": approvals,
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -383,6 +436,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以建任务的群", "、".join(old.task_groups), "、".join(new.task_groups)),
         ("可以读文件的群", "、".join(old.file_groups), "、".join(new.file_groups)),
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
+        ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -395,7 +449,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
-        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议、任务、会议和工作要求发给现在的审批人")
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议、任务、会议、审批单和工作要求发给现在的审批人")
         return _request_onboarding(store, args.actor)
     print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
           "通过后用 draft list --status pending 查看待审批的草稿，"
@@ -425,6 +479,9 @@ def _resend_pending(store: Store, actor: str) -> int:
               for t in store.todos.list(TODO_PENDING)]
     items += [(f"会议 {m['number']}（{ACTION_NAMES[m['action']]}）", store.approvals.create_meeting, (m["id"],))
               for m in store.meetings.list(MEETING_PENDING)]
+    store.filings.purge()
+    items += [(f"审批单 [{f['id']}]（{f['type']}）", store.approvals.create_filing, (f["id"],))
+              for f in store.filings.list(FILING_PENDING)]
     if store.requirements.pending():
         items.append(("工作要求", store.approvals.create_requirements, ()))
     failed = 0
@@ -472,7 +529,8 @@ def _deliver(store: Store, adapter: FeishuAdapter, ticket: Ticket) -> str:
     delivered, error = [], None
     try:
         title, label = CARD_TEXT[request["kind"]]
-        card = approval_card(title, ticket.lines, request["id"], label, ticket.person_open_id)
+        card = approval_card(title, ticket.lines, request["id"], label, ticket.person_open_id,
+                             "不提交" if request["kind"] == KIND_FILING else "拒绝")
         for person in ticket.approvers:
             try:
                 adapter.send_private_card(person["open_id"], card)
@@ -1036,6 +1094,50 @@ def cmd_meeting(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_approval(store: Store, args: argparse.Namespace) -> int:
+    """飞书审批：查看登记、核对表单、订阅事件。代拟只能在群里提，提交只能由申请人在卡片上确认。"""
+    try:
+        types = store.load_onboarding().profile.approval_types
+        if args.approval_action == "list":
+            for item in types:
+                print(_describe_type(item))
+                for number, check in enumerate(item.checks, 1):
+                    print(f"  {number}. {check}")
+            if not types:
+                print("（没有登记飞书审批，用 handover --approval 登记）")
+            return 0
+        if args.approval_action == "history":
+            for f in store.filings.list()[-args.n:]:
+                print(f"代拟 [{f['id']}] {f['created_at']} 「{f['type']}」{FILING_STATUS_NAMES[f['status']]} "
+                      f"{f['serial']} {f['reason']}".rstrip())
+            for p in store.prechecks.list()[-args.n:]:
+                print(f"预审 [{p['id']}] {p['created_at']} 「{p['type']}」{p['serial']} {summary(p['results'])} {p['status']}")
+            return 0
+        item = next((t for t in types if t.name == args.name), None)
+        if item is None and args.approval_action == "show" and args.name.isascii():
+            item = ApprovalType.create("未登记", args.name)  # 登记之前先看看表单和节点，只读
+        if item is None:
+            raise ValueError(f"没有登记过审批「{args.name}」")
+        adapter = FeishuAdapter.from_env()
+        if args.approval_action == "subscribe":
+            adapter.subscribe_approval(item.code)
+            store.audit.append(args.by, "approval.subscribe", item.name, f"code={item.code}")
+            print(f"已订阅「{item.name}」；飞书后台还要添加事件「审批任务状态变更」")
+            return 0
+        definition = adapter.approval_definition(item.code)
+        fields = parse_fields(definition.get("form"))
+        print(f"飞书里的名称：{definition.get('approval_name')}")
+        for f in fields:
+            print(f"  {f.name}（{f.type}{'，必填' if f.required else ''}{'' if f.fillable else '，代拟时不会填'}）"
+                  + (f" 选项：{'、'.join(f.options)}" if f.options else ""))
+        print("审批节点：" + "、".join(str(n.get("name") or "（没有名称）") for n in definition.get("node_list") or []))
+        print(f"不能代拟：{why}" if (why := cannot_file(definition, fields)) else "可以代拟")
+    except (FeishuError, OSError, ValueError) as exc:
+        print(f"审批操作失败：{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _print_schedule(task: dict) -> None:
     state = f"下次 {format_time(next_time(task, time.time()))}" if task["enabled"] else "已暂停"
     print(f"[{task['id']}] {task['name']} group={task['group_id']} {describe(task)} {state}")
@@ -1316,6 +1418,40 @@ def _booking(
         lambda text: _alert(store, notify, text), is_supervisor, bot_id)
 
 
+def _applying(
+    store: Store, adapter: FeishuAdapter, inbox: Inbox, notify, bot_id: Callable[[], str] = str,
+) -> Applying:
+    return Applying(
+        store.filings, store.coworker, adapter, inbox,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
+        lambda item: _deliver(store, adapter, store.approvals.create_filing(
+            item["id"], item["requester"] or item["requester_open_id"])),
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
+        lambda open_id: (store.people.find_active(open_id=open_id) or {}).get("name", ""), bot_id)
+
+
+def _prechecking(store: Store, adapter: FeishuAdapter, notify) -> Prechecking:
+    def send(open_id: str, title: str, lines: list[str], record: dict | None) -> None:
+        if record is None:
+            adapter.send_private_card(open_id, notice_card(title, lines))
+            return
+        ticket = store.approvals.create_precheck(record)
+        try:
+            adapter.send_private_card(open_id, notice_card(title, [
+                *lines, "点下面的按钮，会把审批编号和各项结论登记到表格，不含审批内容；不点就不登记。"],
+                ticket.request["id"], "把预审结果登记到表格"))
+        except Exception:
+            store.approvals.void(ticket.request["id"])
+            raise
+
+    return Prechecking(
+        store.prechecks, store.coworker, adapter,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name, background=True),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"), send,
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text))
+
+
 def _alert(store: Store, notify, text: str) -> bool:
     """私聊通知直属上级，返回是否送达。"""
     try:
@@ -1329,11 +1465,12 @@ def _auto_drafter(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
     questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
     bot_id: Callable[[], str] = str, writing: Writing | None = None, tasking: Tasking | None = None,
-    booking: Booking | None = None,
+    booking: Booking | None = None, applying: Applying | None = None,
+    prechecking: Prechecking | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
-    if not profile.model_groups:
+    if not profile.model_groups and not any(t.checks for t in profile.approval_types):
         raise ValueError("档案未授权把任何群的消息发给模型，见 docs/MODEL-DESIGN.md")
     if ModelClient.from_env(profile.model_name).host != profile.model_host:
         raise ValueError("配置的模型服务与档案授权的不一致")
@@ -1396,11 +1533,12 @@ def _auto_drafter(
         lambda text: _alert(store, notify, text), questions, collect if schedule else None, usage, only, check, patrol,
         send, private, writing,
         lambda proposal_id: any(
-            store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO, KIND_MEETING)),
+            store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO, KIND_MEETING, KIND_FILING)),
         tasking, booking, lambda group_id: store.learned.groups().get(group_id, {}).get("name") or group_id,
         lambda job, text: adapter.send_text(
             job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
+        applying, prechecking,
     )
 
 
@@ -1408,7 +1546,7 @@ def _withdraw_recalled(store: Store, message_id: str) -> None:
     """消息被撤回：作废由它而来的、还没发出的草稿和还没批准的提议。已经批准的照办。"""
     if store.drafts.withdraw(message_id):
         print(f"[recall] {message_id} 已撤回，草稿作废")
-    for proposals in (store.changes, store.todos, store.meetings):
+    for proposals in (store.changes, store.todos, store.meetings, store.filings):
         item = proposals.find_message(message_id)
         if item is None or item["status"] not in (PROPOSAL_PENDING, MEETING_CHOOSING):
             continue
@@ -1560,6 +1698,18 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def about_approval(message, queued: list) -> bool:
+        """「@机器人 我的审批」「提交审批「请假」：……」这类：排队处理，结果私聊告知。群没有授权的，当普通提问。"""
+        types = types_for(store.coworker.load().profile.approval_types, message.chat_id)
+        text = name_mentions(question_for(message, bot_id), message)
+        if not types or parse_filing_request(text, [t.name for t in types]) is None:
+            return False
+        person = store.people.find_active(open_id=message.sender_id)
+        if drafter.queue.add(message, text, filing=True, requester_name=person["name"] if person else ""):
+            queued.append(message)
+            drafter.wake()
+        return True
+
     def acknowledge(message) -> None:
         """给排上队的提问加一个表情：马上处理，还是前面有人。加不上不影响回答。"""
         nonlocal reaction_error
@@ -1583,6 +1733,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
             if (not about_todo(message, taught, queued) and not about_meeting(message, queued)
+                    and not about_approval(message, queued)
                     and not ask_to_write(message, taught, is_new, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
                 queued.append(message)
@@ -1596,7 +1747,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         return [*([message.reply_to] if message.reply_to else []), *own]
 
     def is_command(message) -> bool:
-        """群里对它下的指令：记住、教做法、写资料、建任务和任务指令、会议的各种要求。这些另有审批或记录，自动了解团队时不整理。"""
+        """群里对它下的指令：记住、教做法、写资料、建任务和任务指令、会议和审批的各种要求。这些另有审批或记录，自动了解团队时不整理。"""
         text = question_for(message, bot_id)
         if args.teach and parse_remember(text) is not None:  # 教做法也以「记住」开头
             return True
@@ -1604,6 +1755,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if message.chat_id in profile.task_groups and (parse_create(text) or parse_todo_command(text)):
             return True
         if message.chat_id in profile.meeting_groups and parse_meeting_request(text):
+            return True
+        types = types_for(profile.approval_types, message.chat_id)
+        if types and parse_filing_request(text, [t.name for t in types]):
             return True
         return parse_request(text) is not None and bool(for_group(profile.documents, message.chat_id))
 
@@ -1697,6 +1851,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         lambda: bot_id)
     tasking = _tasking(store, adapter, inbox, notify, lambda: bot_id, only)
     booking = _booking(store, adapter, inbox, notify, lambda: bot_id)
+    applying = _applying(store, adapter, inbox, notify, lambda: bot_id)
+    prechecking = _prechecking(store, adapter, notify)
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1712,7 +1868,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id, writing, tasking, booking)
+                lambda: bot_id, writing, tasking, booking, applying, prechecking)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -1805,6 +1961,15 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             else:
                 booking.report_rejected(item_id, open_id)
             return
+        if kind == KIND_FILING:
+            if outcome.approved:
+                applying.finish_approved(outcome.request["target"])
+            else:
+                print(f"[filing] 审批单 [{outcome.request['target']}] 申请人没有提交")
+            return
+        if kind == KIND_PRECHECK:
+            prechecking.save(outcome.request["target"])
+            return
         if kind == KIND_REQUIREMENTS:
             print(f"[requirements] 新的工作要求{'已生效' if outcome.approved else '未获批准'}")
             return
@@ -1847,6 +2012,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             if not outcome.decided:
                 return toast_response(outcome.message)
             decided.append(outcome)
+            if outcome.request["kind"] == KIND_PRECHECK:  # 意见只在这张卡片上，不能换掉
+                return done_response("正在登记，结果会私聊告诉你")
             note = {
                 (KIND_DRAFT, True): "发送失败时会另行通知。",
                 (KIND_DRAFT, False): "这条草稿不会发送。",
@@ -1860,6 +2027,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 (KIND_TODO, False): "不会建任务。",
                 (KIND_MEETING, True): "正在办，结果会私聊告诉你。",
                 (KIND_MEETING, False): "不会办。",
+                (KIND_FILING, True): "正在提交，结果会私聊告诉你。",
+                (KIND_FILING, False): "没有提交，内容也不再保留。",
                 (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
                 (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
                 (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
@@ -1870,10 +2039,18 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 [*outcome.lines, note], outcome.approved,
             )
 
+        def on_approval(task) -> None:
+            """审批单到了某人手里：登记过清单的排队预审。没开自动起草的不处理。"""
+            if drafter is None or not args.auto_draft or only or not prechecking.wants(task):
+                return
+            if drafter.queue.add_precheck(task):
+                print(f"[precheck] 审批任务 {task.task_id} 已排队预审")
+                drafter.wake()
+
         status, body = process_webhook(
             payload, adapter, store.readable_groups(only),
             lambda message: sink(message, taught, queued), on_ignored,
-            on_private, on_card, on_recall,
+            on_private, on_card, on_recall, on_approval,
         )
 
         def after() -> None:
@@ -1977,6 +2154,11 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（每个任务、每条提醒都要批准）")
     if args.auto_draft and profile.meeting_groups:
         print(f"可以查忙闲、提出约会议的群：{'、'.join(profile.meeting_groups)}（约会议、改期、取消都要批准）")
+    if args.auto_draft and (usable := [t for t in profile.approval_types if t.groups]):
+        print(f"可以查进度、代拟的飞书审批：{'；'.join(map(_describe_type, usable))}（申请人本人确认后才提交）")
+    if args.auto_draft and (checked := [t.name for t in profile.approval_types if t.checks]):
+        print(f"会预审的飞书审批：{'、'.join(checked)}（内容发给 {profile.model_host}，意见只私聊给审批人）"
+              + ("；注意：用了 --groups 缩小范围，这次不预审" if only else ""))
     if args.auto_draft and profile.file_groups:
         sees = ModelClient.from_env(profile.model_name).images
         print(f"可以读文件和图片的群：{'、'.join(profile.file_groups)}（只读提问所指的；"
@@ -1996,6 +2178,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     writing.recover(lambda text: _alert(store, notify, text))
     tasking.recover()
     booking.recover()
+    applying.recover()
+    store.prechecks.recover()
     if drafter is not None:
         print(f"告诉模型的时间按本机时区：现在是 {format_time(time.time())}，"
               "不对请设置环境变量 TZ 后重启")
@@ -2074,6 +2258,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--meeting-groups", default="",
                         help="可以查群成员忙闲、提出约会议的群 ID，逗号分隔；约会议、改期、取消仍逐条批准"
                              "（须在 --model-groups 内，不能是敏感群；有外部人员的群可以，但外部人员不能提出）")
+    p_init.add_argument("--approval", action="append", nargs=3, metavar=("名称", "编码", "群ID"),
+                        help="登记一种可以查进度、代拟的飞书审批，群 ID 可用逗号分隔；只做预审的群 ID 写空字符串"
+                             "（群须在 --model-groups 内，不能是敏感群或外部群）；可写多次")
+    p_init.add_argument("--precheck", action="append", nargs=2, metavar=("名称", "清单文件"),
+                        help="这种审批到了审批人手里时，按清单预审并私聊给审批人；文件里一行一项，最多 10 项；"
+                             "审批单内容和附件会发给模型；可写多次")
+    p_init.add_argument("--precheck-nodes", action="append", nargs=2, metavar=("名称", "节点"),
+                        help="只预审这些审批节点，逗号分隔；不写则每个节点都预审")
+    p_init.add_argument("--precheck-table", action="append", nargs=2, metavar=("名称", "表格链接"),
+                        help="审批人点按钮后，把预审结论登记到这张多维表格")
     p_init.add_argument("--file-groups", default="",
                         help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）")
@@ -2092,7 +2286,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、可以用的飞书审批，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2126,6 +2320,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--meeting-groups", default=None,
                             help="可以查群成员忙闲、提出约会议的群 ID，逗号分隔，整份替换；约会议、改期、"
                                  "取消仍逐条批准；填空字符串则全部收回")
+    p_handover.add_argument("--approval", action="append", nargs=3, metavar=("名称", "编码", "群ID"),
+                            help="登记一种可以查进度、代拟的飞书审批，群 ID 可用逗号分隔；只做预审的群 ID 写空字符串"
+                                 "（群须在 --model-groups 内，不能是敏感群或外部群）；同名的整条替换，预审要重新写明；可写多次")
+    p_handover.add_argument("--precheck", action="append", nargs=2, metavar=("名称", "清单文件"),
+                            help="这种审批到了审批人手里时，按清单预审并私聊给审批人；文件里一行一项，最多 10 项；"
+                                 "审批单内容和附件会发给模型；可写多次")
+    p_handover.add_argument("--precheck-nodes", action="append", nargs=2, metavar=("名称", "节点"),
+                            help="只预审这些审批节点，逗号分隔；不写则每个节点都预审")
+    p_handover.add_argument("--precheck-table", action="append", nargs=2, metavar=("名称", "表格链接"),
+                            help="审批人点按钮后，把预审结论登记到这张多维表格")
+    p_handover.add_argument("--remove-approval", action="append", metavar="名称",
+                            help="撤回一种审批，不再查、代拟和预审；可写多次")
+    p_handover.add_argument("--remove-precheck", action="append", metavar="名称",
+                            help="不再预审这种审批，查进度和代拟不变；可写多次")
     p_handover.add_argument("--file-groups", default=None,
                             help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔，整份替换；"
                                  "填空字符串则全部收回")
@@ -2285,6 +2493,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_meeting_request.add_argument("number", type=int, help="会议号")
     p_meeting_request.add_argument("--by", default="admin", help="操作人（记审计）")
     p_meeting.set_defaults(func=cmd_meeting)
+
+    p_approval = sub.add_parser("approval", help="飞书审批的登记、代拟和预审（见 docs/MODEL-DESIGN.md）")
+    approval_sub = p_approval.add_subparsers(dest="approval_action", required=True)
+    approval_sub.add_parser("list", help="登记了哪些审批，预审清单是什么")
+    p_approval_history = approval_sub.add_parser("history", help="最近代拟和预审的结果，不含审批内容")
+    p_approval_history.add_argument("-n", type=_positive, default=20)
+    p_approval_show = approval_sub.add_parser("show", help="读一种审批的表单和节点，看能不能代拟")
+    p_approval_show.add_argument("name", help="登记的名称，还没登记的写审批编码")
+    p_approval_subscribe = approval_sub.add_parser(
+        "subscribe", help="订阅一种审批的进展，预审要靠它触发；每种审批一次")
+    p_approval_subscribe.add_argument("name", help="登记的名称")
+    p_approval_subscribe.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_approval.set_defaults(func=cmd_approval)
 
     p_schedule = sub.add_parser(
         "schedule", help="定时任务：到点自动起草，仍须人工批准（见 docs/MODEL-DESIGN.md）")

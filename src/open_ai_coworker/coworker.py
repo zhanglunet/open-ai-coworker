@@ -7,6 +7,8 @@
 任务的提议为 approvals → coworker → todos，执行时为 建任务锁 → coworker 或 todos；
 提醒为 coworker → drafts，发送前核对为 发送锁 → todos。
 会议的提议为 approvals → coworker → meetings，执行时为 办会议锁 → coworker 或 meetings。
+代拟的审批单为 approvals → coworker → filings，提交时为 提交锁 → coworker 或 filings；
+登记预审结果为 approvals → coworker → prechecks。
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from .approval_types import ApprovalEdits
 from .audit import AuditLog
 from .documents import Document, grant_write
 from .drafts import DraftQueue
@@ -59,6 +62,7 @@ def _handover_profile(
     add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
     write_grants: list[tuple[str, list[str]]] | None = None, task_groups: list[str] | None = None,
     file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
+    approvals: ApprovalEdits | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -102,12 +106,14 @@ def _handover_profile(
         data["file_groups"] = file_groups
     if meeting_groups is not None:
         data["meeting_groups"] = meeting_groups
+    if approvals is not None:
+        data["approval_types"] = [t.to_dict() for t in approvals.apply(old.approval_types)]
     new = CoworkerProfile.from_dict(data)
     if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
               "auto_reply_groups", "auto_learn", "private_chat_users", "documents", "task_groups",
-              "file_groups", "meeting_groups")
+              "file_groups", "meeting_groups", "approval_types")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -184,8 +190,9 @@ class CoworkerStore:
         add_documents: list[Document] | None = None, remove_documents: list[str] | None = None,
         write_grants: list[tuple[str, list[str]]] | None = None, task_groups: list[str] | None = None,
         file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
+        approvals: ApprovalEdits | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群、可以用的飞书审批，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -200,7 +207,8 @@ class CoworkerStore:
             new = _handover_profile(
                 old, supervisor, department, department_approver, draft_approvers,
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
-                add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups)
+                add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
+                approvals)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -229,6 +237,8 @@ class CoworkerStore:
                 f"task_groups={','.join(old.task_groups) or '-'} -> {','.join(new.task_groups) or '-'} "
                 f"file_groups={','.join(old.file_groups) or '-'} -> {','.join(new.file_groups) or '-'} "
                 f"meeting_groups={','.join(old.meeting_groups) or '-'} -> {','.join(new.meeting_groups) or '-'} "
+                f"approval_types={','.join(t.name for t in old.approval_types) or '-'} -> "
+                f"{','.join(t.name for t in new.approval_types) or '-'} "
                 f"status={current.status} revoked_drafts={revoked}",
             )
             if not suspended:

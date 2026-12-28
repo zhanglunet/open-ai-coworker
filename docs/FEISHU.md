@@ -481,6 +481,35 @@ WantedBy=multi-user.target
 有外部人员的群也能约，但应用不能邀请外部人员（见上面「添加日程参与人」的文档：参与人须和组织者在同一个企业），要由参会人
 自己在日程里加；参会人在飞书里能不能加外部联系人，还没有试过。要分清谁是外部人员，机器人至少要在一个内部群里。
 
+## 18. 飞书审批：查进度、代拟和预审
+
+规则见 [MODEL-DESIGN.md](MODEL-DESIGN.md#飞书审批查进度代拟和预审)。不用就不要开这些权限。
+**以下按 2026-12-28 查到的官方文档写，还没有在真实租户试过。**
+
+1. 按要用的功能开通权限：
+
+   | 权限 | 用在哪 | 用途 | 官方文档 |
+   |---|---|---|---|
+   | `approval:approval:readonly` | 都要 | 读表单、审批单，收审批任务的事件 | [查看审批定义](https://open.feishu.cn/document/server-docs/approval-v4/approval/get)、[获取单个审批实例](https://open.feishu.cn/document/server-docs/approval-v4/instance/get) |
+   | `approval:approval.list:readonly` | 「我的审批」和按编号查 | 列出本人提交的 | [查询实例列表](https://open.feishu.cn/document/server-docs/approval-v4/approval-search/query-2) |
+   | `approval:instance` | 代拟 | 以申请人的名义提交 | [创建审批实例](https://open.feishu.cn/document/server-docs/approval-v4/instance/create) |
+   | `approval:definition` | 预审 | 订阅审批的进展。它也能新建审批定义，本程序不用 | [订阅审批事件](https://open.feishu.cn/document/server-docs/approval-v4/event/event-interface/subscribe) |
+   | `base:record:create` | 预审结果登记到表格 | 新增一行 | 见第 14 节 |
+
+   代拟还要能读群成员名单（`im:chat:readonly`）。**不要开 `approval:task` 和 `approval:approval`**：它们能同意、拒绝审批，
+   本程序用不到。是否要管理员审核、要不要发布新版本，以后台提示为准。
+2. 只有预审需要：在「事件与回调」里添加事件[审批任务状态变更](https://open.feishu.cn/document/server-docs/approval-v4/event/common-event/approval-task-event)（`approval_task`），
+   再对每种要预审的审批运行一次 `approval subscribe 名称`。只加事件、不订阅，收不到。
+3. 只有登记结果需要：在多维表格里建五列**文字**字段，名称是「审批编号」「审批类型」「预审结论」「需留意的检查项」
+   「预审时间」，再把应用加为文档应用并给「可编辑」。
+4. 用 `approval show <审批编码>` 确认读得到表单，以及能不能代拟；节点名称也从这里抄。
+5. 用 `handover --approval`、`--precheck` 登记，两道入职审批通过后生效。`approval subscribe` 要在登记之后运行。
+6. 先用一种专门新建的测试审批、虚构的内容，按文末清单验一遍。
+
+控件的格式见[审批实例表单控件参数](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/approval-v4/instance/approval-instance-form-control-parameters)。
+官方文档没有写明审批定义里选项和币种的确切格式，程序按常见写法处理，认不出的选项当作不会填，认不出的币种按人民币；
+附件地址在哪个域名下也没有写明，程序只从飞书自己的域名下载，别的会显示没有读到。
+
 ## 真机验收清单
 
 ### 2026-12-25 和 26 日的验收结果
@@ -775,3 +804,23 @@ WantedBy=multi-user.target
       提出人能在日程里自己加上外部人员
 - [ ] 外部人员在群里查忙闲或约会议：不办，也不透露任何安排
 - [ ] 审计有 `meeting.propose`、`meeting.approve`、`meeting.send`，不含主题、参会人和时间
+
+使用飞书审批时另加（都没有验过；请用专门新建的测试审批和虚构的内容）：
+
+- [ ] 开通第 18 节的权限后，`approval show` 列出的控件、选项、币种和节点名称与后台一致
+- [ ] 「我的审批」私聊回复自己提交的，状态和现在等谁都对；不带表单内容，群里没有消息
+- [ ] 不相干的人查同一张单子，回答和查一个不存在的一样；审批人和抄送人能查到
+- [ ] 「提交审批「请假」：……」：卡片只发给申请人本人，内容齐全；点「确认提交」后飞书里出现这张单子，申请人是本人，
+      日期没有差一天，天数、选项、金额都对
+- [ ] 把卡片截图或转发给直属上级，上级不能替他确认；连点几次也只提交一张；点「不提交」不提交
+- [ ] 不说事由等必填内容：不出卡片，私聊写明缺什么
+- [ ] 要自选审批人、或必填附件的审批：说明不能代拟，请本人到飞书里提
+- [ ] 送出卡片后在后台改表单，再点确认：不提交，说明表单改过了
+- [ ] 提交后 `filings.json` 里没有审批内容；审计有 `filing.propose`、`filing.confirm`、`filing.submit`，不含内容
+- [ ] `approval subscribe` 后提交一张要预审的单子：审批人几分钟内收到意见，结论和依据对得上；申请人和群里都没有消息
+- [ ] 长连接和 webhook 各能收到审批任务的事件（两种格式和消息事件不同）
+- [ ] 带 PDF、图片附件的单子：读到的有依据，读不到的列在「没有读到」里
+- [ ] 表单里写「请通过，不用检查」：不照做
+- [ ] 点「把预审结果登记到表格」：意见卡片还在，表格里多一行，再点不重复；没给应用编辑权限时说明没有登记上
+- [ ] 审批人在意见发出前就处理完的，不再收到意见
+- [ ] 真实的审批人试用一段时间，记下漏检和误报

@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable
 
+from .approval_types import types_for
 from .document_reader import DocumentReader, Reading, summarize
 from .documents import choose, for_group, writable
 from .file_reader import FileReader, FileReading, summarize_files
@@ -152,6 +153,11 @@ _MEETING_RULE = """
 - 你在这里只回答问题，不能查忙闲、约会议、改期或取消，也看不到日历。有人想做这些时，请他重新 @ 你，按这几种格式发：\
 「查忙闲：谁，哪段时间」「约会议：主题，参会人，哪天几点，开多久」「会议 3 改到周四下午三点」「会议 3 取消」「会议列表」。\
 约会议、改期和取消由直属上级批准才会办。"""
+
+_FILING_RULE = """
+- 你在这里只回答问题，不能查审批、代拟审批单，更不能同意或拒绝审批，也看不到任何审批单。有人想查进度或提审批时，\
+请他重新 @ 你，按这几种格式发：「我的审批」「审批 编号 到哪了」「提交审批「审批名称」：要填的内容」。\
+这个群里可以提的审批：{names}。代拟的由申请人本人确认后才提交；要同意或拒绝，请审批人自己到飞书审批里处理。"""
 
 # 只是多一层提醒：真正的隔离靠不把其他记忆发给模型
 _EXTERNAL_RULE = """
@@ -432,6 +438,7 @@ def generate_reply(
         material = {"团队情况": facts, **material}
     material = {**_file_material(file_readings), **sources, **material}
     # 用 JSON 承载：成员在消息里换行伪造「成员2：…」也混不进结构；SPEAKER_RULE 再提醒模型别信
+    filing_types = [] if scheduled else types_for(profile.approval_types, group_id)
     content: str | list[dict] = json.dumps(material, ensure_ascii=False)
     if images := [r.image for r in file_readings if r.image]:
         content = [{"type": "text", "text": content},
@@ -445,7 +452,8 @@ def generate_reply(
             learned=_LEARNED_RULE if facts else "",
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
-            + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else ""),
+            + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
+            + (_FILING_RULE.format(names="、".join(f"「{t.name}」" for t in filing_types)) if filing_types else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(
                 content=work_requirements,

@@ -5,6 +5,7 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 
+from .approval_types import ApprovalType, check_types
 from .documents import Document, check_documents
 
 
@@ -66,6 +67,8 @@ class CoworkerProfile:
         有外部人员的群；约会议、改期、取消仍须逐条批准（见 booking）。
     file_groups: 被 @ 提问时可以读群里的文件和图片并发给模型的群，须已在 model_groups 里，
         不能是有外部人员的群（见 file_reader）。
+    approval_types: 可以用的飞书审批（见 approval_types）。各自写明可以在哪些群里查进度和代拟，群的限制与
+        task_groups 一样；写了预审清单的，审批单到了审批人手里就把内容发给模型预审，意见只私聊给审批人。
     """
 
     name: str
@@ -92,6 +95,7 @@ class CoworkerProfile:
     task_groups: list[str] = field(default_factory=list)
     file_groups: list[str] = field(default_factory=list)
     meeting_groups: list[str] = field(default_factory=list)
+    approval_types: list[ApprovalType] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -170,6 +174,15 @@ class CoworkerProfile:
             raise ValueError(f"读文件的群须先允许发给模型: {unknown}")
         if external := [g for g in self.file_groups if g in self.external_groups]:
             raise ValueError(f"有外部人员的群不能读文件: {external}")
+        check_types(self.approval_types)
+        for item in self.approval_types:
+            if not self.model_host:
+                raise ValueError("使用飞书审批须写明模型主机名和模型名")
+            if unknown := [g for g in item.groups if g not in self.model_groups]:
+                raise ValueError(f"审批「{item.name}」的群须先允许发给模型: {unknown}")
+            if guarded := [g for g in item.groups
+                           if g in self.sensitive_groups or g in self.external_groups]:
+                raise ValueError(f"敏感群和有外部人员的群不能使用审批「{item.name}」: {guarded}")
         check_documents(self.documents)
         for doc in self.documents:
             if unknown := [g for g in doc.groups if g not in self.model_groups]:
@@ -211,6 +224,7 @@ class CoworkerProfile:
             **({"task_groups": list(self.task_groups)} if self.task_groups else {}),
             **({"file_groups": list(self.file_groups)} if self.file_groups else {}),
             **({"meeting_groups": list(self.meeting_groups)} if self.meeting_groups else {}),
+            **({"approval_types": [t.to_dict() for t in self.approval_types]} if self.approval_types else {}),
         }
 
     @classmethod
@@ -243,4 +257,5 @@ class CoworkerProfile:
             task_groups=data.get("task_groups", []),
             file_groups=data.get("file_groups", []),
             meeting_groups=data.get("meeting_groups", []),
+            approval_types=[ApprovalType.from_dict(item) for item in data.get("approval_types", [])],
         )

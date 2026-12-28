@@ -17,7 +17,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
@@ -31,18 +31,21 @@
   - 函数 `write_json(path, data)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - 类 `CardAction`
+  - 类 `ApprovalTask`
   - 类 `FeishuError`
   - 类 `FeishuConfigError`
   - 类 `FileTooLarge`
   - 类 `Attachment`
   - 类 `FeishuVerificationError`
-  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `chat_member_tenants(self, chat_id)`, `history(self, chat_id, start, end)`, `attachments(self, message_id)`, `download(self, message_id, key, kind, limit)`, `wiki_node(self, token)`, `document_text(self, token)`, `table_fields(self, app_token, table_id, view_id)`, `table_records(self, app_token, table_id, view_id, field_names, limit)`, `table_record(self, app_token, table_id, record_id)`, `add_record(self, app_token, table_id, fields, client_token)`, `update_record(self, app_token, table_id, record_id, fields, client_token)`, `append_text(self, document_id, paragraphs, client_token)`, `create_task(self, title, description, assignee, due, client_token)`, `get_task(self, guid)`, `free_busy(self, open_ids, start, end)`, `own_calendar(self)`, `create_event(self, calendar_id, title, description, start, end, client_token, open_invite)`, `invite(self, calendar_id, event_id, open_ids)`, `get_event(self, calendar_id, event_id, attendees)`, `move_event(self, calendar_id, event_id, start, end)`, `delete_event(self, calendar_id, event_id, notify)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `react(self, message_id, emoji)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`, `parse_recall(self, payload)`
-  - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id)`
+  - 类 `FeishuAdapter`：`from_env(cls, env, transport, require_verification_token, long_connection)`, `encrypted(self)`, `tenant_access_token(self)`, `bot_open_id(self)`, `joined_chats(self)`, `chat_members(self, chat_id)`, `chat_member_tenants(self, chat_id)`, `history(self, chat_id, start, end)`, `attachments(self, message_id)`, `download(self, message_id, key, kind, limit)`, `wiki_node(self, token)`, `document_text(self, token)`, `table_fields(self, app_token, table_id, view_id)`, `table_records(self, app_token, table_id, view_id, field_names, limit)`, `table_record(self, app_token, table_id, record_id)`, `add_record(self, app_token, table_id, fields, client_token)`, `update_record(self, app_token, table_id, record_id, fields, client_token)`, `append_text(self, document_id, paragraphs, client_token)`, `create_task(self, title, description, assignee, due, client_token)`, `get_task(self, guid)`, `free_busy(self, open_ids, start, end)`, `own_calendar(self)`, `create_event(self, calendar_id, title, description, start, end, client_token, open_invite)`, `invite(self, calendar_id, event_id, open_ids)`, `get_event(self, calendar_id, event_id, attendees)`, `move_event(self, calendar_id, event_id, start, end)`, `delete_event(self, calendar_id, event_id, notify)`, `approval_definition(self, code)`, `subscribe_approval(self, code)`, `approval_instance(self, instance_code)`, `approvals_of(self, code, open_id, start, end)`, `submit_approval(self, code, open_id, widgets, uuid)`, `approval_file(self, url, limit)`, `send_text(self, chat_id, content, dedup_key, reply_to)`, `react(self, message_id, emoji)`, `send_private_text(self, open_id, content)`, `send_private_card(self, open_id, card)`, `decode_callback(self, raw, headers)`, `handle_event(self, payload)`, `parse_event(self, payload)`, `parse_card_action(self, payload)`, `parse_recall(self, payload)`, `parse_approval_task(self, payload)`
+  - 函数 `approval_card(title, lines, request_id, approve_label, person_open_id, reject_label)`
+  - 函数 `notice_card(title, lines, request_id, label)`
   - 函数 `toast_response(message)`
+  - 函数 `done_response(message)`
   - 函数 `decision_response(message, lines, approved)`
   - 函数 `urllib_transport(method, url, headers, body)`
   - 函数 `urllib_download(url, headers, limit)`
-  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall)`
+  - 函数 `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall, on_approval)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
   - 函数 `crypto_available()`
   - 函数 `sign(timestamp, nonce, encrypt_key, raw)`
@@ -69,6 +72,7 @@
   - 函数 `cmd_change(store, args)`
   - 函数 `cmd_todo(store, args)`
   - 函数 `cmd_meeting(store, args)`
+  - 函数 `cmd_approval(store, args)`
   - 函数 `cmd_schedule(store, args)`
   - 函数 `cmd_patrol(store, args)`
   - 函数 `cmd_tasknet(store, args)`
