@@ -30,8 +30,12 @@ BASE_URL_ENV = "COWORKER_MODEL_BASE_URL"
 API_KEY_ENV = "COWORKER_MODEL_API_KEY"
 OPTIONS_ENV = "COWORKER_MODEL_OPTIONS"
 IMAGES_ENV = "COWORKER_MODEL_IMAGES"  # 设为 on 表示所用模型能看图
+TIMEOUT_ENV = "COWORKER_MODEL_TIMEOUT"
+BACKGROUND_TIMEOUT_ENV = "COWORKER_MODEL_BACKGROUND_TIMEOUT"
 
-TIMEOUT_SECONDS = 60
+TIMEOUT_SECONDS = 120  # 有人在等的：提问、写资料、建任务、约会议
+BACKGROUND_TIMEOUT_SECONDS = 300  # 没人在等的：定时任务、巡检、自动了解团队
+MAX_TIMEOUT_SECONDS = 900
 TIMEOUT_GRACE_SECONDS = 0.5
 MAX_RETRIES = 2
 MAX_RETRY_WAIT_SECONDS = 30
@@ -99,6 +103,13 @@ def _parse_base_url(base_url: str) -> tuple[str, str]:
     return base_url.strip().rstrip("/"), host
 
 
+def _timeout_from_env(env: Mapping[str, str], name: str, default: int) -> int:
+    text = (env.get(name) or "").strip() or str(default)
+    if not re.fullmatch(r"[0-9]{1,4}", text) or not 1 <= int(text) <= MAX_TIMEOUT_SECONDS:
+        raise ModelConfigError(f"环境变量 {name} 须是 1 到 {MAX_TIMEOUT_SECONDS} 的整数（秒）")
+    return int(text)
+
+
 def _token_count(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
@@ -134,11 +145,11 @@ class ModelClient:
 
     @classmethod
     def from_env(
-        cls, model: str, env: Mapping[str, str] | None = None, **kwargs
+        cls, model: str, env: Mapping[str, str] | None = None, background: bool = False, **kwargs
     ) -> "ModelClient":
-        """地址、密钥和附加参数（JSON 对象）取自环境变量。
+        """地址、密钥、附加参数（JSON 对象）和等待时间取自环境变量。
 
-        密钥可为空（部分自建服务不需要）。
+        密钥可为空（部分自建服务不需要）。background 表示没人在等结果，可以等得更久。
         """
         env = os.environ if env is None else env
         if not env.get(BASE_URL_ENV):
@@ -152,6 +163,10 @@ class ModelClient:
         images = (env.get(IMAGES_ENV) or "off").strip().lower()
         if images not in ("on", "off"):
             raise ModelConfigError(f"环境变量 {IMAGES_ENV} 只能是 on 或 off")
+        # 两个都检查：填错了在启动时就报，不等到定时任务运行
+        timeout = _timeout_from_env(env, TIMEOUT_ENV, TIMEOUT_SECONDS)
+        background_timeout = _timeout_from_env(env, BACKGROUND_TIMEOUT_ENV, BACKGROUND_TIMEOUT_SECONDS)
+        kwargs.setdefault("timeout", background_timeout if background else timeout)
         return cls(
             env[BASE_URL_ENV], model, api_key=env.get(API_KEY_ENV, ""), options=options,
             images=images == "on", **kwargs
@@ -160,7 +175,7 @@ class ModelClient:
     def complete(
         self, messages: list[dict], before_send: Callable[[], None] | None = None
     ) -> Completion:
-        """调用一次模型。429、5xx 和网络错误最多重试 2 次。
+        """调用一次模型。429、5xx 和网络错误最多重试 2 次；超时不重试。
 
         before_send 在每次发送（含重试）前调用，抛错即中止。
         """
@@ -195,10 +210,14 @@ class ModelClient:
         try:
             raw, error = results.get(timeout=self._timeout + TIMEOUT_GRACE_SECONDS)
         except queue.Empty:
-            raise _Retryable("模型服务网络错误：TimeoutError") from None
+            raise self._timed_out() from None
         if error is not None:
             raise error
         return raw
+
+    def _timed_out(self) -> ModelError:
+        """不重试：同样的内容多半还是超时，服务端却可能每次都计费。"""
+        return ModelError(f"模型服务超时：等了 {self._timeout:g} 秒没有返回完整结果")
 
     def _request(self, data: bytes) -> bytes:
         headers = {"Content-Type": "application/json; charset=utf-8"}
@@ -216,6 +235,8 @@ class ModelClient:
                 self._raise_http_error(exc, deadline)
         except (OSError, http.client.HTTPException) as exc:
             reason = getattr(exc, "reason", exc)
+            if isinstance(reason, TimeoutError):
+                raise self._timed_out() from None
             raise _Retryable(f"模型服务网络错误：{type(reason).__name__}") from None
 
     @staticmethod

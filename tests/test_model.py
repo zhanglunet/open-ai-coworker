@@ -7,6 +7,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
+from urllib.error import URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -162,22 +163,41 @@ class ModelClientTest(FakeServerCase):
         self.addCleanup(server.shutdown)
         self.addCleanup(stop.set)
         started = time.monotonic()
-        with mock.patch("open_ai_coworker.model.MAX_RETRIES", 0):
-            with self.assertRaises(ModelError) as ctx:
-                self.client(f"http://127.0.0.1:{server.server_port}", timeout=0.2).complete(MESSAGES)
+        with self.assertRaises(ModelError) as ctx:
+            self.client(f"http://127.0.0.1:{server.server_port}", timeout=0.2).complete(MESSAGES)
         return str(ctx.exception), time.monotonic() - started
 
     def test_total_timeout_covers_every_phase(self):
         for phase, prefix, expected in (
-            ("状态行", b"", "TimeoutError"),
-            ("响应头", b"HTTP/1.0 200 OK\r\nX-Slow: ", "TimeoutError"),
-            ("正文", b"HTTP/1.0 200 OK\r\n\r\n", "TimeoutError"),
+            ("状态行", b"", "等了 0.2 秒"),
+            ("响应头", b"HTTP/1.0 200 OK\r\nX-Slow: ", "等了 0.2 秒"),
+            ("正文", b"HTTP/1.0 200 OK\r\n\r\n", "等了 0.2 秒"),
             ("错误正文", b"HTTP/1.0 400 Bad\r\n\r\n", "HTTP 400"),
         ):
             with self.subTest(phase=phase):
                 message, elapsed = self.slow_failure(prefix)
                 self.assertIn(expected, message)
                 self.assertLess(elapsed, 1.5)
+                self.assertEqual(self.waits, [])  # 超时不重试：多半还是超时，还可能重复计费
+
+    def test_connect_timeout_not_retried(self):
+        client = self.client("http://127.0.0.1:1/v1")
+        with mock.patch.object(client._opener, "open", side_effect=URLError(TimeoutError())) as opened:
+            with self.assertRaisesRegex(ModelError, "超时"):
+                client.complete(MESSAGES)
+        self.assertEqual((opened.call_count, self.waits), (1, []))
+
+    def test_wait_is_longer_when_nobody_is_waiting(self):
+        env = {"COWORKER_MODEL_BASE_URL": "https://model.example.com/v1"}
+        both = {**env, "COWORKER_MODEL_TIMEOUT": "90", "COWORKER_MODEL_BACKGROUND_TIMEOUT": "600"}
+        for values, expected in ((env, (120, 300)), (both, (90, 600))):
+            self.assertEqual(tuple(
+                ModelClient.from_env("m", values, background=background)._timeout
+                for background in (False, True)), expected)
+        for name in ("COWORKER_MODEL_TIMEOUT", "COWORKER_MODEL_BACKGROUND_TIMEOUT"):
+            for value in ("0", "901", "-1", "1.5", "一分钟"):
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ModelConfigError, name):
+                    ModelClient.from_env("m", {**env, name: value})
 
     def test_unusable_output_rejected(self):
         for response in (

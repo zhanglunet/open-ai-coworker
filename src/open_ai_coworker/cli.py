@@ -878,7 +878,7 @@ def _try_model(
     profile = store.load_onboarding().profile
     if not profile.model_host:
         raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
-    client = ModelClient.from_env(profile.model_name)
+    client = ModelClient.from_env(profile.model_name, background=scheduled)
     result, asked_at = "error", time.time()
     try:
         reply = generate_reply(
@@ -1105,7 +1105,7 @@ def _try_patrol(store: Store, group_id: str, actor: str) -> int:
         profile = store.load_onboarding().profile
         if not profile.model_host:
             raise ValueError("档案未授权使用模型，见 docs/MODEL-DESIGN.md")
-        client = ModelClient.from_env(profile.model_name)
+        client = ModelClient.from_env(profile.model_name, background=True)
         try:
             result = _patrol(
                 store, client, Inbox(store.dir / "inbox.jsonl"),
@@ -1124,7 +1124,7 @@ def _try_patrol(store: Store, group_id: str, actor: str) -> int:
             print(f"- {text}（{reason}）")
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
           f"{result.message_count} 条群消息；巡检时间按 {format_time(now)} 告诉模型）"
-          if result.message_count else "\n（最近没有群成员的文字消息，没有调用模型）")
+          if result.message_count else "\n（最近没有可能要提醒的消息，没有调用模型）")
     return 0
 
 
@@ -1345,7 +1345,8 @@ def _auto_drafter(
             raise ValueError("档案未授权使用模型")
         reply = generate_reply(
             store.coworker.load, job["group_id"], job["question"],
-            ModelClient.from_env(current.model_name), inbox, store.memory, usage,
+            ModelClient.from_env(current.model_name, background=is_scheduled(job)),
+            inbox, store.memory, usage,
             message_id=job["message_id"], asked_at=job["asked_at"],
             scheduled=is_scheduled(job), requirements=store.requirements,
             practices=store.practices, bot_id=bot_id(), learned=store.learned.for_model,
@@ -1362,7 +1363,7 @@ def _auto_drafter(
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
         now = time.time()
-        findings = _patrol(store, ModelClient.from_env(current.model_name), inbox, usage,
+        findings = _patrol(store, ModelClient.from_env(current.model_name, background=True), inbox, usage,
                            job["group_id"], now, job["message_id"]).findings
         return (reminder(findings, now) if findings else "",
                 [finding.message_id for finding in findings])
@@ -1719,7 +1720,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 # 一直运行，每次按当前档案判定，授权后不用重启
                 learner = Learner(
                     store.learned, store.coworker, store.audit, adapter,
-                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name, background=True),
                     UsageLog.from_env(store.dir / "usage.jsonl"),
                     lambda text: _alert(store, notify, text), bot_id, only, drafter.busy,
                     skip=is_command)

@@ -17,7 +17,7 @@ from open_ai_coworker import Inbox, InboundMessage, feishu, send_draft  # noqa: 
 from open_ai_coworker import inbox as inbox_module  # noqa: E402
 from open_ai_coworker.cli import _auto_drafter  # noqa: E402
 from open_ai_coworker.autodraft import AutoDrafter, JobQueue  # noqa: E402
-from open_ai_coworker.model import ModelError  # noqa: E402
+from open_ai_coworker.model import ModelClient, ModelError  # noqa: E402
 from open_ai_coworker.schedules import (  # noqa: E402
     ScheduleStore,
     describe,
@@ -545,6 +545,22 @@ class ScheduledPatrolTest(FeishuCase, FakeServerCase):
         super().setUp()
         self.alerts = []
 
+    def test_waits_longer_than_a_question_would(self):
+        self.start(self.FOUND)
+        post = ModelClient._post
+        limits = []
+
+        def record(client, data):
+            limits.append(client._timeout)
+            return post(client, data)
+
+        with mock.patch.object(ModelClient, "_post", record), mock.patch.dict(
+                os.environ, {"COWORKER_MODEL_TIMEOUT": "7", "COWORKER_MODEL_BACKGROUND_TIMEOUT": "70"}):
+            self.assertEqual(self.run_once()["status"], "done")
+            self.run_cli("patrol", "try", "--group", "g1")
+            self.run_cli("model", "try", "--group", "g1", "--content", "什么时候发布？")
+        self.assertEqual(limits, [70, 7])  # 试跑时那条已经提醒过，不再调用模型
+
     def test_reminder_approved_then_sent_to_same_group(self):
         self.start(self.FOUND)
         self.add_due_patrol()
@@ -577,7 +593,8 @@ class ScheduledPatrolTest(FeishuCase, FakeServerCase):
         self.store.drafts.reject(draft_id, "王经理")
         self.assertEqual(self.run_once()["draft_id"], "")
         self.assertEqual(len(self.store.drafts.list()), 1)
-        self.assertIn("已经提醒过", self.run_cli("patrol", "try", "--group", "g1")[1])
+        self.assertIn("没有调用模型", self.run_cli("patrol", "try", "--group", "g1")[1])
+        self.assertEqual(len(self.calls), 1)  # 只剩提醒过的，不再花钱问模型
 
     def test_failure_reported(self):
         self.start("不是清单")

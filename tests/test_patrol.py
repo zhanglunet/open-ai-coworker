@@ -204,8 +204,34 @@ class CheckTest(PatrolCase):
         first, second = self.say(QUESTION, 2 * DAY), self.say("谁有账号？", DAY)
         self.assertEqual(self.kept((1,), (2,), reminded={first}), [second])
         system, items = self.sent()
-        self.assertEqual([item.get("已提醒") for item in items], [True, None])
-        self.assertIn("已提醒", system)
+        self.assertEqual([item.get("不用列") for item in items], [True, None])
+        self.assertIn("不用列", system)
+
+    def test_model_is_told_what_cannot_be_reported(self):
+        late = self.say("周三前给初稿", 20 * HOUR)
+        answered = self.say(QUESTION, DAY)
+        self.say("构建完成", DAY, sender_type="app")
+        self.say("刚才谁改了配置？", HOUR)
+        self.assertEqual(self.kept((1, "2026-01-07"), answered={answered}), [late])
+        items = self.sent()[1]
+        self.assertEqual(len(items), 4)  # 只做标记，不删：可能是别的问题的答复
+        self.assertEqual([item.get("不用列") for item in items], [None, True, True, True])
+
+    def test_nothing_reportable_costs_nothing(self):
+        answered, reminded = self.say(QUESTION, DAY), self.say("谁有账号？", DAY)
+        self.say("刚才谁改了配置？", HOUR)
+        result = self.run_patrol(found(), answered={answered}, reminded={reminded})
+        self.assertEqual((result.findings, result.message_count, self.calls), ([], 0, []))
+        self.assertEqual(self.usage.today()["calls"], 0)
+
+    def test_promise_made_last_night(self):
+        """过了零点，几小时前说的「今天」也已经到期。"""
+        promised = self.say("今天给初稿", -5 * HOUR)  # 21:30
+        url, _ = self.serve(found((1, "2026-01-08")))
+        result = patrol.run_patrol(
+            lambda: self.onboarding, "g1", ModelClient(url, "m"), self.inbox, self.usage,
+            now=NOW + 8 * HOUR)  # 次日 0:30
+        self.assertEqual([finding.message_id for finding in result.findings], [promised])
 
     def test_promise_day_must_be_over(self):
         late = self.say("周三前给初稿", 2 * DAY)

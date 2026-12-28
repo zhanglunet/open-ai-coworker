@@ -15,7 +15,7 @@
   - 类 `ModelConfigError`
   - 类 `_Retryable`
   - 类 `Completion`
-  - 类 `ModelClient`：`from_env(cls, model, env, **kwargs)`, `complete(self, messages, before_send)`
+  - 类 `ModelClient`：`from_env(cls, model, env, background, **kwargs)`, `complete(self, messages, before_send)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - 类 `_NoRedirect`：`redirect_request(self, req, fp, code, msg, headers, newurl)`
   - 函数 `build_opener(use_proxy)`
