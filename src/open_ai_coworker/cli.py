@@ -68,6 +68,7 @@ from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
 from .learning import Learner, LearnedStore, basis
 from .meetings import ACTION_NAMES, MeetingStore, parse_moment, span_text
+from .meetings import CHOOSING as MEETING_CHOOSING
 from .meetings import OPEN as MEETING_OPEN
 from .meetings import PENDING as MEETING_PENDING
 from .meetings import STATUS_NAMES as MEETING_STATUS_NAMES
@@ -1407,7 +1408,7 @@ def _withdraw_recalled(store: Store, message_id: str) -> None:
         print(f"[recall] {message_id} 已撤回，草稿作废")
     for proposals in (store.changes, store.todos, store.meetings):
         item = proposals.find_message(message_id)
-        if item is None or item["status"] != PROPOSAL_PENDING:
+        if item is None or item["status"] not in (PROPOSAL_PENDING, MEETING_CHOOSING):
             continue
         try:
             proposals.decide(item["id"], False, item["requester"] or item["requester_open_id"],
