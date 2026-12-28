@@ -415,6 +415,35 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual(event["attendee_ability"], "can_invite_others")
         self.assertNotIn("ou_x1", [user for users in self.calendar.queried for user in users])
 
+    def test_outsider_who_left_the_group(self):
+        """公司以外的参会人退群后，和公司里的人一样：选时间、批准、改期都不办，只能取消。"""
+        self.share_group()
+        said = ASK.replace("李小明", "李小明、陈晨")
+        both = {"参会人": ["李小明", "陈晨"]}
+        with self.model(plan(**both, **WINDOW), plan(**both), plan(**both), moved("16:00")), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post, said.replace("两点", ""), message_id="om_1")
+            self.assertEqual(self.states(), ["choosing"])
+            del self.calendar.members["ou_x1"]
+            self.ask(post, "@_user_1 会议 1 选 1", message_id="om_2")
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.share_group()
+            self.ask(post, said, message_id="om_3")
+            del self.calendar.members["ou_x1"]
+            self.decide(post, self.cards()[-1])
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.assertEqual((self.states(), self.calendar.events), (["choosing", "failed"], {}))
+            self.share_group()
+            self.ask(post, said, message_id="om_4")
+            self.decide(post, self.cards()[-1])
+            del self.calendar.members["ou_x1"]
+            self.ask(post, "@_user_1 会议 3 改到下午四点", message_id="om_5")
+            self.assertIn("陈晨 已经不在群里", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 3 取消", message_id="om_6")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual((self.states(), self.calendar.count("PATCH")),
+                         (["choosing", "failed", "cancelled", "done"], 0))
+
     def test_group_with_outsiders_but_none_attending(self):
         self.share_group()
         with self.model(plan()), self.running_server("--auto-draft") as post:

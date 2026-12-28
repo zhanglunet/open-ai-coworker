@@ -367,8 +367,8 @@ class Booking:
         return busy, [a for a in attendees if a["open_id"] not in found]
 
     @staticmethod
-    def _check_still_here(attendees: list[dict], members: dict[str, str]) -> None:
-        if gone := [a for a in attendees if a["open_id"] not in members]:
+    def _check_still_here(item: dict, members: dict[str, str]) -> None:
+        if gone := [a for a in item["attendees"] + item["guests"] if a["open_id"] not in members]:
             raise ValueError(f"{_names(gone)} 已经不在群里")
 
     def _free(
@@ -560,7 +560,7 @@ class Booking:
         start, end = (parse_moment(value) for value in meeting["options"][choice - 1])
         if start <= self._clock():
             raise ValueError("这个时间已经过了，请重新约")
-        self._check_still_here(meeting["attendees"], members)
+        self._check_still_here(meeting, members)
         # 当时没查到谁的说明已经过时，按现在重新查
         notes = [note for note in meeting["notes"] if note.startswith("注意：")]
         checked = self._check_time(meeting["attendees"], start, end - start)
@@ -578,7 +578,7 @@ class Booking:
         if meeting["status"] not in ((OPEN,) if action == MOVE else (OPEN, UNKNOWN)):
             raise ValueError(f"{_title(meeting)}现在的状态是「{STATUS_NAMES[meeting['status']]}」，不能改动")
         if action == MOVE:
-            self._check_still_here(meeting["attendees"], members)
+            self._check_still_here(meeting, members)
         try:
             meeting = self._sync(meeting)
         except (FeishuError, OSError) as exc:
@@ -690,7 +690,7 @@ class Booking:
         members, outsiders = self._members(item["group_id"])
         start, end, own = parse_moment(item["start"]), parse_moment(item["end"]), None
         if item["action"] != CANCEL:  # 有人退群后，会议还可以取消
-            self._check_still_here(item["attendees"], members)
+            self._check_still_here(item, members)
             if item["requester_open_id"] in outsiders or any(a["open_id"] in outsiders for a in item["attendees"]):
                 raise ValueError("参会人或提出人已经不是本公司的人")
         if item["action"] != CREATE:
