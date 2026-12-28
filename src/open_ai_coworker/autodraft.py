@@ -496,6 +496,8 @@ class AutoDrafter:
                     recovered = True
                 self._collect_due()
                 self._start_jobs()
+                if self._applying is not None:  # 没人确认的审批单一过期就删掉内容，不等下次有人代拟
+                    self._applying.filings.purge()
             except Exception as exc:  # 磁盘等故障不能让线程退出
                 print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
             self._wake.wait(POLL_SECONDS)

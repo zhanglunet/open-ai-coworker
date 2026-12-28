@@ -20,6 +20,7 @@ from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_filing, authorize_precheck  # noqa: E402
 from open_ai_coworker.prechecking import COLUMNS, parse_results  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
+from open_ai_coworker.storage import file_lock, write_json  # noqa: E402
 import test_tasking  # noqa: E402  不直接导入用例类，否则会在这里重跑一遍
 from test_documents import MODEL, link, profile  # noqa: E402
 
@@ -381,6 +382,17 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.store.filings.purge()
         self.assertEqual([(f["status"], f["widgets"]) for f in self.items()], [("rejected", []), ("expired", [])])
         self.assertEqual(self.approval.submitted, [])
+
+    def test_running_service_wipes_expired_content(self):
+        with self.model(plan()), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK)
+            path = self.dir / "filings.json"
+            with file_lock(path):  # 当作一天多以前拟的；之后没有人再代拟，也不重启
+                items = json.loads(path.read_text(encoding="utf-8"))
+                items[0]["created_at"] = "2026-01-01T00:00:00+00:00"
+                write_json(path, items)
+            self.wait_for(lambda: self.items()[0]["status"] == "expired")
+        self.assertNotIn("回老家", path.read_text(encoding="utf-8"))
 
     def test_missing_content_is_asked_for(self):
         for number, (answer, said, why) in enumerate((
