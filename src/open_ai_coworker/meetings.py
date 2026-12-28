@@ -58,7 +58,7 @@ MAX_RANGE_DAYS = 14  # 飞书一次最多查两周的忙闲
 # 送审之后不再改动的部分，审批卡片和摘要都据此生成
 FIXED_KEYS = (
     "id", "action", "number", "meeting_id", "client_token", "message_id", "group_id",
-    "requester_open_id", "requester", "request", "title", "description", "attendees",
+    "requester_open_id", "requester", "request", "title", "description", "attendees", "guests",
     "start", "end", "before", "busy", "unseen", "notes",
 )
 
@@ -238,7 +238,7 @@ class MeetingStore:
         """同一个群里，主题、参会人和时间都相同的不约两次。"""
         def key(item: dict) -> tuple:
             return (item["group_id"], item["title"], item["start_now"] or item["start"],
-                    sorted(a["open_id"] for a in item["attendees"]))
+                    sorted(a["open_id"] for a in item["attendees"] + item["guests"]))
 
         for old in items:
             if (old["action"] == CREATE and old["id"] != new["id"] and new["start"] and key(old) == key(new)

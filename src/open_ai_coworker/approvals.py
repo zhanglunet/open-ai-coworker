@@ -317,6 +317,9 @@ def _meeting_lines(item: dict) -> list[str]:
         what = ["操作：取消会议", name, f"时间：{when}"]
         after = "批准后删除日程，飞书会通知参会人"
     return [
+        *([f"注意：参会人里有公司以外的人：{names(item['guests'])}。飞书只让应用邀请本企业的人，所以他们不会收到我的邀请和通知；"
+           + ("批准后参会人可以在日程里自己加人" if item["action"] == MEETING_CREATE else "要由提出人告诉他们")]
+          if item["guests"] else []),
         *([f"注意：{names(item['busy'])} 那时有别的安排"] if item["busy"] else []),
         *([f"注意：没有查到 {names(item['unseen'])} 的忙闲"] if item["unseen"] else []),
         *item["notes"],
@@ -324,7 +327,7 @@ def _meeting_lines(item: dict) -> list[str]:
         f"来源群：{item['group_id']}",
         f"群成员的要求（原文）：{item['request']}",
         *what,
-        f"参会人（{len(item['attendees'])} 人，都是本群成员）：{names(item['attendees'])}",
+        f"{'公司内的' if item['guests'] else ''}参会人（{len(item['attendees'])} 人，都是本群成员）：{names(item['attendees'])}",
         *(["日程说明（参会人能看到）：" + item["description"]] if item["description"] else []),
         f"以上由 AI 根据群消息整理，请核对时间和参会人。{after}；办之前会再核对一次，情况变了就不办",
     ]
@@ -398,9 +401,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             f"{joined(profile.task_groups)}")
     if profile.meeting_groups:
         lines.append(
-            "注意：在下面写明的群里，任何群成员都可以请它查本群成员的忙闲（只有时段，不含日程内容，结果私聊告诉提出人），"
+            "注意：在下面写明的群里，本公司的群成员都可以请它查本群成员的忙闲（只有时段，不含日程内容，结果私聊告诉提出人），"
             "也可以请它约会议、改期或取消，每次由直属上级在卡片上批准后才办。为整理会议，近期群消息、发言人和被 @ 的人的姓名"
             f"会发给上述模型服务，忙闲不发：{joined(profile.meeting_groups)}")
+        if external := [g for g in profile.meeting_groups if g in profile.external_groups]:
+            lines.append(f"注意：其中这些群有外部人员，外部人员不能提出，但会议的主题和时间可能涉及他们：{joined(external)}")
     if profile.file_groups:
         lines.append(
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"

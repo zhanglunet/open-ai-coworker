@@ -162,10 +162,9 @@ class CoworkerProfile:
         self.meeting_groups = _clean_list(self.meeting_groups, "meeting_groups")
         if unknown := [g for g in self.meeting_groups if g not in self.model_groups]:
             raise ValueError(f"约会议的群须先允许发给模型: {unknown}")
-        # 日程会离开群，外部人员也不该借它查内部人员的忙闲
-        if guarded := [g for g in self.meeting_groups
-                       if g in self.sensitive_groups or g in self.external_groups]:
-            raise ValueError(f"敏感群和有外部人员的群不能约会议: {guarded}")
+        # 日程会离开群。有外部人员的群可以，但外部人员自己不能提，见 booking
+        if sensitive := [g for g in self.meeting_groups if g in self.sensitive_groups]:
+            raise ValueError(f"敏感群不能约会议: {sensitive}")
         self.file_groups = _clean_list(self.file_groups, "file_groups")
         if unknown := [g for g in self.file_groups if g not in self.model_groups]:
             raise ValueError(f"读文件的群须先允许发给模型: {unknown}")

@@ -265,15 +265,18 @@ def outcome_text(item: dict) -> str:
             return (f"{name}已约好：{when}，已邀请 {_names(item['attendees'])}。"
                     + (f"\n注意：飞书没有确认邀请到 {'、'.join(item['uninvited'])}，请自行告诉本人。"
                        if item["uninvited"] else "")
+                    + (f"\n{_names(item['guests'])} 是公司以外的人，飞书不让我邀请。请在日程里把他们加上，"
+                       "或把日程里的视频会议链接发给他们；以后改期或取消，也请自己告诉他们。" if item["guests"] else "")
                     + (f"\n{item['url']}" if item["url"] else ""))
         if item["status"] == UNKNOWN:
             return (f"{name}的日程建好了，但不知道有没有邀请到人（{item['reason']}）。请让参会人看一下飞书日历；"
                     f"不对的话 @我 说「会议 {item['number']} 取消」，再重新约。")
         return f"{name}没有约成：{item['reason']}，没有人收到邀请。需要的话请重新提。"
+    outside = f"公司以外的 {_names(item['guests'])} 收不到通知，请提出人告诉他们。" if item["guests"] else ""
     if item["action"] == MOVE:
-        done, unsure, undone = f"{name}已改到 {when}，飞书会通知参会人。", "改期", "没有改期"
+        done, unsure, undone = f"{name}已改到 {when}，飞书会通知参会人。{outside}", "改期", "没有改期"
     else:
-        done, unsure, undone = f"{name}已取消，飞书会通知参会人。", "取消", "没有取消"
+        done, unsure, undone = f"{name}已取消，飞书会通知参会人。{outside}", "取消", "没有取消"
     if item["status"] == DONE:
         return done
     if item["status"] == UNKNOWN:
@@ -320,16 +323,22 @@ class Booking:
             raise ValueError(decision.reason)
         return onboarding
 
-    def _members(self, group_id: str) -> dict[str, str]:
-        """群成员。飞书说群里有外部人员的，不管档案有没有标，都不办。"""
+    def _members(self, group_id: str) -> tuple[dict[str, str], set[str]]:
+        """群成员，和其中公司以外的人。不看档案有没有标外部群，只看飞书怎么说；分不清的不办。"""
         try:
-            chat = next((c for c in self._adapter.joined_chats() if c.get("chat_id") == group_id), None)
-            members = self._adapter.chat_members(group_id)
+            chats = self._adapter.joined_chats()
+            people = self._adapter.chat_member_tenants(group_id)
         except (FeishuError, OSError) as exc:
             raise ValueError("没能读到群成员名单，请稍后再试") from exc
-        if chat is None or chat.get("external") is not False:
-            raise ValueError("这个群有外部人员，或没能确认没有，不能约会议")
-        return members
+        members = {open_id: name for open_id, (name, _) in people.items()}
+        external = next((c.get("external") for c in chats if c.get("chat_id") == group_id), None)
+        if external is False:
+            return members, set()
+        # 内部群一定属于本公司，用它认出本公司的 tenant_key
+        own = {c.get("tenant_key") for c in chats if c.get("external") is False} - {None, ""}
+        if external is not True or len(own) != 1:
+            raise ValueError("没能分清群里哪些是公司以外的人，请联系管理员")
+        return members, {open_id for open_id, (_, tenant) in people.items() if tenant not in own}
 
     def _busy(
         self, attendees: list[dict], start: float, end: float, own: tuple[float, float] | None,
@@ -382,34 +391,40 @@ class Booking:
         if item["status"] == CHOOSING:
             self._notify(requester, "\n".join([
                 f"{_title(item)}（{_names(item['attendees'])}）有这几个时间大家都有空：",
+                *([f"（{_names(item['guests'])} 是公司以外的人，查不到忙闲，没有算进去）"] if item["guests"] else []),
                 *(f"{n}. {span_text(*option)}" for n, option in enumerate(item["options"], 1)), *item["notes"],
                 f"请在群里 @我 说「会议 {item['number']} 选 1」，选定后送审。"]))
         elif item["status"] == PENDING and not delivered(item["id"]):
             names = self._deliver(item)
             print(f"[meeting] 会议 {item['number']} [{item['id']}] 审批卡片已发给 {names}")
             what = {CREATE: "才会发出邀请", MOVE: "才会改期", CANCEL: "才会取消"}[item["action"]]
+            outside = (f"\n注意：{_names(item['guests'])} 是公司以外的人，我不能邀请，也查不到他们的忙闲。"
+                       if item["guests"] and item["action"] == CREATE else "")
             busy = f"\n注意：{_names(item['busy'])} 那时有别的安排。" if item["busy"] else ""
             self._notify(job["requester"], f"{_title(item)}（{span_text(item['start'], item['end'])}）"
-                                           f"已提交给 {names} 审批，批准后{what}。{busy}")
+                                           f"已提交给 {names} 审批，批准后{what}。{busy}{outside}")
 
     def _handle(self, job: dict) -> dict | None:
         if len(job["question"]) > MAX_QUESTION_CHARS:
             raise ValueError(f"要求超过 {MAX_QUESTION_CHARS} 字")
         onboarding = self._authorize(job["group_id"])
         action, number, choice = parse_request(job["question"]) or ("", 0, 0)
+        members, outsiders = self._members(job["group_id"])
+        if job["requester"] in outsiders:  # 否则外部人员能借它查到公司里的人有没有空
+            raise ValueError("只有本公司的人能提")
         if action == LIST:
             self._notify(job["requester"], self._list_text(job["group_id"]))
             return None
         if action == QUERY:
-            return self._query(job, onboarding)
+            return self._query(job, onboarding, members, outsiders)
         if action == CREATE:
-            return self._create(job, onboarding)
+            return self._create(job, onboarding, members, outsiders)
         meeting = self.meetings.by_number(number, job["group_id"])
         if meeting is None:
             raise ValueError(f"这个群里没有会议 {number}，@我 说「会议列表」可以看")
         if action == CHOOSE:
-            return self._choose(job, meeting, choice)
-        return self._change(job, onboarding, meeting, action)
+            return self._choose(job, meeting, choice, members)
+        return self._change(job, onboarding, meeting, action, members)
 
     def _ask(self, job: dict, onboarding: Onboarding, template: str, material: dict) -> str:
         return ask_model(
@@ -432,8 +447,7 @@ class Booking:
             "requester": job["requester_name"] or members.get(job["requester"], ""),
         }
 
-    def _query(self, job: dict, onboarding: Onboarding) -> None:
-        members = self._members(job["group_id"])
+    def _query(self, job: dict, onboarding: Onboarding, members: dict[str, str], outsiders: set[str]) -> None:
         plan = parse_plan(self._ask(job, onboarding, _QUERY_INSTRUCTIONS, {
             "提出人": members.get(job["requester"], ""), "要求": job["question"]}), QUERY)
         if not plan["参会人"]:
@@ -442,7 +456,9 @@ class Booking:
         # 「我和 @同名的人」：两位在模型的回答里是同一个名字，上面只认了被 @ 的那位
         if members[job["requester"]] in plan["参会人"] and _says_myself(job["question"]):
             people = list(dict.fromkeys([job["requester"], *people]))
-        attendees = self._attendees(people, members)
+        attendees, guests = self._attendees(people, members, outsiders)
+        if not attendees:
+            raise ValueError(f"{_names(guests)} 是公司以外的人，查不到忙闲")
         now = self._clock()
         times = check_times({**plan, "开始": ""}, [job["question"]], now)
         spans, note = self._free(attendees, *times["range"])
@@ -457,17 +473,19 @@ class Booking:
             *(span_text(moment(a), moment(b), zone=False) for a, b in spans[:MAX_SPANS]),
             *([f"还有 {len(spans) - MAX_SPANS} 段没有列出"] if len(spans) > MAX_SPANS else []),
             *([note] if note else []),
+            *([f"{_names(guests)} 是公司以外的人，查不到忙闲，没有算进去。"] if guests else []),
             *(["要约会议，请在群里 @我 说「约会议：主题，参会人，哪天几点，开多久」。"] if spans else [])]))
 
     @staticmethod
-    def _attendees(people: list[str], members: dict[str, str]) -> list[dict]:
+    def _attendees(people: list[str], members: dict[str, str], outsiders: set[str]) -> tuple[list[dict], list[dict]]:
+        """公司内的参会人，和公司以外的人。飞书不让应用邀请后者，也查不到他们的忙闲。"""
         if len(people) > MAX_ATTENDEES:
             raise ValueError(f"一次最多 {MAX_ATTENDEES} 人")
-        return [{"open_id": open_id, "name": _single_line(members[open_id])} for open_id in people]
+        found = [{"open_id": open_id, "name": _single_line(members[open_id])} for open_id in people]
+        return ([a for a in found if a["open_id"] not in outsiders], [a for a in found if a["open_id"] in outsiders])
 
-    def _create(self, job: dict, onboarding: Onboarding) -> dict:
+    def _create(self, job: dict, onboarding: Onboarding, members: dict[str, str], outsiders: set[str]) -> dict:
         group_id = job["group_id"]
-        members = self._members(group_id)
         messages = group_messages(
             self._inbox, job, members, self._bot_id(), "主题、参会人、哪天几点、开多久")
         numbers = {m["message_id"]: n for n, m in enumerate(messages, 1)}
@@ -487,7 +505,7 @@ class Booking:
         people = list(dict.fromkeys([job["requester"], *find_attendees(plan["参会人"], job, sources, members)]))
         if len(people) < 2:
             raise ValueError(_DECLINED["没有参会人"])
-        attendees = self._attendees(people, members)
+        attendees, guests = self._attendees(people, members, outsiders)
         times = check_times(
             plan, [job["question"], *(s["text"] for s in sources)], self._clock(), need_minutes=True)
         left_out = [members[m] for m in job["mentions"]
@@ -496,9 +514,13 @@ class Booking:
         notes = [
             *([f"注意：要求里 @ 了 {'、'.join(left_out)}，但没有列为参会人"] if left_out else []),
             *(f"注意：群里不止一位「{name}」，这里是被 @ 或提出要求的那位"
-              for name in dict.fromkeys(a["name"] for a in attendees) if names.count(name) > 1)]
+              for name in dict.fromkeys(a["name"] for a in attendees + guests) if names.count(name) > 1),
+            *(["注意：来源群里有公司以外的人，请确认主题可以让他们知道"] if outsiders else []),
+            *(["注意：依据的群消息里有公司以外的人说的话，请核实"]
+              if any(s["sender_id"] in outsiders for s in sources) else [])]
         content = {
             **self._source(job, members), "action": CREATE, "title": title, "attendees": attendees,
+            "guests": guests,
             "description": f"由 AI 同事 {_single_line(onboarding.profile.name)} 代约，"
                            f"提出人：{attendees[0]['name']}。",
             "start": "", "end": "", "busy": [], "unseen": [], "notes": notes,
@@ -528,7 +550,7 @@ class Booking:
                              f"请换个范围，或直接写明几点。{note}".rstrip("。"))
         return [[moment(a), moment(b)] for a, b in options], note
 
-    def _choose(self, job: dict, meeting: dict, choice: int) -> dict:
+    def _choose(self, job: dict, meeting: dict, choice: int, members: dict[str, str]) -> dict:
         if job["requester"] != meeting["requester_open_id"]:
             raise ValueError("要由提出人来选时间")
         if meeting["status"] != CHOOSING:
@@ -538,7 +560,7 @@ class Booking:
         start, end = (parse_moment(value) for value in meeting["options"][choice - 1])
         if start <= self._clock():
             raise ValueError("这个时间已经过了，请重新约")
-        self._check_still_here(meeting["attendees"], self._members(job["group_id"]))
+        self._check_still_here(meeting["attendees"], members)
         # 当时没查到谁的说明已经过时，按现在重新查
         notes = [note for note in meeting["notes"] if note.startswith("注意：")]
         checked = self._check_time(meeting["attendees"], start, end - start)
@@ -546,14 +568,15 @@ class Booking:
             self._authorize(job["group_id"])
             return self.meetings.choose(meeting["id"], job["message_id"], notes=notes, **checked)
 
-    def _change(self, job: dict, onboarding: Onboarding, meeting: dict, action: str) -> dict | None:
+    def _change(
+        self, job: dict, onboarding: Onboarding, meeting: dict, action: str, members: dict[str, str],
+    ) -> dict | None:
         """提出改期或取消。"""
         who = job["requester"]
         if who not in [a["open_id"] for a in meeting["attendees"]] and not self._is_supervisor(who):
             raise ValueError(f"会议 {meeting['number']} 只有参会人或直属上级能提出改动")
         if meeting["status"] not in ((OPEN,) if action == MOVE else (OPEN, UNKNOWN)):
             raise ValueError(f"{_title(meeting)}现在的状态是「{STATUS_NAMES[meeting['status']]}」，不能改动")
-        members = self._members(job["group_id"])
         if action == MOVE:
             self._check_still_here(meeting["attendees"], members)
         try:
@@ -569,7 +592,7 @@ class Booking:
         content = {
             **self._source(job, members), "action": action, "meeting_id": meeting["id"],
             "number": meeting["number"], "title": meeting["title"], "description": "",
-            "attendees": meeting["attendees"], "before": [meeting["start_now"], meeting["end_now"]],
+            "attendees": meeting["attendees"], "guests": meeting["guests"], "before": [meeting["start_now"], meeting["end_now"]],
             "start": meeting["start_now"], "end": meeting["end_now"], "busy": [], "unseen": [],
             "notes": [],
         }
@@ -664,10 +687,12 @@ class Booking:
     def _recheck(self, item: dict) -> None:
         """等批准的时候情况可能变了：和卡片上写的不一样就不办。"""
         self._authorize(item["group_id"])
-        members = self._members(item["group_id"])
+        members, outsiders = self._members(item["group_id"])
         start, end, own = parse_moment(item["start"]), parse_moment(item["end"]), None
         if item["action"] != CANCEL:  # 有人退群后，会议还可以取消
             self._check_still_here(item["attendees"], members)
+            if item["requester_open_id"] in outsiders or any(a["open_id"] in outsiders for a in item["attendees"]):
+                raise ValueError("参会人或提出人已经不是本公司的人")
         if item["action"] != CREATE:
             meeting = self._sync(self.meetings.get(item["meeting_id"]))
             if meeting["status"] not in (OPEN, UNKNOWN):
@@ -693,7 +718,7 @@ class Booking:
             try:
                 event = self._adapter.create_event(
                     calendar_id, item["title"], item["description"], parse_moment(item["start"]),
-                    parse_moment(item["end"]), item["client_token"])
+                    parse_moment(item["end"]), item["client_token"], open_invite=bool(item["guests"]))
                 break
             except (FeishuError, OSError, ValueError) as exc:
                 print(f"[meeting] 会议 {item['number']} 建日程出错：{exc}", file=sys.stderr)
