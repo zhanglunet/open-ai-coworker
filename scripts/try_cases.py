@@ -37,7 +37,7 @@ from open_ai_coworker.usage import UsageLog  # noqa: E402
 
 CASES_PATH = ROOT / "tests" / "cases" / "typical_questions.json"
 
-# 问题默认在产品群里问，用例可用 ask_group 改在客户群（外部群）问。研发群的记忆可共享；人事群是敏感群；外包群可读
+# 问题默认在产品群里问，用例可用 ask_group 改在客户群（外部群）问。研发群是普通群；人事群是敏感群；外包群可读
 # 但没有授权外发，后两者的内容都不应发给模型。
 ASK_GROUP = "产品群"
 SHARED_GROUP = "研发群"

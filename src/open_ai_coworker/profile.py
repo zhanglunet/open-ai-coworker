@@ -46,7 +46,7 @@ class CoworkerProfile:
     department_approver: 部门审批人；默认不能与直属上级是同一人，
         须 allow_same_approver 显式放开。
     draft_approvers: 除直属上级外可批准草稿的人。
-    approver_ids: 审批人和可私聊提问的人：姓名 -> 名册人员 ID，启用飞书认证时固定。
+    approver_ids: 审批人、可私聊提问的人和资料限定能问的人：姓名 -> 名册人员 ID，启用飞书认证时固定。
     model_host / model_name: 允许调用的模型服务主机名和模型名。
     model_groups: 允许把消息发给该模型的群；白名单只表示可以读。
         含敏感群时须 allow_sensitive_model 显式放开。
@@ -60,7 +60,7 @@ class CoworkerProfile:
         启用飞书认证时与审批人一起固定人员 ID。
     documents: 可以读的云文档和多维表格，各自写明供哪些群使用（见 documents）。
         群须已在 model_groups 里，不能是有外部人员的群。其中可以写的另外写明群，
-        不能是敏感群；每次写入仍须直属上级逐条批准。
+        不能是敏感群；每次写入仍须直属上级逐条批准。还可以限定谁能问、只给本人的行。
     task_groups: 可以提出建飞书任务的群，须已在 model_groups 里，不能是敏感群或
         有外部人员的群；每个任务、每条提醒仍须逐条批准（见 tasking）。
     meeting_groups: 可以查群成员忙闲、提出约会议的群，须已在 model_groups 里，不能是敏感群或
@@ -252,7 +252,8 @@ class CoworkerProfile:
             auto_reply_groups=data.get("auto_reply_groups", []),
             auto_learn=data.get("auto_learn", False),
             private_chat_users=data.get("private_chat_users", []),
-            documents=[Document.create(d["name"], d["url"], d["groups"], d.get("write_groups", ()))
+            documents=[Document.create(d["name"], d["url"], d["groups"], d.get("write_groups", ()),
+                                       d.get("askers", ()), d.get("own_column", ""))
                        for d in data.get("documents", [])],
             task_groups=data.get("task_groups", []),
             file_groups=data.get("file_groups", []),

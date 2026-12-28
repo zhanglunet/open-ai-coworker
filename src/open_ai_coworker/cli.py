@@ -50,7 +50,7 @@ from .changes import ChangeStore, is_explicit, parse_request
 from .coworker import CoworkerStore, pin_approvers
 from .document_reader import DocumentReader
 from .document_writer import DocumentWriter
-from .documents import Document, for_group, grant_write, writable
+from .documents import Document, for_group, grant_write, restrict, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
@@ -207,6 +207,14 @@ def _write_grants(args: argparse.Namespace) -> list[tuple[str, list[str]]]:
     return grants + [(name, []) for name in getattr(args, "remove_write", None) or []]
 
 
+def _limits(args: argparse.Namespace) -> tuple[list[tuple[str, list[str]]], list[tuple[str, str]]]:
+    """命令行限定的人和人员列；填空字符串即取消。"""
+    askers = [(name, _split(people)) for name, people in args.document_askers or []]
+    if bad := [name for (name, people), (_, raw) in zip(askers, args.document_askers or []) if raw and not people]:
+        raise ValueError(f"资料「{bad[0]}」限定的人写得不对；取消限定请填空字符串")
+    return askers, [(name, column) for name, column in args.document_own_rows or []]
+
+
 class Store:
     """数据目录内的全部状态文件。"""
 
@@ -278,6 +286,11 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         for name, groups in _write_grants(args):
             documents = grant_write(documents, name, groups)
         approvals = _approval_edits(args)
+        askers, own_rows = _limits(args)
+        for name, people in askers:
+            documents = restrict(documents, name, askers=people)
+        for name, column in own_rows:
+            documents = restrict(documents, name, own_column=column)
         profile = CoworkerProfile(
             name=args.name,
             department=args.department,
@@ -324,6 +337,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"private_chat_users={','.join(profile.private_chat_users) or '-'} "
                        f"documents={','.join(d.name for d in profile.documents) or '-'} "
                        f"writable={','.join(d.name for d in profile.documents if d.write_groups) or '-'} "
+                       f"restricted={','.join(d.name for d in profile.documents if d.restricted) or '-'} "
                        f"task_groups={','.join(profile.task_groups) or '-'} "
                        f"file_groups={','.join(profile.file_groups) or '-'} "
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
@@ -349,7 +363,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
                 if g in profile.group_allowlist and g not in profile.external_groups]
     if unmarked:
-        print(f"注意：群 {'、'.join(unmarked)} 原来标为外部群，这次没有标，起草时会用到其他群的记忆；"
+        print(f"注意：群 {'、'.join(unmarked)} 原来标为外部群，这次没有标，起草时会用到未标注来源群的记忆和其他群教的做法；"
               "群里仍有外部人员的话，请加 --external-groups 重新建档案")
     return 0
 
@@ -388,6 +402,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群和可以用的飞书审批。"""
     try:
         added, grants, approvals = _documents(args.add_document), _write_grants(args), _approval_edits(args)
+        asker_limits, own_rows = _limits(args)
     except ValueError as exc:
         print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
         return 1
@@ -401,6 +416,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "private_chat_users": None if args.private_chat is None else _split(args.private_chat),
         "add_documents": added, "remove_documents": args.remove_document,
         "write_grants": grants or None,
+        "asker_limits": asker_limits or None, "own_rows": own_rows or None,
         "task_groups": None if args.task_groups is None else _split(args.task_groups),
         "file_groups": None if args.file_groups is None else _split(args.file_groups),
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
@@ -429,7 +445,8 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("自动了解团队", *("开" if p.auto_learn else "关" for p in (old, new))),
         ("可私聊提问的人", "、".join(old.private_chat_users), "、".join(new.private_chat_users)),
         ("可以读的资料", *("；".join(
-            f"「{d.name}」{d.url} 用于 {'、'.join(d.groups)}" for d in p.documents) for p in (old, new))),
+            f"「{d.name}」{d.url} 用于 {'、'.join(d.groups)}{_limit_note(d)}" for d in p.documents)
+            for p in (old, new))),
         ("可以写的资料", *("；".join(
             f"「{d.name}」用于 {'、'.join(d.write_groups)}" for d in p.documents if d.write_groups)
             for p in (old, new))),
@@ -621,7 +638,7 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
             elif entry[f"{field}_unresolved"]:
                 print(f"  {field} 原文引用「{entry[field + '_ref']}」未解析到编号，已保留原文待补别名表")
         if entry["source_group"] is None:
-            print("未标注来源群，视为内部通用（外部群不使用），启用模型后也可能发给模型服务；若来自某个群（尤其敏感群）请用 --group 标注")
+            print("未标注来源群，视为内部通用（外部群不使用），各内部群的人都能问到，启用模型后也可能发给模型服务；若只给某个群用，请用 --group 标注")
         return 0
     if args.history:
         try:
@@ -993,13 +1010,18 @@ def cmd_learned(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _limit_note(doc: Document) -> str:
+    return (f"，只有 {'、'.join(doc.askers)} 能问" if doc.askers else "") + (
+        f"，只给「{doc.own_column}」是提问人本人的行" if doc.own_column else "")
+
+
 def cmd_document(store: Store, args: argparse.Namespace) -> int:
     """登记给各群使用的云文档和多维表格：查看、试读。登记和撤回用 handover。"""
     onboarding = store.load_onboarding()
     documents = onboarding.profile.documents
     if args.document_action == "list":
         for doc in documents:
-            print(f"「{doc.name}」{doc.url} 用于群 {'、'.join(doc.groups)}"
+            print(f"「{doc.name}」{doc.url} 用于群 {'、'.join(doc.groups)}{_limit_note(doc)}"
                   + (f"；可以在群 {'、'.join(doc.write_groups)} 里提出写入" if doc.write_groups else ""))
         if not documents:
             print("（没有登记资料，用 handover --add-document 登记）")
@@ -1017,6 +1039,9 @@ def cmd_document(store: Store, args: argparse.Namespace) -> int:
     if reading.error:
         print(f"没有读到：{reading.error}", file=sys.stderr)
         return 1
+    if doc.own_column:  # 命令行没有提问人，只能确认表和人员列都读得到
+        print(f"表格和人员列「{doc.own_column}」都读得到。内容要由本人在群里点名提问才给，这里不显示")
+        return 0
     print(f"读到 {len(reading.text)} 字{f'（{reading.note}）' if reading.note else ''}，开头是：\n"
           f"{reading.text[:300]}")
     return 0
@@ -1346,7 +1371,8 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
         except FeishuError as exc:
             print(f"飞书发送失败（草稿仍为 sendable，可重试）：{exc}", file=sys.stderr)
             return 1
-        print(f"草稿 [{draft['id']}] 已发送到飞书群 {draft['group_id']} -> sent")
+        where = "私聊发给提问人" if draft.get("answer_to") else f"发送到飞书群 {draft['group_id']}"
+        print(f"草稿 [{draft['id']}] 已{where} -> sent")
         return 0
     if args.feishu_action == "request-approval":
         return _request_approval(store, args)
@@ -1364,9 +1390,19 @@ def _request_approval(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_recipient(store: Store, draft: dict, decision: Decision) -> Decision:
+    """只能私聊发给提问人的，再查一次名册：起草后停用或换过绑定的不发。"""
+    person = draft.get("answer_person")
+    if decision.allowed and person:
+        current = store.people.find_active(open_id=draft["answer_to"])
+        if current is None or current["id"] != person["id"]:
+            return Decision(False, "提问人已停用或换过绑定，请重新提问")
+    return decision
+
+
 def _authorize_send(store: Store, tasking: Tasking, draft: dict) -> Decision:
     """发送前的授权检查；任务提醒另外核对任务还没办完。"""
-    decision = authorize_draft(store.load_onboarding(), draft)
+    decision = _check_recipient(store, draft, authorize_draft(store.load_onboarding(), draft))
     return tasking.check_reminder(draft) if decision.allowed and draft.get("todo") else decision
 
 
@@ -1480,6 +1516,8 @@ def _auto_drafter(
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
+        asker = job.get("asker", "")
+        person = store.people.find_active(open_id=asker) if asker else None
         reply = generate_reply(
             store.coworker.load, job["group_id"], job["question"],
             ModelClient.from_env(current.model_name, background=is_scheduled(job)),
@@ -1489,11 +1527,15 @@ def _auto_drafter(
             practices=store.practices, bot_id=bot_id(), learned=store.learned.for_model,
             documents=DocumentReader(lambda: adapter, store.audit),
             files=FileReader(lambda: adapter, store.audit), files_from=job.get("files_from"),
+            asker=asker, asker_person=person,
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
             "documents": reply.documents, "document_note": reply.document_note,
-            "file_note": reply.file_note}
+            "file_note": reply.file_note,
+            **({"answer_to": asker, "answer_person": person and {"id": person["id"], "name": person["name"]},
+                "own_columns": reply.own_columns}
+               if reply.private else {})}
 
     def patrol(job: dict) -> tuple[str, list[str]]:
         current = store.coworker.load().profile
@@ -1515,7 +1557,7 @@ def _auto_drafter(
         # 发送前再查一次授权，放行之后被停用或收回授权的不发
         def authorize(draft: dict) -> Decision:
             check = private.authorize_reply if draft.get("private_to") else authorize_auto_reply
-            return check(store.load_onboarding(), draft)
+            return _check_recipient(store, draft, check(store.load_onboarding(), draft))
 
         send_draft(store.drafts, draft_id, adapter, authorize=authorize,
                    actor=AUTO_REPLY, via="auto")
@@ -1906,7 +1948,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             print(f"[approval] 草稿 [{draft_id}] 已批准并发送")
         except (FeishuError, OSError, ValueError, KeyError) as exc:
             print(f"[approval] 草稿 [{draft_id}] 已批准但发送失败：{exc}", file=sys.stderr)
-            notify(person, stopped or f"草稿 {draft_id} 已批准，但发送时出错。请先到群里确认是否已收到，"
+            private = isinstance(exc, KeyError) or store.drafts.get(draft_id).get("answer_to")
+            notify(person, stopped or f"草稿 {draft_id} 已批准，但发送时出错。请先{'问提问人' if private else '到群里确认'}是否已收到，"
                            "没收到再让管理员运行 feishu send-draft 重试。")
 
     def request_department(outcome) -> None:
@@ -2211,6 +2254,15 @@ def _positive(text: str) -> int:
     return int(text)
 
 
+def _add_limits(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--document-askers", action="append", nargs=2, metavar=("名称", "姓名"),
+                        help="这份资料只有这些人能问，姓名用逗号分隔，须已绑定飞书账号；整份替换，"
+                             "填空字符串则取消限定；答案私聊发给提问人；可写多次")
+    parser.add_argument("--document-own-rows", action="append", nargs=2, metavar=("名称", "人员列"),
+                        help="多维表格只给提问人本人的行：写明表里的人员列，如「负责人」；"
+                             "填空字符串则取消；可写多次")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="open-ai-coworker", description="开源 AI 同事")
     parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR, help="数据目录（默认 ./.coworker）")
@@ -2252,6 +2304,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--allow-write", action="append", nargs=2, metavar=("名称", "群ID"),
                         help="允许在这些群里提出写这份资料，每次仍由直属上级批准"
                              "（须已用 --document 登记，不能是敏感群）；可写多次")
+    _add_limits(p_init)
     p_init.add_argument("--task-groups", default="",
                         help="可以提出建飞书任务的群 ID，逗号分隔；每个任务、每条提醒仍逐条批准"
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
@@ -2306,7 +2359,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--add-document", action="append", nargs=3,
                             metavar=("名称", "链接", "群ID"),
                             help="登记一份可以读的云文档或多维表格，群 ID 可用逗号分隔；"
-                                 "同名的会替换，并收回写的授权；可写多次")
+                                 "同名的会替换，并收回写的授权，但保留谁能问和人员列的限定；可写多次")
     p_handover.add_argument("--remove-document", action="append", metavar="名称",
                             help="撤回一份资料，立即不再读取；可写多次")
     p_handover.add_argument("--allow-write", action="append", nargs=2, metavar=("名称", "群ID"),
@@ -2314,6 +2367,7 @@ def build_parser() -> argparse.ArgumentParser:
                                  "群须已登记可以读，不能是敏感群；整份替换；可写多次")
     p_handover.add_argument("--remove-write", action="append", metavar="名称",
                             help="收回写的授权，仍可以读；可写多次")
+    _add_limits(p_handover)
     p_handover.add_argument("--task-groups", default=None,
                             help="可以提出建飞书任务的群 ID，逗号分隔，整份替换；每个任务、每条提醒"
                                  "仍逐条批准；填空字符串则全部收回，也不再跟进已建的任务")
@@ -2350,7 +2404,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--source", required=True, help="谁纠正/来源")
     p_mem_add.add_argument("--supersedes", default=None, help="被替代的旧条目 ID")
     p_mem_add.add_argument("--group", default=None,
-                           help="来源群 ID（敏感群的记忆不跨群使用）；不填视为内部通用，外部群不使用")
+                           help="来源群 ID，只在该群使用；不填视为内部通用，各内部群都能用，外部群不使用")
     p_mem_add.add_argument("--about-person", default=None,
                            help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经数据目录下的 aliases.json 解析，没有该文件时用 ontology/aliases.json，解析不了保留原文并标记未解析）")
     p_mem_add.add_argument("--about-project", default=None,

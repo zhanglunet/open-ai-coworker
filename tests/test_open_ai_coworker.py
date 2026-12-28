@@ -98,7 +98,10 @@ class PermissionsTest(unittest.TestCase):
         self.assertFalse(self.policy.can_use_memory_across_groups("g-secret", "g1").allowed)
         self.assertFalse(self.policy.can_use_memory_across_groups("g1", "g-secret").allowed)
         self.assertTrue(self.policy.can_use_memory_across_groups("g-secret", "g-secret").allowed)
-        self.assertTrue(self.policy.can_use_memory_across_groups("g1", "g2").allowed)
+        self.assertTrue(self.policy.can_use_memory_across_groups(None, "g2").allowed)
+        # 提问人不一定在来源群里，普通群的记忆也不跨群；上级批准过的做法可以
+        self.assertFalse(self.policy.can_use_memory_across_groups("g1", "g2").allowed)
+        self.assertTrue(self.policy.can_share_across_groups("g1", "g2").allowed)
 
     def test_write_requires_approval_by_default(self):
         decision = self.policy.check_write("send_message", scope="draft:reply")

@@ -25,7 +25,7 @@ from .applying import Applying
 from .audit import AuditLog
 from .booking import Booking
 from .coworker import CoworkerStore
-from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue
+from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
 from .feishu import ApprovalTask
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
@@ -59,6 +59,8 @@ MAX_PARALLEL = 10
 
 # 回在提问下面的固定说明，不含 AI 生成的内容，所以不走草稿门。群里可能有外部人员，不写姓名
 WAITING_NOTE = "回答已经起草好，正在等负责人批准，批准后会发在这里。一天内没有等到，就是没有获批，请直接问负责人。"
+WAITING_PRIVATE_NOTE = "回答已经起草好，正在等负责人批准，批准后会私聊发给你。一天内没有等到，就是没有获批，请直接问负责人。"
+PRIVATE_NOTE = "这个回答不适合发在群里，已经私聊发给你。"
 STALE_NOTE = "这个问题排队太久，没有处理。还需要的话，请重新 @ 我。"
 NOT_SUBMITTED_NOTE = "回答已经起草好，但没能送去审批，请联系管理员。"
 NOT_SENT_NOTE = "回答已经写好，但没能确认发出。没有看到的话，请联系管理员。"
@@ -201,7 +203,8 @@ class JobQueue:
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
-        private_to 是私聊提问人的名册人员 ID，群里的提问不填。
+        private_to 是私聊提问人的名册人员 ID，群里的提问不填；群里的提问记下提问人的 open_id（asker），
+        用来判定限定了谁能问的资料。
         write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
         名册里的姓名，不在名册里则留空。
         todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求，
@@ -211,7 +214,7 @@ class JobQueue:
         now = self._clock()
         # 平台可能延迟推送，按消息本身的时间判断是否过时
         asked_at = min(message.created_at or now, now)
-        extra = {"private_to": private_to} if private_to else {}
+        extra = {"private_to": private_to} if private_to else {"asker": message.sender_id}
         if files_from:
             extra["files_from"] = list(files_from)
         if write_to:
@@ -630,7 +633,11 @@ class AutoDrafter:
     def _group_note(self, status: str, draft_id: str, direct: bool, error: Exception | None) -> str:
         """这次的结果要不要在群里说明；已经答了的不用。"""
         if draft_id and status == DONE:
-            return WAITING_NOTE if self.drafts.get(draft_id)["status"] == PENDING else ""
+            draft = self.drafts.get(draft_id)
+            private = bool(draft.get("answer_to"))
+            if draft["status"] == PENDING:
+                return WAITING_PRIVATE_NOTE if private else WAITING_NOTE
+            return PRIVATE_NOTE if private and draft["status"] == SENT else ""
         if status == DONE:
             return ""
         if draft_id:

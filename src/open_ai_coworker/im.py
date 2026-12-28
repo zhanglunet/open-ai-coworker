@@ -85,6 +85,10 @@ class IMAdapter(Protocol):
         """
         ...
 
+    def send_private_text(self, open_id: str, content: str, dedup_key: str = "") -> dict:
+        """私聊发给一个人，返回平台响应中的 data。dedup_key 同上。"""
+        ...
+
     def parse_event(self, payload: dict) -> InboundMessage | None:
         """解析平台事件回调；非消息事件返回 None，校验失败抛错。"""
         ...
