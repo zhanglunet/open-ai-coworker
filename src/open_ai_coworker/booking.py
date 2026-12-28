@@ -48,7 +48,16 @@ from .meetings import (
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import authorize_meeting
-from .tasking import MAX_SOURCES, MAX_TITLE_CHARS, _plain, _single_line, ask_model, group_messages, read_object
+from .tasking import (
+    MAX_SOURCES,
+    MAX_TITLE_CHARS,
+    _plain,
+    _says_myself,
+    _single_line,
+    ask_model,
+    group_messages,
+    read_object,
+)
 from .usage import UsageLog
 
 MAX_ATTENDEES = 20
@@ -430,6 +439,9 @@ class Booking:
         if not plan["参会人"]:
             raise ValueError(_DECLINED["没有参会人"])
         people = find_attendees(plan["参会人"], job, [], members)
+        # 「我和 @同名的人」：两位在模型的回答里是同一个名字，上面只认了被 @ 的那位
+        if members[job["requester"]] in plan["参会人"] and _says_myself(job["question"]):
+            people = list(dict.fromkeys([job["requester"], *people]))
         attendees = self._attendees(people, members)
         now = self._clock()
         times = check_times({**plan, "开始": ""}, [job["question"]], now)

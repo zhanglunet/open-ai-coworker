@@ -708,8 +708,13 @@ class EndToEndTest(test_tasking.EndToEndTest):
 
     def test_query_about_a_namesake_leaves_the_requester_out(self):
         with self.model(self.query(参会人=["王芳"])), self.running_server("--auto-draft") as post:
-            self.ask(post, "@_user_1 查忙闲：@_user_2 那天下午", sender="ou_w1", mentions=[("ou_w2", "王芳")])
+            self.ask(post, "@_user_1 帮我查忙闲：@_user_2 那天下午", sender="ou_w1", mentions=[("ou_w2", "王芳")])
         self.assertEqual(self.calendar.queried, [["ou_w2"]])
+
+    def test_query_about_a_namesake_and_the_requester(self):
+        with self.model(self.query(参会人=["王芳"])), self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 查忙闲：我和 @_user_2 那天下午", sender="ou_w1", mentions=[("ou_w2", "王芳")])
+        self.assertEqual(self.calendar.queried, [["ou_w1", "ou_w2"]])
 
     def test_query_failure_is_said(self):
         self.calendar.before["free"] = self.failing(feishu.FeishuError("x", 99991672))
