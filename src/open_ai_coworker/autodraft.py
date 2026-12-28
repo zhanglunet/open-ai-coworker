@@ -1,33 +1,38 @@
-"""自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
+"""自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
-定时任务、巡检）送审，批准后才发。起草失败时群里不发任何内容。
+定时任务、巡检）送审，批准后才发。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
+提问被撤回的，排队的取消，还没发出的不再发。不同的群同时处理，同一个群按先后顺序。
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Collection
+from typing import Callable, Collection, Mapping
 
 from .audit import AuditLog
 from .booking import Booking
 from .coworker import CoworkerStore
-from .drafts import AUTO_REPLY, PENDING, SENDABLE, DraftQueue
+from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
+from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
-from .private_chat import PrivateChat
+from .private_chat import FAILED_NOTE, PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .tasking import Tasking
-from .usage import ALERT_FULL, CALLS, DAY, RateLimited, UsageLog
+from .usage import ALERT_FULL, CALLS, DAY, QuotaExceeded, RateLimited, UsageLog
 from .writing import Writing
 
 QUEUED = "queued"
@@ -35,6 +40,7 @@ RUNNING = "running"
 DONE = "done"
 FAILED = "failed"
 SKIPPED = "skipped"
+RECALLED_REASON = "提问已撤回"
 
 MAX_ATTEMPTS = 2
 MAX_AGE_SECONDS = 30 * 60
@@ -42,6 +48,37 @@ KEEP_FINISHED_SECONDS = 7 * 86400  # 须长于平台重复推送的时限，去�
 ALERT_AFTER_FAILURES = 3
 POLL_SECONDS = 2
 RATE_LIMIT_WAIT_SECONDS = 60
+PARALLEL_ENV = "COWORKER_PARALLEL_JOBS"
+DEFAULT_PARALLEL = 3
+MAX_PARALLEL = 10
+
+# 回在提问下面的固定说明，不含 AI 生成的内容，所以不走草稿门。群里可能有外部人员，不写姓名
+WAITING_NOTE = "回答已经起草好，正在等负责人批准，批准后会发在这里。一天内没有等到，就是没有获批，请直接问负责人。"
+STALE_NOTE = "这个问题排队太久，没有处理。还需要的话，请重新 @ 我。"
+NOT_SUBMITTED_NOTE = "回答已经起草好，但没能送去审批，请联系管理员。"
+NOT_SENT_NOTE = "回答已经写好，但没能确认发出。没有看到的话，请联系管理员。"
+
+# 收到提问时加的表情（飞书的 emoji_type，区分大小写）
+WORKING_EMOJI = "OnIt"
+QUEUED_EMOJI = "OneSecond"
+
+
+class TooLate(ValueError):
+    """排队超过时限，不再处理。"""
+
+
+class Recalled(ValueError):
+    """提问已被撤回。"""
+
+
+def parallel_from_env(env: Mapping[str, str] | None = None) -> int:
+    """最多同时处理几个群的任务。"""
+    raw = (os.environ if env is None else env).get(PARALLEL_ENV, "").strip()
+    if not raw:
+        return DEFAULT_PARALLEL
+    if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= MAX_PARALLEL):
+        raise ValueError(f"环境变量 {PARALLEL_ENV} 须是 1 到 {MAX_PARALLEL} 的整数")
+    return int(raw)
 
 
 def question_for(message: InboundMessage, bot_id: str) -> str:
@@ -62,6 +99,17 @@ def question_for(message: InboundMessage, bot_id: str) -> str:
     return text.strip()
 
 
+def can_respond(onboarding: Onboarding, group_id: str) -> bool:
+    """能否在这个群里加表情、回固定说明：须在职、在白名单，且群里的提问获准交给模型。"""
+    return (group_id in onboarding.profile.model_groups
+            and authorize_group_action(onboarding, group_id, DRAFT_REPLY_SCOPE).allowed)
+
+
+def note_key(message_id: str) -> str:
+    """固定说明的去重编号；飞书限 50 个字符。"""
+    return f"note-{hashlib.sha256(message_id.encode()).hexdigest()[:32]}"
+
+
 def is_scheduled(job: dict) -> bool:
     return bool(job.get("schedule_id"))
 
@@ -80,6 +128,41 @@ def is_todo(job: dict) -> bool:
 
 def is_meeting(job: dict) -> bool:
     return bool(job.get("meeting"))
+
+
+class Busy:
+    """多个任务可以同时处理；with 本身是独占，要等手头的任务都做完，等待期间不开始新任务。"""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._jobs = self._waiting = 0
+        self._exclusive = False
+
+    @contextmanager
+    def job(self):
+        with self._changed:
+            self._changed.wait_for(lambda: not self._exclusive and not self._waiting)
+            self._jobs += 1
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._jobs -= 1
+                self._changed.notify_all()
+
+    def __enter__(self) -> None:
+        with self._changed:
+            self._waiting += 1
+            try:
+                self._changed.wait_for(lambda: not self._exclusive and not self._jobs)
+                self._exclusive = True
+            finally:
+                self._waiting -= 1
+
+    def __exit__(self, *exc) -> None:
+        with self._changed:
+            self._exclusive = False
+            self._changed.notify_all()
 
 
 class JobQueue:
@@ -132,16 +215,15 @@ class JobQueue:
             schedule_id=task["id"], schedule=task["name"], patrol=task.get("patrol", False),
         )
 
+    def _is_kept(self, job: dict) -> bool:
+        return (job["status"] in (QUEUED, RUNNING)
+                or self._clock() - job["finished_at"] < KEEP_FINISHED_SECONDS)
+
     def _add(
         self, job_id: str, group_id: str, question: str, asked_at: float, **extra
     ) -> bool:
-        now = self._clock()
         with file_lock(self.path):
-            jobs = [
-                job for job in self._load()
-                if job["status"] in (QUEUED, RUNNING)
-                or now - job["finished_at"] < KEEP_FINISHED_SECONDS
-            ]
+            jobs = [job for job in self._load() if self._is_kept(job)]
             if any(job["message_id"] == job_id for job in jobs):
                 return False
             jobs.append({
@@ -167,7 +249,9 @@ class JobQueue:
             for job in jobs:
                 if job["status"] != RUNNING:
                     continue
-                if job["attempts"] < MAX_ATTEMPTS:
+                if job.get("recalled"):
+                    self._close(job, SKIPPED, RECALLED_REASON)
+                elif job["attempts"] < MAX_ATTEMPTS:
                     job["status"] = QUEUED
                 else:
                     self._close(job, FAILED, "服务多次中断，已放弃")
@@ -184,6 +268,7 @@ class JobQueue:
                 if job["status"] == QUEUED and job.get("not_before", 0) <= now and wanted(job):
                     job["status"] = RUNNING
                     job["attempts"] += 1
+                    job["started_at"] = now
                     write_json(self.path, jobs)
                     return dict(job)
         return None
@@ -210,13 +295,65 @@ class JobQueue:
                     self._close(job, status, reason, draft_id)
             write_json(self.path, jobs)
 
+    def recall(self, message_id: str, group_id: str) -> bool:
+        """提问被撤回：排队的取消，处理中的做上记号，由处理者停下。
+
+        撤回可能比提问先到：没有这条任务时只记下消息 ID，提问到了也不再处理，返回 False。
+        """
+        with file_lock(self.path):
+            jobs = self._load()
+            for job in jobs:
+                if (job["message_id"], job["group_id"]) == (message_id, group_id):
+                    job["recalled"] = True
+                    if job["status"] == QUEUED:
+                        self._close(job, SKIPPED, RECALLED_REASON)
+                    write_json(self.path, jobs)
+                    return True
+            if all(job["message_id"] != message_id for job in jobs):
+                now = self._clock()
+                jobs = [job for job in jobs if self._is_kept(job)] + [{
+                    "message_id": message_id, "group_id": group_id, "question": "", "asked_at": now,
+                    "status": SKIPPED, "attempts": 0, "reason": RECALLED_REASON, "draft_id": "",
+                    "finished_at": now, "recalled": True, "unseen": True,
+                }]
+                write_json(self.path, jobs)
+        return False
+
+    def is_recalled(self, message_id: str) -> bool:
+        return any(job["message_id"] == message_id and job.get("recalled") for job in self._load())
+
+    def take_notice(self, message_id: str) -> bool:
+        """占用这条提问唯一一次固定说明的机会；说过了或已撤回则返回 False。
+
+        先记下再发：发送时中断会少说一句，但不会说两遍。
+        """
+        with file_lock(self.path):
+            jobs = self._load()
+            for job in jobs:
+                if job["message_id"] == message_id and not job.get("noticed") and not job.get("recalled"):
+                    job["noticed"] = True
+                    write_json(self.path, jobs)
+                    return True
+        return False
+
+    def must_wait(self, message_id: str, parallel: int) -> bool:
+        """前面是否还有任务要先做：同一个群的，或同时处理的名额已满。"""
+        ahead = []
+        for job in self._load():
+            if job["message_id"] == message_id:
+                return len({j["group_id"] for j in ahead}) >= parallel or any(
+                    j["group_id"] == job["group_id"] for j in ahead)
+            if job["status"] in (QUEUED, RUNNING) and job.get("not_before", 0) <= self._clock():
+                ahead.append(job)
+        return False
+
     def is_stale(self, job: dict) -> bool:
         limit = MAX_LATE_SECONDS if is_scheduled(job) else MAX_AGE_SECONDS
         return self._clock() - job["asked_at"] > limit
 
 
 class AutoDrafter:
-    """后台线程：一次只处理一条任务。
+    """后台线程：不同的群同时处理，最多 parallel 条；同一个群一次一条，按先后顺序。
 
     generate(job) 返回回复文字和要随草稿保存的参考做法（DraftQueue.add 的参数）；patrol(job) 做一次巡检，返回提醒文字和所提到的
     消息 ID，没有发现则文字为空，此时不建草稿、不通知任何人。deliver(draft_id, actor) 送审并返回
@@ -229,6 +366,8 @@ class AutoDrafter:
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的；submitted(提议 ID)
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
+    reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
+    已有的、还没发出的草稿和还没批准的提议。
     """
 
     def __init__(
@@ -253,6 +392,9 @@ class AutoDrafter:
         tasking: Tasking | None = None,
         booking: Booking | None = None,
         group_name: Callable[[str], str] = str,
+        reply_note: Callable[[dict, str], object] | None = None,
+        withdraw: Callable[[str], object] | None = None,
+        parallel: int = 1,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -274,9 +416,15 @@ class AutoDrafter:
         self._booking = booking
         self._submitted = submitted
         self._group_name = group_name
+        self._reply_note = reply_note
+        self._withdraw = withdraw or drafts.withdraw
+        self.parallel = parallel
+        self._active: dict[threading.Thread, str] = {}  # 正在处理的线程 -> 群
+        self._slots = threading.Lock()
+        self._tally = threading.Lock()  # 失败计数和用量预警由各线程共用
         self._collect_error = ""
         self._failures = 0
-        self.busy = threading.Lock()  # 处理任务期间占用，见 learning
+        self.busy = Busy()  # 处理任务期间占用，见 learning
         self._wake = threading.Event()
         self._stop = threading.Event()
         # 守护线程：正在调模型时也能退出，未完成的任务下次启动重新排队
@@ -296,25 +444,56 @@ class AutoDrafter:
     def _run(self) -> None:
         # 多个服务进程共用数据目录时，只有拿到锁的那个处理任务
         with file_lock(self.queue.path, suffix=".worker.lock"):
-            recovered = False
-            while not self._stop.is_set():
-                self._wake.clear()
-                try:
-                    if not recovered:
-                        for job in self.queue.recover():
-                            self._report_scheduled(job, job["status"], job["reason"])
-                            self._report_private(job, job["status"])
-                            self._report_request(job, job["status"])
-                        recovered = True
-                    self._collect_due()
-                    job = self.queue.claim(self._wanted)
-                    if job is not None:
-                        with self.busy:
-                            self.process(job)
-                        continue
-                except Exception as exc:  # 磁盘等故障不能让线程退出
-                    print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
-                self._wake.wait(POLL_SECONDS)
+            try:
+                self._loop()
+            finally:  # 手头的做完再放开锁，免得别的进程以为它们中断了
+                with self._slots:
+                    threads = list(self._active)
+                for thread in threads:
+                    thread.join()
+
+    def _loop(self) -> None:
+        recovered = False
+        while not self._stop.is_set():
+            self._wake.clear()
+            try:
+                if not recovered:
+                    for job in self.queue.recover():
+                        self._report_scheduled(job, job["status"], job["reason"])
+                        self._report_private(job, job["status"])
+                        self._report_request(job, job["status"])
+                        self._report_group(job, FAILED_NOTE)
+                    recovered = True
+                self._collect_due()
+                self._start_jobs()
+            except Exception as exc:  # 磁盘等故障不能让线程退出
+                print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
+            self._wake.wait(POLL_SECONDS)
+
+    def _start_jobs(self) -> None:
+        while True:
+            with self._slots:
+                groups = set(self._active.values())  # 每个群至多一条，所以也是条数
+            if len(groups) >= self.parallel:
+                return
+            job = self.queue.claim(lambda job: job["group_id"] not in groups and self._wanted(job))
+            if job is None:
+                return
+            thread = threading.Thread(target=self._work, args=(job,), name="auto-draft-job", daemon=True)
+            with self._slots:
+                self._active[thread] = job["group_id"]
+            thread.start()
+
+    def _work(self, job: dict) -> None:
+        try:
+            with self.busy.job():
+                self.process(job)
+        except Exception as exc:
+            print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
+        finally:
+            with self._slots:
+                del self._active[threading.current_thread()]
+            self._wake.set()
 
     def _wanted(self, job: dict) -> bool:
         """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
@@ -364,6 +543,7 @@ class AutoDrafter:
                     self._send(draft_id)
                     print(f"[auto] 草稿 [{draft_id}] 已直接回复")
                 else:
+                    self._stop_if_recalled(job)
                     names = self._send_for_approval(draft)
                     print(f"[auto] 草稿 [{draft_id}] 已生成"
                           + (f"，审批卡片已发给 {names}" if names else ""))
@@ -379,7 +559,11 @@ class AutoDrafter:
             status, reason, error = FAILED, str(exc), exc
         except Exception as exc:
             status, reason, error = FAILED, f"{type(exc).__name__}: {exc}", exc
-        if draft_id and status != DONE:
+        if not is_scheduled(job) and self.queue.is_recalled(job["message_id"]):
+            self._withdraw(job["message_id"])
+            if status != DONE:
+                status, reason, error = SKIPPED, RECALLED_REASON, Recalled(RECALLED_REASON)
+        if draft_id and status != DONE and not isinstance(error, Recalled):
             status = FAILED
             reason = (f"私聊回复没有发出：{reason}" if is_private(job) else
                       f"直接回复没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
@@ -395,15 +579,54 @@ class AutoDrafter:
         if is_scheduled(job):
             self._report_scheduled(job, status, reason)
         else:
-            self._track(status)
-        self._report_private(job, status, error)
-        self._report_request(job, status, error)
-        self._check_usage()
+            with self._tally:
+                self._track(status)
+        if not isinstance(error, Recalled):
+            self._report_private(job, status, error)
+            self._report_request(job, status, error)
+            self._report_group(job, self._group_note(status, draft_id, direct, error))
+        with self._tally:
+            self._check_usage()
+
+    def _stop_if_recalled(self, job: dict) -> None:
+        if not is_scheduled(job) and self.queue.is_recalled(job["message_id"]):
+            raise Recalled(RECALLED_REASON)
+
+    def _group_note(self, status: str, draft_id: str, direct: bool, error: Exception | None) -> str:
+        """这次的结果要不要在群里说明；已经答了的不用。"""
+        if draft_id and status == DONE:
+            return WAITING_NOTE if self.drafts.get(draft_id)["status"] == PENDING else ""
+        if status == DONE:
+            return ""
+        if draft_id:
+            return NOT_SENT_NOTE if direct else NOT_SUBMITTED_NOTE
+        if isinstance(error, TooLate):
+            return STALE_NOTE
+        if isinstance(error, QuotaExceeded):
+            return error.notice
+        return FAILED_NOTE
+
+    def _report_group(self, job: dict, text: str) -> None:
+        """在群里的提问下面回一句固定说明。私聊提问和各种要求另有私聊告知。
+
+        已停用、移出白名单或没有获准使用模型的群不回应。
+        """
+        if not text or self._reply_note is None or any(
+                kind(job) for kind in (is_scheduled, is_private, is_write, is_todo, is_meeting)):
+            return
+        if not can_respond(self.coworker.load(), job["group_id"]) or not self.queue.take_notice(job["message_id"]):
+            return
+        try:
+            self._reply_note(job, text)
+        except Exception as exc:  # 说明发不出去，不影响任务本身的结果
+            print(f"[auto] 没能告诉提问人 {job['message_id']}：{exc}", file=sys.stderr)
+            return
+        self.audit.append("auto-draft", "notice.send", job["message_id"], f"group={job['group_id']}", via="auto")
 
     def _propose(self, handler: Writing | Tasking | Booking, job: dict) -> None:
         if self.queue.is_stale(job):
-            raise ValueError("消息已过时，不再处理")
-        handler.propose(job, self._submitted)
+            raise TooLate("消息已过时，不再处理")
+        handler.propose(job, self._submitted, lambda: self._stop_if_recalled(job))
 
     def _report_request(self, job: dict, status: str, error: Exception | None = None) -> None:
         if status != DONE and (handler := self._handler(job)) is not None:
@@ -417,7 +640,7 @@ class AutoDrafter:
         if existing is not None and existing["status"] != PENDING and not unsent:
             return existing  # 中断前已送审并有结论
         if self.queue.is_stale(job):
-            raise ValueError(("定时任务" if is_scheduled(job) else "消息") + "已过时，" + (
+            raise TooLate(("定时任务" if is_scheduled(job) else "消息") + "已过时，" + (
                 f"草稿 [{existing['id']}] 保留但不再自动{'发送' if unsent else '送审'}" if existing else "不再起草"))
         self._check(job)
         if existing is not None:  # 上次存完草稿后中断
@@ -468,6 +691,7 @@ class AutoDrafter:
             return True
         if draft["status"] != PENDING:
             return False
+        self._stop_if_recalled(job)
         with self.coworker.locked():  # 生成期间授权可能被收回，收回了就送审
             onboarding = self.coworker.load()
             if is_private(job):
@@ -492,7 +716,7 @@ class AutoDrafter:
         elif status == FAILED:
             self._failures += 1
             if self._failures == ALERT_AFTER_FAILURES:
-                self._alert(f"自动起草已连续失败 {ALERT_AFTER_FAILURES} 次，群里不会有任何提示。"
+                self._alert(f"自动起草已连续失败 {ALERT_AFTER_FAILURES} 次，提问人只会收到一句固定说明。"
                             "请让管理员运行 model jobs 查看原因。")
 
     def _report_scheduled(self, job: dict, status: str, reason: str) -> None:

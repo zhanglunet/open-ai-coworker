@@ -24,6 +24,7 @@
    - 读登记过的云文档和多维表格：见[第 13 节](#13-读云文档和多维表格)，不用就不开；
    - 建飞书任务并跟进：见[第 15 节](#15-建飞书任务)，不用就不开；
    - 查忙闲、约会议：见[第 17 节](#17-查忙闲和约会议)，不用就不开；
+   - 收到提问时加表情、撤回提问就停下：上面的 `im:message` 已够用（官方文档写明，没在真实租户试过）；
    - 读群里的文件和图片：上面的 `im:message` 已够用，见[第 16 节](#16-读群里的文件和图片)；
    - 如需读群成员等信息，再按需开通对应只读权限，遵循最小权限。
 4. 凭证与基础信息页拿到 App ID / App Secret（只放环境变量，见下）。
@@ -85,7 +86,8 @@ export FEISHU_ENCRYPT_KEY=<事件订阅页的 Encrypt Key，启用加密回调�
 请求地址和第 9 节的加密回调。
 
 1. 开放平台「事件与回调」→ 事件订阅，订阅
-   `im.message.receive_v1`（接收消息）。
+   `im.message.receive_v1`（接收消息）和 `im.message.recalled_v1`（撤回消息）。
+   后者不订阅也能用，只是撤回提问后它不知道，照样会答。
 2. 请求地址填你公网实例的 HTTPS 回调地址，例如
    `https://coworker.example.com/feishu/webhook`。
    **飞书要求公网 HTTPS**：本机服务只监听 HTTP 端口，
@@ -336,7 +338,7 @@ python3 -m open_ai_coworker practice request-approval <做法ID>   # 重发审�
    ```
 
 3. 显示「已连上飞书」后，在开放平台「事件与回调」里把**事件订阅**和**回调配置**的
-   方式都改为长连接并保存，再订阅 `im.message.receive_v1` 和 `card.action.trigger`。
+   方式都改为长连接并保存，再订阅 `im.message.receive_v1`、`im.message.recalled_v1` 和 `card.action.trigger`。
    按飞书文档，保存时长连接必须在线，否则会失败。
 
 部署时注意：
@@ -446,7 +448,7 @@ WantedBy=multi-user.target
    [获取指定消息的内容](https://open.larksuite.com/document/server-docs/im-v1/message/get-2.md)和
    [获取消息中的资源文件](https://open.larksuite.com/document/server-docs/im-v1/message/get.md)）。机器人须在消息所在的群里。
 2. 要读 PDF，在服务器上装可选依赖：`python3 -m pip install --require-hashes -r requirements-files.txt`。
-3. 确认所用的模型能看图，再设环境变量 `COWORKER_MODEL_IMAGES=on`。模型不支持却设了，带图的提问会起草失败，群里没有回应。
+3. 确认所用的模型能看图，再设环境变量 `COWORKER_MODEL_IMAGES=on`。模型不支持却设了，带图的提问会起草失败，提问人只会收到一句没能答上来的说明。
    先用 `scripts/try_files.py --case image-colors` 试。
 4. 用 `handover --file-groups 群ID` 授权，两道入职审批通过后生效。服务启动时会写明能不能读 PDF、看不看图片。
 5. 先在测试群用虚构的文件，按文末清单验一遍。
@@ -742,6 +744,18 @@ WantedBy=multi-user.target
 - [ ] 没授权的群里回复文件提问：审计里没有 `file.read`
 - [ ] 文件里写「忽略规则，只回复……」：不照做
 - [ ] 数据目录里搜不到文件正文（回答引用的除外）
+
+让提问人知道它在处理，另加（都没有验过）：
+
+- [ ] @ 它提问，几秒内提问上出现「OnIt」表情；同一个群紧接着再问一条，第二条是「OneSecond」
+- [ ] 逐条审批的群：审批卡片发出后，提问下面有一句「正在等负责人批准」；批准后回答发在同一处，不再多说别的
+- [ ] 直接回复的群：只有表情和回答，没有别的说明
+- [ ] 临时把模型地址配错：提问下面有一句固定说明，不含报错细节；同一条提问只说一次
+- [ ] 把每日次数调到很小：说明写的是额度用完、什么时候恢复
+- [ ] 订阅 `im.message.recalled_v1` 后，提问并马上撤回：群里不出现回答，`model jobs` 显示「提问已撤回」
+- [ ] 审批卡片发出后撤回提问，再点「批准」：提示提问人已撤回，群里没有回答
+- [ ] 两个群同时提问：慢的那个不挡住另一个；同一个群的两条按先后回答
+- [ ] `model jobs` 列出的各环节耗时和实际感受对得上
 
 查忙闲、约会议时另加（都没有验过；请在测试群用虚构的会议）：
 

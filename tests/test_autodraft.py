@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import InboundMessage, feishu, send_draft  # noqa: E402
-from open_ai_coworker.autodraft import AutoDrafter, JobQueue, question_for  # noqa: E402
+from open_ai_coworker.autodraft import WAITING_NOTE, AutoDrafter, JobQueue, question_for  # noqa: E402
 from open_ai_coworker.drafting import format_time  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.storage import file_lock  # noqa: E402
@@ -306,14 +306,15 @@ class EndToEndTest(FeishuCase, FakeServerCase):
             post("", payload=question)
             post("", payload=question)  # 平台重复推送
             self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
-            self.assertEqual(self.replies, [])  # 批准前群里没有任何消息
+            self.wait_for(lambda: self.replies)
+            self.assertEqual(self.replies, [("om_q", WAITING_NOTE)])  # 批准前群里只有固定说明
             card = json.dumps(self.sent[-1][3], ensure_ascii=False)
             self.assertIn("什么时候发布？", card)
             self.assertIn("下周三发布", card)
             approve, _ = self.pop_card()
             self.assertEqual(self.sent, [])
             post("", payload=self.click(approve))
-        self.assertEqual(self.replies, [("om_q", "下周三发布")])
+        self.assertEqual(self.replies, [("om_q", WAITING_NOTE), ("om_q", "下周三发布")])
         self.assertEqual(len(self.calls), 1)
         system, user = json.loads(self.calls[0][2])["messages"]
         material = json.loads(user["content"])
@@ -328,7 +329,9 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.cli("model", "usage")
+            self.cli("model", "jobs")
         self.assertIn("累计 1 条：批准 1", out.getvalue())
+        self.assertRegex(out.getvalue(), "排队 .*、准备 .*、模型 .*、发送 .*、审批 ")
 
     def test_mention_placeholders_are_readable(self):
         """占位符不发给模型：@ 本机器人写成「@你」，@ 别人不给姓名。"""

@@ -138,6 +138,7 @@ class Call:
     result: str = ""
     input_tokens: int | None = None
     output_tokens: int | None = None
+    seconds: float = 0.0
 
     @property
     def tokens(self) -> int:
@@ -291,7 +292,7 @@ class UsageLog:
             calls.append(Call(
                 r.get("id", ""), r["time"], r.get("group", ""), r.get("model", ""), purpose,
                 r.get("job", ""), end.get("result", ""),
-                end.get("input_tokens"), end.get("output_tokens")))
+                end.get("input_tokens"), end.get("output_tokens"), end.get("seconds") or 0.0))
         return calls
 
     def calls(self, since: float = 0) -> list[Call]:

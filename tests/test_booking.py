@@ -444,6 +444,38 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual((self.states(), self.calendar.count("PATCH")),
                          (["choosing", "failed", "cancelled", "done"], 0))
 
+    def test_recalled_while_waiting_for_a_choice(self):
+        """撤回约会议的要求后，不能再选时间，也不会送审。"""
+        with self.model(plan(**WINDOW)), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK.replace("两点", ""), message_id="om_1")
+            self.assertEqual(self.states(), ["choosing"])
+            with self.assertRaises(ValueError):  # 没选时间的不能批准
+                self.store.meetings.decide(self.items()[0]["id"], True, "王经理")
+            post("", payload={"header": {"event_type": "im.message.recalled_v1", "token": "verify-me"},
+                              "event": {"message_id": "om_1", "chat_id": "g1"}})
+            self.wait_for(lambda: self.states() == ["rejected"])
+            self.ask(post, "@_user_1 会议 1 选 1", message_id="om_2")
+            self.assertIn("不能再选时间", self.private("ou_a")[-1])
+        self.assertEqual((self.states(), self.cards()), (["rejected"], []))
+
+    def test_recalled_while_checking_calendars(self):
+        """查忙闲期间撤回：查忙闲的结果和可选的时间都不再私聊给提出人。"""
+        queries = ((ASK.replace("两点", ""), "om_1"), ("@_user_1 查忙闲：李小明那天下午", "om_2"))
+        free_busy = feishu.FeishuAdapter.free_busy
+        with self.model(plan(**WINDOW), self.query(参会人=["李小明"])), self.running_server("--auto-draft") as post:
+            for said, message_id in queries:
+                def recall_first(adapter, *args):
+                    post("", payload={
+                        "header": {"event_type": "im.message.recalled_v1", "token": "verify-me"},
+                        "event": {"message_id": message_id, "chat_id": "g1"}})
+                    return free_busy(adapter, *args)
+
+                with mock.patch.object(feishu.FeishuAdapter, "free_busy", recall_first):
+                    super().ask(post, said, sender="ou_a", message_id=message_id)
+                    self.wait_for(lambda: self.jobs()[-1]["finished_at"])
+                self.assertEqual(self.jobs()[-1]["reason"], "提问已撤回")
+        self.assertEqual((self.private("ou_a"), self.states()), ([], ["rejected"]))
+
     def test_group_with_outsiders_but_none_attending(self):
         self.share_group()
         with self.model(plan()), self.running_server("--auto-draft") as post:

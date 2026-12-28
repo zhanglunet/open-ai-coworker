@@ -41,15 +41,27 @@
   - 类 `Call`：`tokens(self)`
   - 类 `_Running`：`done(self, completion)`
   - 类 `UsageLog`：`from_env(cls, path, env)`, `limits(self)`, `period_start(self, period)`, `calls(self, since)`, `start(self, group_id, host, model, purpose, job)`, `end(self, call_id, result, seconds, input_tokens, output_tokens, job)`, `call(self, group_id, client, purpose, job)`, `has_room(self, group_id, purpose, share)`, `used(self)`, `summarize(self, calls)`, `today(self)`, `pending_alerts(self)`, `mark_alerted(self, alert)`
-- `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `is_stale(self, job)`
+- `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `TooLate`
+  - 类 `Recalled`
+  - 类 `Busy`：`job(self)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
+  - 函数 `parallel_from_env(env)`
   - 函数 `question_for(message, bot_id)`
+  - 函数 `can_respond(onboarding, group_id)`
+  - 函数 `note_key(message_id)`
   - 函数 `is_scheduled(job)`
   - 函数 `is_private(job)`
   - 函数 `is_write(job)`
   - 函数 `is_todo(job)`
   - 函数 `is_meeting(job)`
+- `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
+  - 函数 `model_calls(records)`
+  - 函数 `stages(job, call, draft)`
+  - 函数 `duration(seconds)`
+  - 函数 `describe(found, draft)`
+  - 函数 `summarize(all_stages)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - 类 `ScheduleStore`：`list(self)`, `get(self, task_id)`, `add(self, name, group_id, at, days, prompt, actor, patrol)`, `set_enabled(self, task_id, enabled, actor)`, `remove(self, task_id, actor)`, `collect(self, enqueue, active, groups)`
   - 函数 `parse_time(text)`
@@ -121,7 +133,7 @@
   - 函数 `surely_not_written(exc)`
   - 函数 `failure(exc)`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
-  - 类 `Writing`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
+  - 类 `Writing`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, change_id)`, `finish_approved(self, change_id, approver_open_id)`, `report_rejected(self, change_id, approver_open_id)`, `recover(self, alert)`
   - 函数 `parse_plan(text, ids, is_table)`
   - 函数 `refusal(name)`
   - 函数 `outcome_text(change)`
@@ -138,7 +150,7 @@
   - 函数 `reminder_times(due)`
   - 函数 `due_reminder(todo, now)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - 类 `Tasking`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
+  - 类 `Tasking`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
   - 函数 `read_object(text)`
   - 函数 `parse_plan(text, count)`
   - 函数 `group_messages(inbox, job, members, bot_id, what)`
@@ -157,7 +169,7 @@
   - 函数 `free_spans(busy, start, end)`
   - 函数 `suggest(spans, seconds)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
-  - 类 `Booking`：`propose(self, job, delivered)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
+  - 类 `Booking`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
   - 函数 `parse_plan(text, action, count)`
   - 函数 `check_times(plan, said, now, need_minutes)`
   - 函数 `find_attendees(names, job, sources, members)`
@@ -200,7 +212,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -267,6 +279,7 @@
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
+- `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_private_chat.py`：`PolicyTest`, `EndToEndTest`
 - `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
@@ -295,6 +308,7 @@
 - `src/open_ai_coworker/requirements.py`
 - `src/open_ai_coworker/usage.py`
 - `src/open_ai_coworker/autodraft.py`
+- `src/open_ai_coworker/timings.py`
 - `src/open_ai_coworker/schedules.py`
 - `src/open_ai_coworker/patrol.py`
 - `src/open_ai_coworker/learning.py`
@@ -333,6 +347,7 @@
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
 - `tests/test_autodraft.py`
+- `tests/test_responsive.py`
 - `tests/test_auto_reply.py`
 - `tests/test_private_chat.py`
 - `tests/test_learning.py`

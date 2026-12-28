@@ -321,10 +321,11 @@ class MeetingStore:
         return item
 
     def decide(self, item_id: str, approved: bool, actor: str, **identity) -> dict:
-        """裁决一条提议，只改状态，不调飞书。identity 原样写入审计。"""
+        """裁决一条提议，只改状态，不调飞书。identity 原样写入审计。还在等提出人选时间的只能作废，不能批准。"""
         if not actor.strip():
             raise ValueError("裁决人不能为空")
-        item = self._move(item_id, (PENDING,), status=APPROVED if approved else REJECTED,
+        item = self._move(item_id, (PENDING,) if approved else (PENDING, CHOOSING),
+                          status=APPROVED if approved else REJECTED,
                           decided_by=actor, decided_at=utc_now_iso())
         self._record(actor, "meeting.approve" if approved else "meeting.reject", item, **identity)
         return item

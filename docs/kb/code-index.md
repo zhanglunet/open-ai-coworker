@@ -10,8 +10,8 @@
   - `_Stale`, `Ticket`, `Outcome`, `Approvals`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
-- `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`
+- `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
+  - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
   - `Booking`, `parse_plan(text, action, count)`, `check_times(plan, said, now, need_minutes)`, `find_attendees(names, job, sources, members)`, `surely_refused(exc)`, `is_gone(exc)`, `outcome_text(item)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
@@ -31,7 +31,7 @@
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
-  - `CardAction`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card)`
+  - `CardAction`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id)`, `toast_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
   - `crypto_available()`, `sign(timestamp, nonce, encrypt_key, raw)`, `verify_signature(headers, raw, encrypt_key, now)`, `decrypt(encrypted, encrypt_key)`
 - `src/open_ai_coworker/feishu_ws.py` — 飞书长连接：主动连到飞书接收事件和卡片点击，不需要公网入口。
@@ -80,6 +80,8 @@
   - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
 - `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
   - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
+- `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
+  - `model_calls(records)`, `stages(job, call, draft)`, `duration(seconds)`, `describe(found, draft)`, `summarize(all_stages)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
   - `TodoStore`, `parse_create(text)`, `parse_command(text)`, `parse_due(text)`, `due_day(due)`, `is_past(due, now)`, `due_text(due)`, `to_feishu_due(due)`, `from_feishu_due(due)`, `reminder_times(due)`, `due_reminder(todo, now)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
@@ -133,6 +135,7 @@
 - `tests/test_proposals.py`：`ParseTest`, `StoreTest`, `DecideTest`, `EndToEndTest`
 - `tests/test_public_safe.py`：`ScanTextTest`, `ScanDirTest`
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
+- `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`

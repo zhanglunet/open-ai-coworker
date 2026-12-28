@@ -203,6 +203,8 @@ class FeishuCase(ApprovalCase):
         def transport(method, url, headers, body):
             if "tenant_access_token" in url:
                 return {"code": 0, "tenant_access_token": "t-fake", "expire": 7200}
+            if url.endswith("/reactions"):  # 收到提问时加的表情，见 test_responsive
+                return {"code": 0, "data": {}}
             id_type = url.rpartition("=")[2]
             if id_type in self.fail_types:
                 return {"code": 230013, "msg": "no availability"}

@@ -35,7 +35,10 @@ from .approvals import (
     Ticket,
 )
 from .audit import SELF_ASSERTED, VERIFIED, AuditLog
-from .autodraft import AutoDrafter, JobQueue, is_scheduled, question_for
+from .autodraft import (
+    QUEUED_EMOJI, WORKING_EMOJI, AutoDrafter, JobQueue, can_respond, is_scheduled, note_key,
+    parallel_from_env, question_for,
+)
 from .booking import Booking
 from .changes import PENDING as CHANGE_PENDING
 from .changes import ChangeStore, is_explicit, parse_request
@@ -46,7 +49,7 @@ from .documents import Document, for_group, grant_write, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
-from .drafts import AUTO_REPLY, DraftQueue, send_draft
+from .drafts import AUTO_REPLY, RECALLED, DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
@@ -65,6 +68,7 @@ from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
 from .learning import Learner, LearnedStore, basis
 from .meetings import ACTION_NAMES, MeetingStore, parse_moment, span_text
+from .meetings import CHOOSING as MEETING_CHOOSING
 from .meetings import OPEN as MEETING_OPEN
 from .meetings import PENDING as MEETING_PENDING
 from .meetings import STATUS_NAMES as MEETING_STATUS_NAMES
@@ -103,6 +107,8 @@ from .tasknet import (
     TaskStateStore,
     transport_from_config,
 )
+from .timings import describe as describe_stages
+from .timings import model_calls, stages, summarize
 from .todos import OPEN as TODO_OPEN
 from .todos import PENDING as TODO_PENDING
 from .todos import STATUS_NAMES, TodoStore, parse_create
@@ -600,10 +606,11 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
 def _draft_counts(drafts: list[dict], unit: str) -> str:
     """按结果计数。直接回复的没有人逐条看过，不能算进批准。"""
     counts = Counter(
-        AUTO_REPLY if d.get("decided_by") == AUTO_REPLY else d["status"] for d in drafts)
+        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, RECALLED) else d["status"] for d in drafts)
     return (f"{len(drafts)} {unit}批准 {counts['sendable'] + counts['sent']}、"
             f"拒绝 {counts['rejected']}、待审批 {counts['pending']}"
-            + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else ""))
+            + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else "")
+            + (f"、提问撤回 {counts[RECALLED]}" if counts[RECALLED] else ""))
 
 
 def _practice_usage(store: Store, item: dict) -> str:
@@ -776,12 +783,22 @@ def cmd_model(store: Store, args: argparse.Namespace) -> int:
                  if (d.get("reply_to") or d.get("run_id")) and not d.get("todo")], "条："))
             return 0
         if args.model_action == "jobs":
-            jobs = JobQueue(store.dir / "jobs.json").list()
+            # 比提问先到的撤回只为去重而记，不是任务
+            jobs = [j for j in JobQueue(store.dir / "jobs.json").list() if not j.get("unseen")]
             if not jobs:
                 print("（没有自动起草任务）")
+            calls = model_calls(usage.calls())
+            drafts = {draft["id"]: draft for draft in store.drafts.list()}
+            shown = []
             for job in jobs[-args.n:]:
+                draft = drafts.get(job["draft_id"])
+                shown.append(stages(job, calls.get(job["message_id"]), draft))
                 print(f"{job['message_id']} {job['status']} group={job['group_id']} "
                       f"draft={job['draft_id'] or '-'} {job['reason']}")
+                if text := describe_stages(shown[-1], draft):
+                    print(f"  {text}")
+            for line in summarize(shown):
+                print(line)
             return 0
         return _try_model(store, args.group, args.content, args.actor, usage)
     except (ValueError, ModelError) as exc:
@@ -1380,7 +1397,26 @@ def _auto_drafter(
         lambda proposal_id: any(
             store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO, KIND_MEETING)),
         tasking, booking, lambda group_id: store.learned.groups().get(group_id, {}).get("name") or group_id,
+        lambda job, text: adapter.send_text(
+            job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
+        lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
     )
+
+
+def _withdraw_recalled(store: Store, message_id: str) -> None:
+    """消息被撤回：作废由它而来的、还没发出的草稿和还没批准的提议。已经批准的照办。"""
+    if store.drafts.withdraw(message_id):
+        print(f"[recall] {message_id} 已撤回，草稿作废")
+    for proposals in (store.changes, store.todos, store.meetings):
+        item = proposals.find_message(message_id)
+        if item is None or item["status"] not in (PROPOSAL_PENDING, MEETING_CHOOSING):
+            continue
+        try:
+            proposals.decide(item["id"], False, item["requester"] or item["requester_open_id"],
+                             via="feishu_recall", auth=VERIFIED)
+            print(f"[recall] {message_id} 已撤回，提议 [{item['id']}] 作废")
+        except ValueError as exc:  # 刚好同时被裁决
+            print(f"[recall] {message_id} 已撤回，但提议没有作废：{exc}", file=sys.stderr)
 
 
 def _quote(proposal: dict) -> str:
@@ -1461,7 +1497,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     text = f"{quoted}暂时没能送审，请联系管理员。"
             notify({"name": open_id, "open_id": open_id}, text)
 
-    def ask_to_write(message, taught: list, is_new: bool) -> bool:
+    def ask_to_write(message, taught: list, is_new: bool, queued: list) -> bool:
         """「@机器人 更新「需求表」：……」：排队整理。
 
         没授权写的，说得明确就私聊告诉提出人要先授权，不读资料也不调用模型；不明确的当普通提问。
@@ -1481,10 +1517,11 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         person = store.people.find_active(open_id=message.sender_id)
         if drafter.queue.add(message, text, write_to=name,
                              requester_name=person["name"] if person else ""):
+            queued.append(message)
             drafter.wake()
         return True
 
-    def about_todo(message, told: list) -> bool:
+    def about_todo(message, told: list, queued: list) -> bool:
         """「@机器人 建任务：……」排队整理；「任务 3 办完了」这类当场处理，响应飞书后私聊告知。
 
         群没有授权建任务的，当普通提问。
@@ -1505,10 +1542,11 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if not parse_create(text):
             return False
         if drafter.queue.add(message, text, todo=True, requester_name=person["name"] if person else ""):
+            queued.append(message)
             drafter.wake()
         return True
 
-    def about_meeting(message) -> bool:
+    def about_meeting(message, queued: list) -> bool:
         """「@机器人 约会议：……」「会议 3 取消」这类：排队处理，结果私聊告知。群没有授权的，当普通提问。"""
         if message.chat_id not in store.coworker.load().profile.meeting_groups:
             return False
@@ -1517,10 +1555,25 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return False
         person = store.people.find_active(open_id=message.sender_id)
         if drafter.queue.add(message, text, meeting=True, requester_name=person["name"] if person else ""):
+            queued.append(message)
             drafter.wake()
         return True
 
-    def sink(message, taught: list) -> None:
+    def acknowledge(message) -> None:
+        """给排上队的提问加一个表情：马上处理，还是前面有人。加不上不影响回答。"""
+        nonlocal reaction_error
+        if message.chat_type == "group" and not can_respond(store.coworker.load(), message.chat_id):
+            return
+        waits = drafter.queue.must_wait(message.message_id, drafter.parallel)
+        try:
+            adapter.react(message.message_id, QUEUED_EMOJI if waits else WORKING_EMOJI)
+            reaction_error = ""
+        except (FeishuError, OSError, ValueError) as exc:
+            if str(exc) != reaction_error:  # 没开权限时每条都会失败，同样的错只打印一次
+                print(f"[auto] 没能给提问加表情：{exc}", file=sys.stderr)
+            reaction_error = str(exc)
+
+    def sink(message, taught: list, queued: list) -> None:
         if is_new := inbox.append(message):
             # 不打印正文：服务输出会进系统日志，不受数据目录权限保护
             print(f"[inbox] {message.chat_id} {message.message_id} {message.message_type}")
@@ -1528,9 +1581,10 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
-            if (not about_todo(message, taught) and not about_meeting(message)
-                    and not ask_to_write(message, taught, is_new)
+            if (not about_todo(message, taught, queued) and not about_meeting(message, queued)
+                    and not ask_to_write(message, taught, is_new, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
+                queued.append(message)
                 drafter.wake()
 
     def files_from(message) -> list[str]:
@@ -1589,7 +1643,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 asked.append((person, ""))
         return True
 
-    def ask_privately(message) -> bool:
+    def ask_privately(message, queued: list) -> bool:
         """档案点名的人私聊提问，排队回答。其他人不回应，也不留记录。"""
         question = private_question(message) if private is not None else ""
         person = private.asker(message.sender_id) if question else None
@@ -1597,6 +1651,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return False
         if drafter.queue.add(message, question, person["id"]):
             print(f"[private] 收到私聊提问 {message.message_id}")
+            queued.append(message)
             drafter.wake()
         return True
 
@@ -1629,6 +1684,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         return _notify(adapter, person, text)
 
     drafter, learner, private, bot_id, schedules = None, None, None, "", []
+    reaction_error = ""
     # 总是建好：没开自动起草时，之前发出的卡片仍可能被批准
     writing = Writing(
         store.changes, store.coworker, DocumentWriter(adapter), inbox,
@@ -1762,14 +1818,19 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
 
     def process(payload) -> tuple:
         """处理一个已通过来源校验的事件，返回（状态, 响应体, 响应之后要做的事）。"""
-        pending, taught, asked = [], [], []
+        pending, taught, asked, queued, recalled = [], [], [], [], []
+
+        def on_recall(message_id: str, chat_id: str) -> None:
+            if drafter is not None:  # 先做上记号，正在起草的才不会漏掉
+                drafter.queue.recall(message_id, chat_id)
+            recalled.append(message_id)
 
         def on_private(message) -> bool:
             if requirements_command(message, asked):
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
-                return ask_privately(message)
+                return ask_privately(message, queued)
             pending.append((message.sender_id, check))
             print("[people] 收到一个绑定请求，待核对（people list）")
             return True
@@ -1810,11 +1871,15 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
 
         status, body = process_webhook(
             payload, adapter, store.readable_groups(only),
-            lambda message: sink(message, taught), on_ignored,
-            on_private, on_card,
+            lambda message: sink(message, taught, queued), on_ignored,
+            on_private, on_card, on_recall,
         )
 
         def after() -> None:
+            for message in queued:
+                acknowledge(message)
+            for message_id in recalled:
+                _withdraw_recalled(store, message_id)
             send_check_codes(pending)
             request_memory_approval(taught)
             answer_requirements(asked)

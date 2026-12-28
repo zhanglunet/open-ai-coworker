@@ -269,10 +269,14 @@ class Tasking:
 
     # ---- 提出 ----
 
-    def propose(self, job: dict, delivered: Callable[[str], bool]) -> dict:
-        """整理一条要求并送审。delivered(提议 ID) 表示上次中断前卡片已经发过。"""
+    def propose(
+        self, job: dict, delivered: Callable[[str], bool], check: Callable[[], None] = lambda: None,
+    ) -> dict:
+        """整理一条要求并送审。delivered(提议 ID) 表示上次中断前卡片已经发过；
+        check() 在送审或答复之前调用，要求已被撤回时抛 ValueError。"""
         todo = self.todos.find_message(job["message_id"]) or self._draft(job)
         if todo["status"] == PENDING and not delivered(todo["id"]):
+            check()
             names = self._deliver(todo)
             print(f"[todo] 任务 {todo['number']} [{todo['id']}] 审批卡片已发给 {names}")
             self._notify(todo["requester_open_id"],

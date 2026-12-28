@@ -382,11 +382,15 @@ class Booking:
 
     # ---- 提出 ----
 
-    def propose(self, job: dict, delivered: Callable[[str], bool]) -> None:
-        """处理一条要求。delivered(提议 ID) 表示上次中断前卡片已经发过。"""
-        item = self.meetings.find_message(job["message_id"]) or self._handle(job)
+    def propose(
+        self, job: dict, delivered: Callable[[str], bool], check: Callable[[], None] = lambda: None,
+    ) -> None:
+        """处理一条要求。delivered(提议 ID) 表示上次中断前卡片已经发过；
+        check() 在送审或答复之前调用，要求已被撤回时抛 ValueError。"""
+        item = self.meetings.find_message(job["message_id"]) or self._handle(job, check)
         if item is None:
             return
+        check()
         requester = item["requester_open_id"]
         if item["status"] == CHOOSING:
             self._notify(requester, "\n".join([
@@ -404,7 +408,7 @@ class Booking:
             self._notify(job["requester"], f"{_title(item)}（{span_text(item['start'], item['end'])}）"
                                            f"已提交给 {names} 审批，批准后{what}。{busy}{outside}")
 
-    def _handle(self, job: dict) -> dict | None:
+    def _handle(self, job: dict, check: Callable[[], None]) -> dict | None:
         if len(job["question"]) > MAX_QUESTION_CHARS:
             raise ValueError(f"要求超过 {MAX_QUESTION_CHARS} 字")
         onboarding = self._authorize(job["group_id"])
@@ -413,10 +417,12 @@ class Booking:
         if job["requester"] in outsiders:  # 否则外部人员能借它查到公司里的人有没有空
             raise ValueError("只有本公司的人能提")
         if action == LIST:
-            self._notify(job["requester"], self._list_text(job["group_id"]))
+            text = self._list_text(job["group_id"])
+            check()
+            self._notify(job["requester"], text)
             return None
         if action == QUERY:
-            return self._query(job, onboarding, members, outsiders)
+            return self._query(job, onboarding, members, outsiders, check)
         if action == CREATE:
             return self._create(job, onboarding, members, outsiders)
         meeting = self.meetings.by_number(number, job["group_id"])
@@ -447,7 +453,10 @@ class Booking:
             "requester": job["requester_name"] or members.get(job["requester"], ""),
         }
 
-    def _query(self, job: dict, onboarding: Onboarding, members: dict[str, str], outsiders: set[str]) -> None:
+    def _query(
+        self, job: dict, onboarding: Onboarding, members: dict[str, str], outsiders: set[str],
+        check: Callable[[], None],
+    ) -> None:
         plan = parse_plan(self._ask(job, onboarding, _QUERY_INSTRUCTIONS, {
             "提出人": members.get(job["requester"], ""), "要求": job["question"]}), QUERY)
         if not plan["参会人"]:
@@ -464,6 +473,7 @@ class Booking:
         spans, note = self._free(attendees, *times["range"])
         spans = [s for s in spans if s[1] - s[0] >= max(times["seconds"], 15 * 60)]
         self._authorize(job["group_id"])
+        check()
         low, high = times["range"]
         scope = f"{_names(attendees)}，{moment(low)} 到 {moment(high)}（{offset_text(low)}）"
         if moment(low)[:10] != moment(high - 1)[:10]:

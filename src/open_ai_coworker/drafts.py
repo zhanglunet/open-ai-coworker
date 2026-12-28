@@ -24,6 +24,7 @@ REJECTED = "rejected"
 SENT = "sent"
 
 AUTO_REPLY = "auto_reply"  # decided_by 取此值：按档案授权放行，没有人逐条看过
+RECALLED = "recalled"  # decided_by 取此值：提问被撤回而作废，不是谁拒绝的
 
 
 class DraftQueue:
@@ -166,6 +167,22 @@ class DraftQueue:
 
     def reject(self, draft_id: str, actor: str, **identity) -> dict:
         return self._decide(draft_id, actor, REJECTED, "draft.reject", identity)
+
+    def withdraw(self, message_id: str) -> bool:
+        """提问被撤回：回复它的草稿还没发出就作废，返回是否作废了。
+
+        先拿发送锁：正在发的等它发完，返回之后就不会再发出。
+        """
+        with file_lock(self.path, suffix=".send.lock"), file_lock(self.path):
+            drafts = self._load()
+            draft = next((d for d in drafts if message_id and d.get("reply_to") == message_id), None)
+            if draft is None or draft["status"] not in (PENDING, SENDABLE):
+                return False
+            draft.update(status=REJECTED, decided_by=RECALLED, decided_at=utc_now_iso())
+            self._save(drafts)
+        if self.audit is not None:
+            self.audit.append(RECALLED, "draft.recall", draft["id"], f"group={draft['group_id']}", via="auto")
+        return True
 
     def revoke_approvals(self, actor: str) -> int:
         """把已批准未发送的草稿全部退回待审批，返回条数（切换认证模式和交接时用）。
