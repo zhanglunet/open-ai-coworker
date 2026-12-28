@@ -299,7 +299,9 @@ def _todo_lines(todo: dict) -> list[str]:
 
 
 def _meeting_digest(item: dict) -> str:
-    return _digest([item[key] for key in MEETING_KEYS])
+    """没有外部人员时不算 guests，升级前发出的卡片才能照常批准。"""
+    parts = [item[key] for key in MEETING_KEYS if key != "guests"]
+    return _digest(parts + [item["guests"]] if item["guests"] else parts)
 
 
 def _meeting_lines(item: dict) -> list[str]:

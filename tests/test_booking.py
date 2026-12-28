@@ -11,10 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker import feishu  # noqa: E402
-from open_ai_coworker.approvals import _profile_lines  # noqa: E402
+from open_ai_coworker.approvals import _digest, _meeting_digest, _profile_lines  # noqa: E402
 from open_ai_coworker.booking import check_times, find_attendees, parse_plan, surely_refused  # noqa: E402
 from open_ai_coworker.meetings import (  # noqa: E402
     CREATE,
+    FIXED_KEYS,
     MOVE,
     QUERY,
     free_spans,
@@ -508,6 +509,32 @@ class EndToEndTest(test_tasking.EndToEndTest):
             self.store.meetings.path.write_text(json.dumps(data), encoding="utf-8")
             post("", payload=self.click(self.buttons(self.cards()[0])[0]))
         self.assertEqual((self.states(), self.calendar.events), (["pending"], {}))
+
+    def test_records_from_before_guests_still_work(self):
+        """升级前的记录没有 guests：等批准的、已约好的都能接着办，也不妨碍约新的。"""
+        def older():
+            data = self.items()
+            for item in data:
+                del item["guests"]
+            self.store.meetings.path.write_text(json.dumps(data), encoding="utf-8")
+            return data[-1]
+
+        with self.model(plan(), plan(主题="周会"), moved("16:00")), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK)
+            item = older()
+            self.assertEqual(_digest([item[key] for key in FIXED_KEYS if key != "guests"]),
+                             _meeting_digest(self.items()[0]))  # 当时卡片上记的摘要仍然对得上
+            self.decide(post, self.cards()[-1])
+            older()
+            self.ask(post, "@_user_1 约会议：周会，和李小明，那天下午两点，一小时", message_id="om_2")
+            self.assertEqual(self.states(), ["open", "pending"])
+            older()
+            self.ask(post, "@_user_1 会议 1 改到下午四点", message_id="om_3")
+            self.decide(post, self.cards()[-1])
+            older()
+            self.ask(post, "@_user_1 会议 1 取消", message_id="om_4")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual(self.states(), ["cancelled", "pending", "done", "done"])
 
     def test_changed_while_waiting_for_approval(self):
         def leave():

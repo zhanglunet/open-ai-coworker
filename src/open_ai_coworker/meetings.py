@@ -197,6 +197,8 @@ class MeetingStore:
         data = json.loads(self.path.read_text(encoding="utf-8"))
         if not isinstance(data, list):
             raise ValueError("会议文件格式错误：应为列表")
+        for item in data:
+            item.setdefault("guests", [])  # 早先的记录没有这一项，那时不约外部人员
         return data
 
     @staticmethod
