@@ -6,16 +6,18 @@
 
 - `src/open_ai_coworker/__init__.py` — Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。
 - `src/open_ai_coworker/__main__.py` — 
-- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
+- `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - `_Stale`, `Ticket`, `Outcome`, `Approvals`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台逐条起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`
+  - `JobQueue`, `AutoDrafter`, `question_for(message, bot_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`
+- `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
+  - `Booking`, `parse_plan(text, action, count)`, `check_times(plan, said, now, need_minutes)`, `find_attendees(names, job, sources, members)`, `surely_refused(exc)`, `is_gone(exc)`, `outcome_text(item)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
@@ -44,6 +46,8 @@
   - `Inbox`, `has_text(record)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
   - `BadOutput`, `LearnedStore`, `Learner`, `is_internal_chat(chat)`, `basis(note)`
+- `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
+  - `MeetingStore`, `parse_request(text)`, `parse_moment(text)`, `moment(timestamp)`, `offset_text(timestamp)`, `span_text(start, end, zone)`, `free_spans(busy, start, end)`, `suggest(spans, seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - `AliasResolver`, `MemoryStore`, `validate_link_urn(urn, entity)`, `entry_urn(entry)`
 - `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
@@ -55,7 +59,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
@@ -73,7 +77,7 @@
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - `make_private_dir(path)`, `private_opener(path, flags)`, `tighten(directory, names)`, `file_lock(path, suffix)`, `write_json(path, data)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - `Tasking`, `parse_plan(text, count)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
+  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
 - `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
   - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
@@ -101,6 +105,7 @@
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
+- `tests/test_booking.py`：`ParseTest`, `TimeTest`, `AttendeeTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`

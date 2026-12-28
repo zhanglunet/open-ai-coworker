@@ -25,6 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Callable, Iterator, Mapping
 
 from . import feishu_crypto
@@ -46,6 +47,10 @@ DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
 BLOCKS_PATH = "/open-apis/docx/v1/documents/{0}/blocks/{0}/children"  # 文档本身就是根块
 TABLE_PATH = "/open-apis/bitable/v1/apps/{}/tables/{}"
 TASKS_PATH = "/open-apis/task/v2/tasks"
+CALENDAR_PATH = "/open-apis/calendar/v4/calendars/primary"
+EVENTS_PATH = "/open-apis/calendar/v4/calendars/{}/events"
+FREEBUSY_PATH = "/open-apis/calendar/v4/freebusy/batch"
+FREEBUSY_USERS = 10  # 一次最多查几个人
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -473,6 +478,79 @@ class FeishuAdapter:
         if not task:
             raise FeishuError("读取任务的响应里没有任务")
         return task
+
+    # ---- 日历（日程建在应用自己的主日历上，只办经人批准的，见 booking） ----
+
+    def free_busy(self, open_ids: list[str], start: float, end: float) -> dict[str, list[tuple[float, float]]]:
+        """各人主日历上忙的时段，不含日程内容。响应里没有的人不在结果里；最多查两周。"""
+        def iso(timestamp: float) -> str:
+            return datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds")
+
+        found: dict[str, list[tuple[float, float]]] = {}
+        for index in range(0, len(open_ids), FREEBUSY_USERS):
+            data = self._fetch("POST", FREEBUSY_PATH, "查询忙闲", {"user_id_type": "open_id"}, {
+                "user_ids": open_ids[index:index + FREEBUSY_USERS],
+                "time_min": iso(start), "time_max": iso(end), "only_busy": True, "need_rsvp_status": True})
+            for person in data.get("freebusy_lists") or []:
+                found[person.get("user_id") or ""] = [
+                    tuple(datetime.fromisoformat(item[key]).timestamp() for key in ("start_time", "end_time"))
+                    for item in person.get("freebusy_items") or []
+                    if item.get("rsvp_status") not in ("decline", "removed")]
+        return found
+
+    def own_calendar(self) -> str:
+        """应用自己的主日历 ID。"""
+        for item in self._fetch("POST", CALENDAR_PATH, "获取日历", {}).get("calendars") or []:
+            if calendar_id := (item.get("calendar") or {}).get("calendar_id"):
+                return calendar_id
+        raise FeishuError("获取日历的响应里没有日历")
+
+    @staticmethod
+    def _event_path(calendar_id: str, event_id: str) -> str:
+        return (EVENTS_PATH.format(urllib.parse.quote(calendar_id, safe=""))
+                + f"/{urllib.parse.quote(event_id, safe='')}")
+
+    def create_event(
+        self, calendar_id: str, title: str, description: str, start: float, end: float, client_token: str,
+    ) -> dict:
+        """建日程，附飞书视频会议，还不邀请人。client_token 相同的重复请求只建一个。"""
+        event = self._fetch(
+            "POST", EVENTS_PATH.format(urllib.parse.quote(calendar_id, safe="")), "建日程",
+            {"idempotency_key": client_token}, {
+                "summary": title, "description": description,
+                "start_time": {"timestamp": str(int(start))}, "end_time": {"timestamp": str(int(end))},
+                "vchat": {"vc_type": "vc"}, "attendee_ability": "can_see_others",
+            }).get("event") or {}
+        if not event.get("event_id"):
+            raise FeishuError("建日程的响应里没有日程编号")
+        return event
+
+    def invite(self, calendar_id: str, event_id: str, open_ids: list[str]) -> list[str]:
+        """邀请参会人，飞书会通知他们。返回响应里列出的人。"""
+        data = self._fetch(
+            "POST", self._event_path(calendar_id, event_id) + "/attendees", "邀请参会人",
+            {"user_id_type": "open_id"},
+            {"attendees": [{"type": "user", "user_id": open_id} for open_id in open_ids],
+             "need_notification": True})
+        return [a["user_id"] for a in data.get("attendees") or [] if a.get("user_id")]
+
+    def get_event(self, calendar_id: str, event_id: str, attendees: bool = False) -> dict:
+        """日程现在的样子。"""
+        query = {"user_id_type": "open_id", "need_attendee": "true", "max_attendee_num": 100} if attendees else {}
+        event = self._fetch("GET", self._event_path(calendar_id, event_id), "读取日程", query).get("event")
+        if not event:
+            raise FeishuError("读取日程的响应里没有日程")
+        return event
+
+    def move_event(self, calendar_id: str, event_id: str, start: float, end: float) -> None:
+        """只改时间，并通知参会人。"""
+        self._fetch("PATCH", self._event_path(calendar_id, event_id), "日程改期", {}, {
+            "start_time": {"timestamp": str(int(start))}, "end_time": {"timestamp": str(int(end))},
+            "need_notification": True})
+
+    def delete_event(self, calendar_id: str, event_id: str, notify: bool = True) -> None:
+        self._fetch("DELETE", self._event_path(calendar_id, event_id), "取消日程",
+                    {"need_notification": "true" if notify else "false"})
 
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""

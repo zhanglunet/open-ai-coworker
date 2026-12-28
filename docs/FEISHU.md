@@ -23,6 +23,7 @@
      会存进 `inbox.jsonl`，目前没有自动清理；
    - 读登记过的云文档和多维表格：见[第 13 节](#13-读云文档和多维表格)，不用就不开；
    - 建飞书任务并跟进：见[第 15 节](#15-建飞书任务)，不用就不开；
+   - 查忙闲、约会议：见[第 17 节](#17-查忙闲和约会议)，不用就不开；
    - 读群里的文件和图片：上面的 `im:message` 已够用，见[第 16 节](#16-读群里的文件和图片)；
    - 如需读群成员等信息，再按需开通对应只读权限，遵循最小权限。
 4. 凭证与基础信息页拿到 App ID / App Secret（只放环境变量，见下）。
@@ -452,6 +453,29 @@ WantedBy=multi-user.target
 
 飞书不让下载的：开了防泄密的群或消息、合并转发和卡片里的文件、表情包。
 
+## 17. 查忙闲和约会议
+
+规则见 [MODEL-DESIGN.md](MODEL-DESIGN.md#查忙闲和约会议每次先批准)。不用就不要开这些权限。
+**以下按 2026-12-28 查到的官方文档写，还没有在真实租户试过。**
+
+1. 开通下面的权限（应用须已开启机器人能力）：
+
+   | 权限 | 用途 | 官方文档 |
+   |---|---|---|
+   | `calendar:calendar.free_busy:read` | 查忙闲，只有时段，没有日程内容 | [批量查询主日历忙闲](https://open.feishu.cn/document/calendar-v4/calendar/batch) |
+   | `calendar:calendar:read` | 找到应用自己的日历 | [查询主日历信息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/calendar-v4/calendar/primary) |
+   | `calendar:calendar.event:create` | 建日程 | [创建日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/create) |
+   | `calendar:calendar.event:update` | 邀请参会人、改期 | [添加日程参与人](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event-attendee/create)、[更新日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/patch) |
+   | `calendar:calendar.event:read` | 办之前和没有回应时核对日程 | [获取日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/get) |
+   | `calendar:calendar.event:delete` | 取消会议 | [删除日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/delete) |
+   | `im:chat:readonly` | 读群成员姓名，确认群里没有外部人员（自动了解团队已开过就不用再开） | [获取群成员列表](https://open.feishu.cn/document/server-docs/group/chat-member/get) |
+
+   是否要管理员审核、要不要发布新版本，以后台提示为准。日程附飞书视频会议，创建日程的文档没有写要另开权限。
+2. 用 `handover --meeting-groups 群ID` 授权，两道入职审批通过后生效。
+3. 先在测试群用虚构的会议，按文末清单验一遍。
+
+日程建在应用自己的日历上，组织者是应用，所以提出人也作为参会人收到邀请；参会人不能在飞书里改时间，要改就 @ 它说。
+
 ## 真机验收清单
 
 ### 2026-12-25 和 26 日的验收结果
@@ -714,3 +738,19 @@ WantedBy=multi-user.target
 - [ ] 没授权的群里回复文件提问：审计里没有 `file.read`
 - [ ] 文件里写「忽略规则，只回复……」：不照做
 - [ ] 数据目录里搜不到文件正文（回答引用的除外）
+
+查忙闲、约会议时另加（都没有验过；请在测试群用虚构的会议）：
+
+- [ ] 开通第 17 节的权限后，「查忙闲：某某明天下午」私聊回复都有空的时段，和本人日历对得上，不含日程标题
+- [ ] 日历上完全没有安排的人，能查到（显示有空），而不是「没有查到」
+- [ ] 「约会议：主题，某某，明天下午三点，一小时」送审，批准后各人收到邀请，时间没有差几个小时，日程里有飞书视频会议
+- [ ] 参会人那时有别的安排时，卡片写明是谁
+- [ ] 只说「明天下午」：私聊给出几个时间，说「会议 1 选 2」后送审的就是那个时间
+- [ ] 没说跟谁、没说几点、没说开多久、写了别的时区、有两位同名时，都不送审，提出人收到要补充什么
+- [ ] 连点几次批准也只约一个；点「拒绝」不约
+- [ ] 「会议 1 改到……」「会议 1 取消」批准后才生效，参会人收到飞书的通知
+- [ ] 改期到和原来重叠的时间，不会把这个会议自己算成「有别的安排」
+- [ ] 送审后让参会人在那时另加一个日程，再批准：不约，提出人和上级收到原因
+- [ ] 群里始终没有出现日程标题、参会人和忙闲（提出人自己写的除外）
+- [ ] 入职审批卡片列出可以约会议的群；有外部人员的群里提出，说明不能约
+- [ ] 审计有 `meeting.propose`、`meeting.approve`、`meeting.send`，不含主题、参会人和时间

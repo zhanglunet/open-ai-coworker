@@ -148,6 +148,10 @@ _NO_WRITE_RULE = """
 _TODO_RULE = """
 - 你在这里只回答问题，不能建任务，也不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
 按「建任务：做什么，谁负责，哪天之前」的格式发，由直属上级批准才会建；想看还没办完的任务，请他 @ 你说「任务列表」。"""
+_MEETING_RULE = """
+- 你在这里只回答问题，不能查忙闲、约会议、改期或取消，也看不到日历。有人想做这些时，请他重新 @ 你，按这几种格式发：\
+「查忙闲：谁，哪段时间」「约会议：主题，参会人，哪天几点，开多久」「会议 3 改到周四下午三点」「会议 3 取消」「会议列表」。\
+约会议、改期和取消由直属上级批准才会办。"""
 
 # 只是多一层提醒：真正的隔离靠不把其他记忆发给模型
 _EXTERNAL_RULE = """
@@ -438,7 +442,8 @@ def generate_reply(
             memories=json.dumps(memories, ensure_ascii=False),
             learned=_LEARNED_RULE if facts else "",
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
-            + (_TODO_RULE if not scheduled and group_id in profile.task_groups else ""),
+            + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
+            + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(
                 content=work_requirements,

@@ -206,7 +206,8 @@ class EndToEndTest(AutoDraftEndToEnd):
     @contextlib.contextmanager
     def model(self, *answers):
         url, self.calls = self.serve(*(reply(answer) for answer in answers))
-        with mock.patch.dict(os.environ, {"COWORKER_MODEL_BASE_URL": url}):
+        with mock.patch.dict(os.environ, {
+                "COWORKER_MODEL_BASE_URL": url, "COWORKER_MODEL_GROUP_MINUTE_LIMIT": "100"}):
             yield
 
     def private(self, open_id):
@@ -365,7 +366,7 @@ class EndToEndTest(AutoDraftEndToEnd):
 
     def test_same_name_as_speaker(self):
         """说话人 @ 了同名的另一个人：没说「我」就是被 @ 的那位，说了就分不清。"""
-        with self.model(plan(负责人="王芳", 依据=[1]), plan(负责人="王芳", 依据=[2])), \
+        with self.model(plan(负责人="王芳", 依据=[1]), plan(负责人="王芳", 依据=[3])), \
                 self.running_server("--auto-draft") as post:
             for number, said in ((1, "@_user_2 下周交接口文档"), (2, "我下周交接口文档，@_user_2 看一下")):
                 self.say(post, said, sender="ou_w1", message_id=f"om_s{number}", mention="ou_x",
@@ -429,7 +430,7 @@ class EndToEndTest(AutoDraftEndToEnd):
 
     # ---- 建的时候出错 ----
 
-    def fail(self, *errors):
+    def failing(self, *errors):
         errors = list(errors)
 
         def raiser():
@@ -438,7 +439,7 @@ class EndToEndTest(AutoDraftEndToEnd):
         return raiser
 
     def test_refused(self):
-        self.feishu.before_create = self.fail(feishu.FeishuError("x", 99991672))
+        self.feishu.before_create = self.failing(feishu.FeishuError("x", 99991672))
         with self.model(plan()), self.running_server("--auto-draft") as post:
             self.ask(post)
             self.decide(post, self.cards()[0])
@@ -446,7 +447,7 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.assertIn("没有开通建任务的权限", self.private("ou_a")[-1])
 
     def test_lost_response_is_retried_with_same_token(self):
-        self.feishu.after_create = self.fail(TimeoutError())
+        self.feishu.after_create = self.failing(TimeoutError())
         self.created()
         first, second = self.feishu.creates
         self.assertEqual(first["client_token"], second["client_token"])
@@ -454,7 +455,7 @@ class EndToEndTest(AutoDraftEndToEnd):
 
     def test_unsure_is_reported_honestly(self):
         # 第二次被明确拒绝，也不能说明第一次没建成
-        self.feishu.before_create = self.fail(TimeoutError(), feishu.FeishuError("x", 1470400))
+        self.feishu.before_create = self.failing(TimeoutError(), feishu.FeishuError("x", 1470400))
         with self.model(plan()), self.running_server("--auto-draft") as post:
             self.ask(post)
             self.decide(post, self.cards()[0])
