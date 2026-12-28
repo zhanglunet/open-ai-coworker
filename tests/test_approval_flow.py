@@ -268,7 +268,8 @@ class FakeApprovals:
         if path.endswith("/instances/query"):
             return {"code": 0, "data": {"instance_list": [
                 {"instance": {"code": c, "serial_id": i["serial_number"], "start_time": i["start_time"]}}
-                for c, i in self.instances.items() if i["open_id"] == body["user_id"]]}}
+                for c, i in self.instances.items()
+                if (i["open_id"], i["approval_code"]) == (body["user_id"], body["approval_code"])]}}
         if "/approvals/" in path:
             return {"code": 0, "data": self.definition}
         if method == "POST":
@@ -478,7 +479,8 @@ class EndToEndTest(test_tasking.EndToEndTest):
 
     def test_progress_only_for_people_involved(self):
         self.approval.put()
-        self.approval.put("INST-0002-BBBB", approval_code=OTHER)  # 没登记的审批
+        later = str(int(time.time() * 1000) + 5000)
+        self.approval.put("INST-0002-BBBB", approval_code=OTHER, start_time=later)  # 没登记的审批，提交得更晚
         with self.model(), self.running_server("--auto-draft") as post:
             for number, (sender, code, told) in enumerate((
                 ("ou_a", INSTANCE, True), ("ou_li", INSTANCE, True), ("ou_x", INSTANCE, False),
