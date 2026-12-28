@@ -322,23 +322,30 @@ class Booking:
             raise ValueError("这个群有外部人员，或没能确认没有，不能约会议")
         return members
 
-    def _busy(self, open_ids: list[str], start: float, end: float) -> dict[str, list[tuple[float, float]]]:
+    def _busy(
+        self, attendees: list[dict], start: float, end: float, own: tuple[float, float] | None,
+    ) -> dict[str, list[tuple[float, float]]]:
+        """各人已有安排的时段。own 是这个会议自己现在占的时段，每人只去掉一条：同一时段可能还有别的安排。"""
         try:
-            return self._adapter.free_busy(open_ids, start, end)
+            found = self._adapter.free_busy([a["open_id"] for a in attendees], start, end)
         except (FeishuError, OSError) as exc:
             print(f"[meeting] 没能查询忙闲：{exc}", file=sys.stderr)
             why = f"（{_why(exc)}）" if surely_refused(exc) else ""
             raise ValueError(f"没能查到忙闲{why}，请稍后再试") from exc
         except (KeyError, TypeError) as exc:
             raise ValueError("没能看懂飞书返回的忙闲，请联系管理员") from exc
+        for spans in found.values():
+            if own in spans:
+                spans.remove(own)
+        return found
 
     def _conflicts(
         self, attendees: list[dict], start: float, end: float, own: tuple[float, float] | None = None,
     ) -> tuple[list[dict], list[dict]]:
-        """这段时间里有安排的参会人，和没查到忙闲的参会人。own 是这个会议自己现在占的时段，不算。"""
-        found = self._busy([a["open_id"] for a in attendees], start, end)
+        """这段时间里有安排的参会人，和没查到忙闲的参会人。"""
+        found = self._busy(attendees, start, end, own)
         busy = [a for a in attendees if any(
-            span != own and span[0] < end and span[1] > start for span in found.get(a["open_id"], []))]
+            span[0] < end and span[1] > start for span in found.get(a["open_id"], []))]
         return busy, [a for a in attendees if a["open_id"] not in found]
 
     @staticmethod
@@ -350,9 +357,9 @@ class Booking:
         self, attendees: list[dict], low: float, high: float, own: tuple[float, float] | None = None,
     ) -> tuple[list[tuple[float, float]], str]:
         """大家都有空的时段，和要一并说明的话。"""
-        found = self._busy([a["open_id"] for a in attendees], low, high)
+        found = self._busy(attendees, low, high, own)
         missing = [a["name"] for a in attendees if a["open_id"] not in found]
-        spans = free_spans([s for spans in found.values() for s in spans if s != own], low, high)
+        spans = free_spans([s for spans in found.values() for s in spans], low, high)
         return spans, f"没有查到 {'、'.join(missing)} 的忙闲，没有算进去。" if missing else ""
 
     # ---- 提出 ----

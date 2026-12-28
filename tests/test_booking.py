@@ -591,6 +591,22 @@ class EndToEndTest(test_tasking.EndToEndTest):
                          ("open", f"{DAY} 14:30", 1))
         self.assertEqual(self.states(), ["open", "done"])
 
+    def test_other_event_at_the_same_time_still_counts_when_moving(self):
+        own = (when("14:00"), when("15:00"))
+        with self.model(plan(), moved("14:30"), moved(**WINDOW), moved("14:30")), \
+                self.running_server("--auto-draft") as post:
+            self.booked(post)
+            self.calendar.busy["ou_li"] = [own]
+            self.ask(post, "@_user_1 会议 1 改到下午两点半", message_id="om_2")
+            self.calendar.busy["ou_li"] = [own, own]  # 送审之后，同一时段又有了别的安排
+            self.decide(post, self.cards()[-1])
+            self.assertIn("李小明 那时有了别的安排", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 1 改到那天下午", message_id="om_3")
+            self.assertNotIn(span_text(f"{DAY} 14:30", f"{DAY} 15:30"), self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 会议 1 改到下午两点半", message_id="om_4")
+            self.assertIn("李小明 那时有别的安排", self.text(self.cards()[-1]))
+        self.assertEqual(self.calendar.count("PATCH"), 0)
+
     def test_no_move_after_an_attendee_left_the_group(self):
         with self.model(plan(), moved("16:00")), self.running_server("--auto-draft") as post:
             self.booked(post)
