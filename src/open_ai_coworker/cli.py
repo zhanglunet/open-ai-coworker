@@ -1396,7 +1396,8 @@ def _auto_drafter(
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
             "documents": reply.documents, "document_note": reply.document_note,
             "file_note": reply.file_note,
-            **({"answer_to": asker, "answer_person": person and {"id": person["id"], "name": person["name"]}}
+            **({"answer_to": asker, "answer_person": person and {"id": person["id"], "name": person["name"]},
+                "own_columns": reply.own_columns}
                if reply.private else {})}
 
     def patrol(job: dict) -> tuple[str, list[str]]:

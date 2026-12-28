@@ -61,6 +61,7 @@ class DraftQueue:
         todo: dict | None = None,
         file_note: str = "",
         answer_to: str = "", answer_person: dict | None = None,
+        own_columns: dict[str, str] | None = None,
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -76,7 +77,8 @@ class DraftQueue:
         documents 是起草时读到的资料的链接，批准和发送时据此核对授权；
         document_note 是给审批人看的说明。
         answer_to 是群里提问人的 open_id：用到了限定范围的资料，只能私聊发给本人，不发到群里；
-        answer_person 是其名册人员 ID 和姓名，不在名册里则为空。
+        answer_person 是其名册人员 ID 和姓名，不在名册里则为空；own_columns 是只读了本人的行的资料和
+        当时的人员列，之后改了就不能再发。
         file_note 是起草时读了哪些群文件和图片的说明，批准和发送时据此核对授权。
         todo 是任务提醒对应的任务和第几次提醒（见 tasking），发送前据此核对任务还没办完。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
@@ -114,7 +116,8 @@ class DraftQueue:
             "document_note": document_note,
             **({"todo": todo} if todo else {}),
             **({"file_note": file_note} if file_note else {}),
-            **({"answer_to": answer_to, "answer_person": answer_person} if answer_to else {}),
+            **({"answer_to": answer_to, "answer_person": answer_person,
+                "own_columns": own_columns or {}} if answer_to else {}),
         }
         with file_lock(self.path):
             drafts = self._load()

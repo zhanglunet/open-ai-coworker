@@ -136,6 +136,9 @@ def check_draft_documents(profile: CoworkerProfile, draft: dict) -> Decision:
             return Decision(False, "起草时用到的资料现在限定了谁能问，不能发在群里，请重新提问")
         if not may_ask(profile, current[url], draft.get("answer_person")):
             return Decision(False, "提问人现在不能问起草时用到的资料")
+        column = current[url].own_column
+        if column and draft.get("own_columns", {}).get(url) != column:
+            return Decision(False, "起草之后才限定只给本人的行，或换了人员列，请重新提问")
     return Decision(True, "资料授权有效")
 
 

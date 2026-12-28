@@ -18,7 +18,7 @@ from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_draft, may_ask  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
 import test_documents  # noqa: E402
-from test_documents import GUIDE, MODEL, PLAN, FakeFeishu, docs, profile  # noqa: E402
+from test_documents import GUIDE, MODEL, PLAN, WIKI, FakeFeishu, docs, profile  # noqa: E402
 
 LI = {"id": "p2", "name": "李小明"}
 SEARCH, FIELDS = "appplan/tables/tblplan/records/search", "appplan/tables/tblplan/fields"
@@ -79,6 +79,13 @@ class RuleTest(unittest.TestCase):
         ):
             onboarding = Onboarding(profile([item]), status=ACTIVE)
             self.assertEqual(authorize_draft(onboarding, draft).allowed, allowed)
+        table = {**mine, "documents": [PLAN]}
+        for column, drafted, allowed in (
+            ("负责人", {}, False), ("负责人", {PLAN: "提出人"}, False),  # 起草时按整张表或别的列读的
+            ("负责人", {PLAN: "负责人"}, True), ("", {PLAN: "负责人"}, True),
+        ):
+            onboarding = Onboarding(profile([limited("需求表", PLAN, column=column)]), status=ACTIVE)
+            self.assertEqual(authorize_draft(onboarding, {**table, "own_columns": drafted}).allowed, allowed)
         self.assertIn("只私聊发给提问人「李小明」", "\n".join(_draft_lines(mine)))
 
 
@@ -116,6 +123,14 @@ class OwnRowsTest(unittest.TestCase):
             self.feishu.calls.clear()
             self.assertIn("人员列", self.read(column=column).error)
             self.assertFalse([c for c in self.feishu.calls if "search" in c[1]])
+
+    def test_wiki_document_is_not_read_whole(self):
+        self.feishu.data["spaces/get_node"] = {"node": {"obj_type": "docx", "obj_token": "docguide"}}
+        with mock.patch("sys.stderr"):
+            reading, = self.reader.read(
+                [limited("制度", WIKI + "?table=tblplan", (), "负责人")], "g1", "小同", asker="ou_li")
+        self.assertEqual((reading.text, "不是多维表格" in reading.error), ("", True))
+        self.assertIn("get_node", self.feishu.calls[-1][1])  # 正文没有取
 
     def test_pages(self):
         pages = iter([

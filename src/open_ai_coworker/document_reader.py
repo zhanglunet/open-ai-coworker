@@ -210,6 +210,8 @@ class DocumentReader:
     def _read(self, document: Document, check: Callable[[], None], asker: str) -> Reading:
         adapter, link = self._connect(), document.link
         kind, token = resolve(adapter, link, check)
+        if document.own_column and kind != TABLE:  # 知识库链接要到这里才知道指向什么
+            raise Unsupported("登记了只给本人的行，但这份资料不是多维表格，请联系管理员")
         if kind == DOCX:
             text = adapter.document_text(token).strip()
             return Reading(document, text, "" if text else "文档里没有文字")

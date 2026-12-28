@@ -204,6 +204,7 @@ class Reply:
     documents: list[str] = field(default_factory=list)  # 发给模型的资料链接
     document_note: str = ""  # 给审批人看的说明；没有读资料时为空
     file_note: str = ""  # 同上，群文件和图片的
+    own_columns: dict[str, str] = field(default_factory=dict)  # 只读了本人的行的资料：链接 -> 人员列
     private: bool = False  # 用到了限定范围的资料，只能私聊发给提问人
 
 
@@ -495,4 +496,5 @@ def generate_reply(
                  documents=[r.document.url for r in readings if not r.error],
                  document_note=summarize(readings, unknown_links),
                  file_note=summarize_files(file_readings),
+                 own_columns={r.document.url: r.document.own_column for r in readings if r.document.own_column},
                  private=any(r.document.restricted for r in readings))
