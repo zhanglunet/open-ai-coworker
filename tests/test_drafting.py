@@ -179,8 +179,8 @@ class UsageTest(TempDirCase):
         self.usage.end(self.start(), "ok", 1.0)
         self.usage.end(self.start("g2"), "error", 1.0)
         self.assertEqual(self.usage.today(), {
-            "calls": 3, "scheduled": 0, "learning": 0, "succeeded": 2, "input_tokens": 10, "output_tokens": 2,
-            "unknown_tokens": 1})
+            "calls": 3, "purposes": {"question": 3}, "succeeded": 2, "input_tokens": 10, "output_tokens": 2,
+            "unknown_tokens": 1, "cost": None, "uncosted": 2})
 
     def test_concurrent_calls_respect_limit(self):
         path = self.dir / "c.jsonl"
@@ -353,7 +353,7 @@ class ModelTryTest(TempDirCase, FakeServerCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(self.cli("model", "usage"), 0)
         self.assertIn("1/200", out.getvalue())
-        self.assertIn("成功 0", out.getvalue())
+        self.assertIn("失败或未完成 1", out.getvalue())
 
     def test_changing_egress_requires_new_onboarding(self):
         self.init(*MODEL, "--model-groups", "g1")

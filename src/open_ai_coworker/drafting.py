@@ -29,7 +29,7 @@ from .permissions import PermissionPolicy, authorize_learning, authorize_model_u
 from .practices import PracticeStore
 from .profile import CoworkerProfile
 from .requirements import RequirementStore
-from .usage import UsageLog
+from .usage import QUESTION, SCHEDULE, UsageLog
 
 MAX_MESSAGES = 20
 MAX_MESSAGE_AGE_SECONDS = 24 * 3600
@@ -362,6 +362,7 @@ def generate_reply(
     documents: DocumentReader | None = None,
     files: FileReader | None = None,
     files_from: list[str] | None = None,
+    purpose: str = "",
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
@@ -372,6 +373,7 @@ def generate_reply(
     learned(群 ID) 返回自动整理的团队情况，档案授权了自动了解团队才使用。
     documents 用来读档案登记给本群的资料，只在回答提问时使用，每次现读。
     files 用来读 files_from 这些消息里的文件和图片，档案授权了该群才读。
+    purpose 只用于用量统计，不填则按 scheduled 记为定时任务或群里提问。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
     不在请求期间持有档案锁：调用可能持续数分钟，会挡住紧急停用。
@@ -468,23 +470,15 @@ def generate_reply(
         if _practices(profile, group_id, practices, question)[0] != chosen:
             raise ValueError("做法已变化，已停止发送")
 
-    call_id = usage.start(group_id, client.host, client.model, scheduled)
-    started = time.monotonic()
-    try:
-        completion = client.complete(messages, before_send=check_unchanged)
+    purpose = purpose or (SCHEDULE if scheduled else QUESTION)
+    with usage.call(group_id, client, purpose, message_id) as call:
+        completion = call.done(client.complete(messages, before_send=check_unchanged))
         used, note = chosen, ""
         if chosen and not named:
             name, body = split_practice(completion.text, [item["name"] for item in chosen])
             completion = replace(completion, text=body)
             used = [item for item in chosen if item["name"] == name]
             note = "未说明" if name is None else "无"
-    except Exception:
-        usage.end(call_id, "error", time.monotonic() - started)
-        raise
-    usage.end(
-        call_id, "ok", time.monotonic() - started,
-        completion.input_tokens, completion.output_tokens,
-    )
     if used:
         note = "、".join(
             f"{item['name']}（第 {item['version']} 版，{'点名' if named else '模型自选'}）"

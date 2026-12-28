@@ -26,7 +26,7 @@ from open_ai_coworker.schedules import (  # noqa: E402
     parse_days,
     parse_time,
 )
-from open_ai_coworker.usage import UsageLog  # noqa: E402
+from open_ai_coworker.usage import Limit, UsageLog  # noqa: E402
 from test_approvals import ApprovalCase, FeishuCase  # noqa: E402
 from test_feishu import FakeTransport, allow, make_adapter, token_resp  # noqa: E402
 from test_model import FakeServerCase, reply  # noqa: E402
@@ -214,7 +214,7 @@ class ScheduledWorkerTest(ScheduleCase):
         self.reachable = True
 
         def generate(job):
-            self.usage.start(job["group_id"], "h", "m", True)
+            self.usage.start(job["group_id"], "h", "m", "schedule", job["message_id"])
             self.generated.append(job["message_id"])
             return self.answer(), {}
 
@@ -342,7 +342,7 @@ class ScheduledWorkerTest(ScheduleCase):
         self.assertEqual(len(self.alerts), 1)
         self.assertIn("8/10 次（80%", self.alerts[0])
         restarted = UsageLog(self.usage.path, 10, 5, lambda: self.now)
-        self.assertIsNone(restarted.pending_alert())  # 重启不重复
+        self.assertEqual(restarted.pending_alerts(), [])  # 重启不重复
         self.use(2)
         self.worker._check_usage()
         self.worker._check_usage()
@@ -350,9 +350,21 @@ class ScheduledWorkerTest(ScheduleCase):
         self.assertIn("已到上限", self.alerts[1])
         self.assertEqual(self.audit_actions().count("usage.alert"), 2)
         self.now += 86400
-        self.assertIsNone(self.usage.pending_alert())
+        self.assertEqual(self.usage.pending_alerts(), [])
         self.use(8)
-        self.assertEqual(self.usage.pending_alert(), ("near", 8))
+        self.assertEqual([(a.level, a.used) for a in self.usage.pending_alerts()], [("near", 8)])
+
+    def test_group_and_monthly_alerts(self):
+        self.usage.monthly_tokens = 100
+        self.usage.group_limits = [Limit("day", "tokens", 90, "g1")]
+        self.usage.end(self.usage.start("g1", "h", "m"), "ok", 1, 85, 5)
+        self.worker._check_usage()
+        self.worker._check_usage()
+        self.assertEqual(self.alerts, [
+            "本月的模型用量已用 90/100 token（90%）。到上限后就不再调用模型，提问人会收到固定说明。"
+            "要调整上限，请联系管理员。",
+            "群「g1」今天的模型用量已用 90/90 token（100%）。已到上限，群「g1」今天不再调用模型，"
+            "提问人会收到固定说明；零点后恢复。要调整上限，请联系管理员。"])
 
     def test_undelivered_usage_alert_retried(self):
         self.use(8)
@@ -365,13 +377,13 @@ class ScheduledWorkerTest(ScheduleCase):
     def test_usage_alert_settings(self):
         self.use(8)
         for limit, percent, expected in (
-            (10, 0, None), (0, 80, None), (10, 90, None), (8, 80, ("full", 8)),
+            (10, 0, []), (0, 80, []), (10, 90, []), (8, 80, [("full", 8)]),
         ):
             usage = UsageLog(self.usage.path, limit, 5, lambda: self.now, percent)
-            self.assertEqual(usage.pending_alert(), expected)
-        self.usage.mark_alerted("near")
+            self.assertEqual([(a.level, a.used) for a in usage.pending_alerts()], expected)
+        self.usage.mark_alerted(self.usage.pending_alerts()[0])
         raised = UsageLog(self.usage.path, 9, 5, lambda: self.now)
-        self.assertEqual(raised.pending_alert(), ("near", 8))  # 改了上限重新提醒
+        self.assertEqual([(a.level, a.used) for a in raised.pending_alerts()], [("near", 8)])  # 改了上限重新提醒
         with self.assertRaises(ValueError):
             UsageLog.from_env("x", {"COWORKER_MODEL_ALERT_PERCENT": "101"})
 
@@ -549,7 +561,7 @@ class ScheduledPatrolTest(FeishuCase, FakeServerCase):
         kind, target, _, body = self.sent[0]
         self.assertEqual((kind, target, len(self.sent)), ("chat_id", "g1", 1))
         self.assertIn("有人问：“测试环境谁来准备？”", body["text"])
-        self.assertIn("其中定时任务 1 次", self.run_cli("model", "usage")[1])
+        self.assertIn("其中巡检 1 次", self.run_cli("model", "usage")[1])
 
     def test_nothing_found_disturbs_nobody(self):
         self.start("[]")

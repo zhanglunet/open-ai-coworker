@@ -23,7 +23,7 @@ from .inbox import Inbox, has_text
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import PATROL_LOOKBACK_DAYS, PATROL_MAX_MESSAGES, authorize_patrol
-from .usage import UsageLog
+from .usage import PATROL, UsageLog
 
 MAX_MESSAGE_CHARS = 300
 MAX_TOTAL_CHARS = 20000
@@ -190,12 +190,12 @@ def run_patrol(
     answered: Collection[str] = (),
     reminded: Collection[str] = (),
     now: float | None = None,
-    scheduled: bool = False,
+    job: str = "",
 ) -> PatrolResult:
     """检查一个群。未授权或超限抛 ValueError，调用失败或清单格式不对抛 ModelError。
 
     answered 是 AI 同事已经发出回复的消息 ID：自己发的消息不在收件箱里。
-    reminded 是以前的提醒草稿提到过的消息 ID，不再提。scheduled 只影响用量统计。
+    reminded 是以前的提醒草稿提到过的消息 ID，不再提。job 是定时运行编号，只用于用量统计。
     没有群成员的文字消息时不调用模型。
     """
     now = time.time() if now is None else now
@@ -217,16 +217,8 @@ def run_patrol(
         if (current.status, current.profile) != (onboarding.status, onboarding.profile):
             raise ValueError("档案或在职状态已变化，已停止发送")
 
-    call_id = usage.start(group_id, client.host, client.model, scheduled)
-    started = time.monotonic()
-    try:
-        completion = client.complete(messages, before_send=check_unchanged)
-        items = _parse(completion.text)
-    except Exception:
-        usage.end(call_id, "error", time.monotonic() - started)
-        raise
-    usage.end(call_id, "ok", time.monotonic() - started,
-              completion.input_tokens, completion.output_tokens)
+    with usage.call(group_id, client, PATROL, job) as call:
+        items = _parse(call.done(client.complete(messages, before_send=check_unchanged)).text)
     findings, dropped = _check(items, records, answered, reminded, now)
     return PatrolResult(findings, dropped, len(records))
 

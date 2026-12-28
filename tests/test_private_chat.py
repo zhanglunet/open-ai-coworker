@@ -18,7 +18,7 @@ from open_ai_coworker.onboarding import ACTIVE, AUTH_FEISHU, Onboarding  # noqa:
 from open_ai_coworker.permissions import (  # noqa: E402
     authorize_auto_reply, authorize_draft, authorize_private_chat, authorize_private_reply,
 )
-from open_ai_coworker.private_chat import FAILED_NOTE, QUOTA_NOTE, private_question  # noqa: E402
+from open_ai_coworker.private_chat import FAILED_NOTE, private_question  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
 from test_autodraft import EndToEndTest as AutoDraftEndToEnd  # noqa: E402
 
@@ -269,7 +269,8 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.grant()
         with mock.patch.dict("os.environ", {"COWORKER_MODEL_DAILY_LIMIT": "0"}):
             self.assertEqual(self.ask(self.private())["status"], "skipped")
-        self.assertEqual(self.sent[0], ("open_id", "ou_wang", "text", {"text": QUOTA_NOTE}))
+        self.assertEqual(self.sent[0][:3], ("open_id", "ou_wang", "text"))
+        self.assertIn("今天的模型额度用完了", self.sent[0][3]["text"])
 
     def test_stale_question_not_answered(self):
         self.grant()

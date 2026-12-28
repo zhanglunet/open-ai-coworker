@@ -48,7 +48,10 @@ ALLOWED_OPTIONS = frozenset({
 
 
 class ModelError(RuntimeError):
-    """模型调用失败（不含密钥和消息内容）。"""
+    """模型调用失败（不含密钥和消息内容）。输出不能用但服务端报了 token 数的，一并带上。"""
+
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class ModelConfigError(ModelError):
@@ -250,8 +253,8 @@ class ModelClient:
             return ""
         return f"（{code}）"
 
-    @staticmethod
-    def _parse(raw: bytes) -> Completion:
+    @classmethod
+    def _parse(cls, raw: bytes) -> Completion:
         try:
             data = json.loads(raw)
             choice = data["choices"][0]
@@ -260,6 +263,16 @@ class ModelClient:
             usage = data.get("usage")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
             raise ModelError("模型服务响应格式不符合 chat/completions") from None
+        usage = usage if isinstance(usage, dict) else {}
+        tokens = _token_count(usage.get("prompt_tokens")), _token_count(usage.get("completion_tokens"))
+        try:
+            return Completion(cls._usable_text(text, finish), *tokens)
+        except ModelError as exc:  # 截断、过长的输出同样花了钱
+            exc.input_tokens, exc.output_tokens = tokens
+            raise
+
+    @staticmethod
+    def _usable_text(text: object, finish: object) -> str:
         if finish == "length":
             raise ModelError("模型输出被截断，请调大输出长度上限")
         if finish not in (None, "stop"):
@@ -275,9 +288,4 @@ class ModelClient:
             text.encode("utf-8")
         except UnicodeEncodeError:
             raise ModelError("模型输出含有无效字符") from None
-        usage = usage if isinstance(usage, dict) else {}
-        return Completion(
-            text,
-            _token_count(usage.get("prompt_tokens")),
-            _token_count(usage.get("completion_tokens")),
-        )
+        return text

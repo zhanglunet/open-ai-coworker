@@ -130,7 +130,7 @@ class LearnerTest(LearnerCase):
         note = self.learned.list("g1")[0]
         self.assertEqual((note["content"], note["sources"][0]["message_id"]),
                          ("李小明负责官网改版", "om_g1_0"))
-        self.assertEqual(self.usage.today()["learning"], 1)
+        self.assertEqual(self.usage.today()["purposes"]["learning"], 1)
 
     def test_only_new_messages_next_time(self):
         self.say("第一条")
