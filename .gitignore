@@ -29,6 +29,8 @@ learned.json
 changes.json
 todos.json
 meetings.json
+filings.json
+prechecks.json
 !ontology/aliases.json
 !tests/fixtures/**
 

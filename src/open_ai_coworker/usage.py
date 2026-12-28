@@ -55,13 +55,15 @@ PRIVATE = "private"
 WRITE = "write"
 TODO = "todo"
 MEETING = "meeting"
+FILING = "filing"
+PRECHECK = "precheck"
 SCHEDULE = "schedule"
 PATROL = "patrol"
 LEARNING = "learning"
 TRY = "try"
 UNLABELED = "unlabeled"  # 记录用途之前的旧记录
 PURPOSE_NAMES = {
-    QUESTION: "群里提问", PRIVATE: "私聊提问", WRITE: "写资料", TODO: "建任务", MEETING: "会议",
+    QUESTION: "群里提问", PRIVATE: "私聊提问", WRITE: "写资料", TODO: "建任务", MEETING: "会议", FILING: "代拟审批", PRECHECK: "审批预审",
     SCHEDULE: "定时任务", PATROL: "巡检", LEARNING: "自动了解团队", TRY: "命令行试用",
     UNLABELED: "未分类（旧记录）",
 }

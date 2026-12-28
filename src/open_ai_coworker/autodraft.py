@@ -4,6 +4,7 @@
 定时任务、巡检）送审，批准后才发。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
 提问被撤回的，排队的取消，还没发出的不再发。不同的群同时处理，同一个群按先后顺序。
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
+查审批进度、代拟审批单（见 applying）和审批预审（见 prechecking）同样排队，结果只私聊。
 私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
@@ -20,14 +21,17 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Collection, Mapping
 
+from .applying import Applying
 from .audit import AuditLog
 from .booking import Booking
 from .coworker import CoworkerStore
 from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
+from .feishu import ApprovalTask
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .model import ModelError
 from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
+from .prechecking import Prechecking
 from .private_chat import FAILED_NOTE, PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
@@ -44,6 +48,7 @@ RECALLED_REASON = "提问已撤回"
 
 MAX_ATTEMPTS = 2
 MAX_AGE_SECONDS = 30 * 60
+PRECHECK_MAX_AGE_SECONDS = 24 * 3600  # 审批单多半要等一阵才有人处理；处理前会再核对还用不用预审
 KEEP_FINISHED_SECONDS = 7 * 86400  # 须长于平台重复推送的时限，去重才有效
 ALERT_AFTER_FAILURES = 3
 POLL_SECONDS = 2
@@ -132,6 +137,14 @@ def is_meeting(job: dict) -> bool:
     return bool(job.get("meeting"))
 
 
+def is_filing(job: dict) -> bool:
+    return bool(job.get("filing"))
+
+
+def is_precheck(job: dict) -> bool:
+    return bool(job.get("approver"))
+
+
 class Busy:
     """多个任务可以同时处理；with 本身是独占，要等手头的任务都做完，等待期间不开始新任务。"""
 
@@ -186,7 +199,7 @@ class JobQueue:
     def add(
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
         requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
-        meeting: bool = False,
+        meeting: bool = False, filing: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
@@ -194,7 +207,8 @@ class JobQueue:
         用来判定限定了谁能问的资料。
         write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
         名册里的姓名，不在名册里则留空。
-        todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求。
+        todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求，
+        filing 为真时是查审批进度或代拟审批单的要求。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
@@ -206,8 +220,8 @@ class JobQueue:
         if write_to:
             extra = {"write_to": write_to, "requester": message.sender_id,
                      "requester_name": requester_name}
-        if todo or meeting:
-            extra = {"todo" if todo else "meeting": True, "requester": message.sender_id, "requester_name": requester_name,
+        if kind := "todo" if todo else "meeting" if meeting else "filing" if filing else "":
+            extra = {kind: True, "requester": message.sender_id, "requester_name": requester_name,
                      "mentions": list(message.mentions), "reply_to": message.reply_to}
         return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
 
@@ -217,6 +231,13 @@ class JobQueue:
             run_id(task, due), task["group_id"], task["prompt"], due,
             schedule_id=task["id"], schedule=task["name"], patrol=task.get("patrol", False),
         )
+
+    def add_precheck(self, task: ApprovalTask) -> bool:
+        """排入一次审批预审；同一个审批任务已排过时返回 False。"""
+        now = self._clock()
+        return self._add(
+            f"approval:{task.task_id}", f"approval:{task.code}", "", min(task.time or now, now),
+            code=task.code, instance_code=task.instance_code, task_id=task.task_id, approver=task.open_id)
 
     def _is_kept(self, job: dict) -> bool:
         return (job["status"] in (QUEUED, RUNNING)
@@ -351,7 +372,8 @@ class JobQueue:
         return False
 
     def is_stale(self, job: dict) -> bool:
-        limit = MAX_LATE_SECONDS if is_scheduled(job) else MAX_AGE_SECONDS
+        limit = (MAX_LATE_SECONDS if is_scheduled(job) else PRECHECK_MAX_AGE_SECONDS if is_precheck(job)
+                 else MAX_AGE_SECONDS)
         return self._clock() - job["asked_at"] > limit
 
 
@@ -367,7 +389,8 @@ class AutoDrafter:
     groups 非空时只处理这些群的任务。check(job) 在起草前、以及恢复上次
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
-    writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的；submitted(提议 ID)
+    writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的，
+    applying 给定时才处理查审批和代拟的，prechecking 给定时才预审；submitted(提议 ID)
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
@@ -398,6 +421,8 @@ class AutoDrafter:
         reply_note: Callable[[dict, str], object] | None = None,
         withdraw: Callable[[str], object] | None = None,
         parallel: int = 1,
+        applying: Applying | None = None,
+        prechecking: Prechecking | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -417,6 +442,8 @@ class AutoDrafter:
         self._writing = writing
         self._tasking = tasking
         self._booking = booking
+        self._applying = applying
+        self._prechecking = prechecking
         self._submitted = submitted
         self._group_name = group_name
         self._reply_note = reply_note
@@ -469,6 +496,8 @@ class AutoDrafter:
                     recovered = True
                 self._collect_due()
                 self._start_jobs()
+                if self._applying is not None:  # 没人确认的审批单一过期就删掉内容，不等下次有人代拟
+                    self._applying.filings.purge()
             except Exception as exc:  # 磁盘等故障不能让线程退出
                 print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
             self._wake.wait(POLL_SECONDS)
@@ -502,14 +531,22 @@ class AutoDrafter:
         """重启时关掉了开关或缩小了群范围，队列里剩下的相应任务不再处理。"""
         if is_private(job):
             return self._questions and self._private is not None
-        if (is_write(job) or is_todo(job) or is_meeting(job)) and self._handler(job) is None:
+        if self._is_request(job) and self._handler(job) is None:
             return False
         if self._groups and job["group_id"] not in self._groups:
             return False
         return self._collect is not None if is_scheduled(job) else self._questions
 
-    def _handler(self, job: dict) -> Writing | Tasking | Booking | None:
-        """处理写资料、建任务或会议的要求的，都是整理成提议另走审批；普通提问返回 None。"""
+    @staticmethod
+    def _is_request(job: dict) -> bool:
+        return any(kind(job) for kind in (is_write, is_todo, is_meeting, is_filing, is_precheck))
+
+    def _handler(self, job: dict) -> Writing | Tasking | Booking | Applying | Prechecking | None:
+        """处理写资料、建任务、会议、审批的，都不建草稿，另走各自的流程；普通提问返回 None。"""
+        if is_filing(job):
+            return self._applying
+        if is_precheck(job):
+            return self._prechecking
         if is_meeting(job):
             return self._booking
         return self._writing if is_write(job) else self._tasking if is_todo(job) else None
@@ -552,7 +589,7 @@ class AutoDrafter:
                           + (f"，审批卡片已发给 {names}" if names else ""))
                 status, reason = DONE, ""
         except RateLimited as exc:
-            if is_scheduled(job):  # 没有人会重新问一次，所以等等再试，直到过时
+            if is_scheduled(job) or is_precheck(job):  # 没有人会重新问一次，所以等等再试，直到过时
                 self.queue.postpone(job["message_id"], RATE_LIMIT_WAIT_SECONDS)
                 return
             status, reason, error = SKIPPED, str(exc), exc
@@ -619,7 +656,7 @@ class AutoDrafter:
         已停用、移出白名单或没有获准使用模型的群不回应。
         """
         if not text or self._reply_note is None or any(
-                kind(job) for kind in (is_scheduled, is_private, is_write, is_todo, is_meeting)):
+                (is_scheduled(job), is_private(job), self._is_request(job))):
             return
         if not can_respond(self.coworker.load(), job["group_id"]) or not self.queue.take_notice(job["message_id"]):
             return
@@ -630,7 +667,7 @@ class AutoDrafter:
             return
         self.audit.append("auto-draft", "notice.send", job["message_id"], f"group={job['group_id']}", via="auto")
 
-    def _propose(self, handler: Writing | Tasking | Booking, job: dict) -> None:
+    def _propose(self, handler: Writing | Tasking | Booking | Applying | Prechecking, job: dict) -> None:
         if self.queue.is_stale(job):
             raise TooLate("消息已过时，不再处理")
         handler.propose(job, self._submitted, lambda: self._stop_if_recalled(job))

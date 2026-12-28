@@ -20,6 +20,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -51,6 +52,10 @@ TASKS_PATH = "/open-apis/task/v2/tasks"
 CALENDAR_PATH = "/open-apis/calendar/v4/calendars/primary"
 EVENTS_PATH = "/open-apis/calendar/v4/calendars/{}/events"
 FREEBUSY_PATH = "/open-apis/calendar/v4/freebusy/batch"
+APPROVALS_PATH = "/open-apis/approval/v4/approvals/{}"
+INSTANCES_PATH = "/open-apis/approval/v4/instances"
+# 审批附件的地址由飞书给出，只从飞书自己的域名下载
+_FILE_HOST = re.compile(r"([a-z0-9-]+\.)+(feishu\.cn|feishucdn\.com|larkoffice\.com)")
 FREEBUSY_USERS = 10  # 一次最多查几个人
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
@@ -75,6 +80,18 @@ class CardAction:
     event_id: str = ""
 
 
+@dataclass(frozen=True)
+class ApprovalTask:
+    """审批单到了某个审批人手里，或这一步有了变化。open_id 是审批人，自动通过的为空。"""
+
+    code: str
+    instance_code: str
+    task_id: str
+    open_id: str
+    status: str
+    time: float = 0.0
+
+
 def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> dict:
     """卡片 JSON 2.0。正文只用 plain_text：内容不按 Markdown 解释，
     审批人看到的就是原文，不会被伪装成链接或排版。"""
@@ -92,6 +109,7 @@ def _card(title: str, template: str, lines: list[str], buttons: list[dict]) -> d
 
 def approval_card(
     title: str, lines: list[str], request_id: str, approve_label: str, person_open_id: str = "",
+    reject_label: str = "拒绝",
 ) -> dict:
     """待审批卡片。按钮只带请求 ID 和动作，不带任何身份或权限信息。
 
@@ -107,20 +125,38 @@ def approval_card(
 
     card = _card(title, "orange", lines, [
         button(approve_label, "primary", "approve"),
-        button("拒绝", "danger", "reject"),
+        button(reject_label, "danger", "reject"),
     ])
     if person_open_id:
         card["body"]["elements"].insert(0, {
             "tag": "person", "user_id": person_open_id, "size": "small", "show_name": True,
         })
+    return _checked(card)
+
+
+def _checked(card: dict) -> dict:
     if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) > MAX_CARD_BYTES:
         raise ValueError("内容过长，卡片放不下全文；请缩短后重新发起")
     return card
 
 
+def notice_card(title: str, lines: list[str], request_id: str = "", label: str = "") -> dict:
+    """给一个人看的说明。label 给定时带一个按钮，点了等于同意 request_id 那件事；没有「拒绝」。"""
+    buttons = [{
+        "tag": "button", "type": "default", "text": {"tag": "plain_text", "content": label},
+        "behaviors": [{"type": "callback", "value": {"request_id": request_id, "decision": "approve"}}],
+    }] if label else []
+    return _checked(_card(title, "blue", lines, buttons))
+
+
 def toast_response(message: str) -> dict:
     """点击未生效：只提示，原卡片不变。"""
     return {"toast": {"type": "warning", "content": message}}
+
+
+def done_response(message: str) -> dict:
+    """点击已生效，但原卡片还要留着看，不换掉。"""
+    return {"toast": {"type": "success", "content": message}}
 
 
 def decision_response(message: str, lines: list[str], approved: bool) -> dict:
@@ -579,6 +615,51 @@ class FeishuAdapter:
         self._fetch("DELETE", self._event_path(calendar_id, event_id), "取消日程",
                     {"need_notification": "true" if notify else "false"})
 
+    # ---- 飞书审批（只碰档案登记的几种，见 approval_types）。没有同意、拒绝、转交的接口：那是审批人自己的事 ----
+
+    def approval_definition(self, code: str) -> dict:
+        """一种审批的名称、表单控件和节点。"""
+        path = APPROVALS_PATH.format(urllib.parse.quote(code, safe=""))
+        return self._fetch("GET", path, "读取审批定义", {"user_id_type": "open_id"})
+
+    def subscribe_approval(self, code: str) -> None:
+        """让飞书把这种审批的进展推送给本应用。每种审批只需一次，已经订阅过的不算错。"""
+        path = APPROVALS_PATH.format(urllib.parse.quote(code, safe="")) + "/subscribe"
+        try:
+            self._fetch("POST", path, "订阅审批", {})
+        except FeishuError as exc:
+            if exc.code != 1390007:
+                raise
+
+    def approval_instance(self, instance_code: str) -> dict:
+        """一张审批单现在的样子，含表单内容。也可以用提交时的 uuid 查。"""
+        path = f"{INSTANCES_PATH}/{urllib.parse.quote(instance_code, safe='')}"
+        return self._fetch("GET", path, "读取审批单", {"user_id_type": "open_id"})
+
+    def approvals_of(self, code: str, open_id: str, start: float, end: float) -> list[dict]:
+        """某人在一段时间（最多 30 天）内提交的某种审批，最多 100 张。飞书说明这里可能有延迟。"""
+        data = self._fetch("POST", INSTANCES_PATH + "/query", "查询审批单", {
+            "user_id_type": "open_id", "page_size": 100}, {
+            "approval_code": code, "user_id": open_id, "instance_status": "ALL",
+            "instance_start_time_from": str(int(start * 1000)), "instance_start_time_to": str(int(end * 1000))})
+        return [item["instance"] for item in data.get("instance_list") or [] if item.get("instance")]
+
+    def submit_approval(self, code: str, open_id: str, widgets: list[dict], uuid: str) -> str:
+        """以 open_id 本人的名义提交，返回审批单编码。须先由本人确认，见 applying。"""
+        instance = self._fetch("POST", INSTANCES_PATH, "提交审批", {}, {
+            "approval_code": code, "open_id": open_id, "form": json.dumps(widgets, ensure_ascii=False),
+            "uuid": uuid}).get("instance_code")
+        if not instance:
+            raise FeishuError("提交审批的响应里没有审批单编码")
+        return instance
+
+    def approval_file(self, url: str, limit: int) -> bytes:
+        """下载审批单里的附件。地址自带凭据，不带本应用的 token。"""
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme != "https" or not _FILE_HOST.fullmatch(parts.netloc.lower()):
+            raise FeishuError("附件不在飞书的域名下，没有下载")
+        return self._download(url, {}, limit)
+
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
@@ -674,8 +755,9 @@ class FeishuAdapter:
     def _check_token(self, payload: dict) -> None:
         if self._long_connection:
             # 建连时已用 App Secret 鉴权，这里只核对事件属于本应用
-            header = payload.get("header")
-            if not isinstance(header, dict) or header.get("app_id") != self._app_id:
+            # 审批事件是 1.0 版格式，没有 header，应用编号在 event 里
+            source = payload.get("event" if payload.get("type") == "event_callback" else "header")
+            if not isinstance(source, dict) or source.get("app_id") != self._app_id:
                 raise FeishuVerificationError("事件不属于本应用")
             return
         if not self._verification_token:
@@ -738,6 +820,19 @@ class FeishuAdapter:
             return None
         event = payload.get("event") or {}
         return str(event.get("message_id") or ""), str(event.get("chat_id") or "")
+
+    def parse_approval_task(self, payload: dict) -> ApprovalTask | None:
+        """解析「审批任务状态变更」；其他事件返回 None，校验失败抛错。"""
+        if not isinstance(payload, dict):
+            raise FeishuVerificationError("事件 payload 不是 JSON 对象")
+        self._check_token(payload)
+        event = payload.get("event")
+        if payload.get("type") != "event_callback" or not isinstance(event, dict) \
+                or event.get("type") != "approval_task":
+            return None
+        return ApprovalTask(
+            *(str(event.get(key) or "") for key in ("approval_code", "instance_code", "task_id", "open_id", "status")),
+            time=_seconds(event.get("operate_time")))
 
     def _parse_message_event(self, payload: dict) -> InboundMessage | None:
         header = payload.get("header") or {}
@@ -851,6 +946,7 @@ def process_webhook(
     on_private: Callable[[InboundMessage], bool] | None = None,
     on_card: Callable[[CardAction], dict] | None = None,
     on_recall: Callable[[str, str], None] | None = None,
+    on_approval: Callable[[ApprovalTask], None] | None = None,
 ) -> tuple[int, dict]:
     """webhook 处理核心（与 HTTP 层解耦，便于单测）。
 
@@ -860,6 +956,7 @@ def process_webhook(
     on_private 先处理私聊消息（身份绑定），返回 True 表示已处理，
     不再走白名单与落盘。on_card 处理卡片点击并返回响应体。
     on_recall 在有消息被撤回时回调（消息 ID，会话 ID），不看白名单：只会让事情停下。
+    on_approval 在审批单有进展时回调；是不是登记过的审批由它自己判断。
     """
     try:
         action = adapter.parse_card_action(payload)
@@ -869,6 +966,11 @@ def process_webhook(
         if recalled is not None:
             if on_recall is not None and all(recalled):
                 on_recall(*recalled)
+            return 200, {}
+        task = adapter.parse_approval_task(payload)
+        if task is not None:
+            if on_approval is not None:
+                on_approval(task)
             return 200, {}
         status, body, message = adapter.handle_event(payload)
     except FeishuVerificationError:

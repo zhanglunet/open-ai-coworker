@@ -20,6 +20,8 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 7 * 1024 * 1024  # 编码后约 9.3 MB；不少模型服务的上限是 10 MB
 MAX_IMAGES = 4
 MAX_NAME_CHARS = 60
+NO_VISION = "现在用的模型不能看图"
+TOO_MANY_IMAGES = f"一次最多看 {MAX_IMAGES} 张图片"
 
 IMAGE, FILE = "image", "file"
 _UNREADABLE_KINDS = {"media": "视频", "audio": "语音", "sticker": "表情包",
@@ -53,12 +55,30 @@ def image_type(data: bytes) -> str:
     return next((kind for magic, kind in _IMAGE_TYPES if data.startswith(magic)), "")
 
 
-def _reason(exc: Exception) -> str:
+def read_error(exc: Exception) -> str:
     if isinstance(exc, FileTooLarge):
         return "文件太大，没有读"
     if isinstance(exc, file_text.Unreadable):
         return str(exc)
     return _REASONS.get(getattr(exc, "code", None), "读取失败，可以稍后再试")
+
+
+def to_reading(name: str, data: bytes, is_image: bool, images: bool, image_count: int) -> FileReading:
+    """把下载到的内容变成文字，或能发给模型的图片。读不了的抛 Unreadable、FileTooLarge，或写在 error 里。
+
+    is_image 表示它是作为图片发来的；作为文件发来的也可能是图片。images 表示模型能不能看图。
+    """
+    if mime := image_type(data):
+        if not images:
+            return FileReading(name, error=NO_VISION)
+        if image_count >= MAX_IMAGES:
+            return FileReading(name, error=TOO_MANY_IMAGES)
+        if len(data) > MAX_IMAGE_BYTES:
+            raise FileTooLarge("图片太大")
+        return FileReading(name, image=f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}")
+    if is_image:
+        raise file_text.Unreadable("不支持这种图片格式，目前能看 PNG、JPEG、GIF 和 WebP")
+    return FileReading(name, *file_text.extract(data))
 
 
 class FileReader:
@@ -84,7 +104,7 @@ class FileReader:
             except (FeishuError, OSError, ValueError) as exc:
                 check()  # 授权已收回的，停止而不是当作读取失败
                 self._failed(message_id, "message", group_id, actor, exc)
-                readings.append(FileReading("提问所指的消息", error=_reason(exc)))
+                readings.append(FileReading("提问所指的消息", error=read_error(exc)))
                 continue
             for item in attachments:
                 readings.append(self._read(
@@ -102,36 +122,21 @@ class FileReader:
         # 文件名是群成员起的：去掉换行等，免得看上去像别的内容
         name = f"图片 {number}" if item.kind == IMAGE else (
             re.sub(r"[\s「」]+", " ", item.name).strip()[:MAX_NAME_CHARS] or "没有名称的文件")
-        no_vision = FileReading(name, error="现在用的模型不能看图")
         if item.kind == IMAGE and not images:
-            return no_vision
-        too_many = FileReading(name, error=f"一次最多看 {MAX_IMAGES} 张图片")
+            return FileReading(name, error=NO_VISION)
         if item.kind == IMAGE and image_count >= MAX_IMAGES:
-            return too_many
+            return FileReading(name, error=TOO_MANY_IMAGES)
         check()
         try:
             data = self._connect().download(
                 message_id, item.key, item.kind,
                 MAX_IMAGE_BYTES if item.kind == IMAGE else MAX_FILE_BYTES)
             check()
-            if mime := image_type(data):
-                if not images:
-                    return no_vision
-                if image_count >= MAX_IMAGES:
-                    return too_many
-                if len(data) > MAX_IMAGE_BYTES:
-                    raise FileTooLarge("图片太大")
-                reading = FileReading(
-                    name, image=f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}")
-            elif item.kind == IMAGE:
-                raise file_text.Unreadable("不支持这种图片格式，目前能看 PNG、JPEG、GIF 和 WebP")
-            else:
-                text, note = file_text.extract(data)
-                reading = FileReading(name, text, note)
+            reading = to_reading(name, data, item.kind == IMAGE, images, image_count)
         except (FeishuError, OSError, ValueError) as exc:
             check()
             self._failed(message_id, item.kind, group_id, actor, exc)
-            return FileReading(name, error=_reason(exc))
+            return FileReading(name, error=read_error(exc))
         self._log(message_id, item.kind, group_id, actor,
                   f"bytes={len(data)} chars={len(reading.text)}")
         return reading

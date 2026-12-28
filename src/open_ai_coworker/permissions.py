@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .approval_types import by_code, types_for
 from .documents import Document, for_group, writable
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
@@ -190,6 +191,35 @@ def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
     """
     # 有外部人员的群也可以：提出人须是本公司的人，由 booking 向飞书核对
     return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
+
+
+def authorize_filing(onboarding: Onboarding, group_id: str, code: str = "") -> Decision:
+    """能否在该群查审批进度、代拟审批单。code 给定时须是登记给该群的那种审批。
+
+    提交另须申请人本人在卡片上确认；write:auto、auto_reply_groups 和直属上级的批准都不能代替。
+    """
+    types = types_for(onboarding.profile.approval_types, group_id)
+    if code and code not in [t.code for t in types]:
+        return Decision(False, "档案没有授权在该群使用这种审批")
+    return _authorize_request(onboarding, group_id, [group_id] if types else [], "查审批、代拟审批单")
+
+
+def authorize_precheck(onboarding: Onboarding, code: str, host: str = "", model: str = "") -> Decision:
+    """能否预审这种审批。host、model 给定时另核对是不是档案授权的模型服务。
+
+    只授权读审批单、把内容发给模型、把意见私聊给审批人；没有任何授权能让它同意或拒绝。
+    """
+    profile = onboarding.profile
+    if not onboarding.is_active:
+        return Decision(False, f"{profile.name} 当前状态 {onboarding.status}，入职审批通过后才能工作")
+    if not PermissionPolicy(profile).has_scope(DRAFT_REPLY_SCOPE):
+        return Decision(False, f"档案 scopes 未声明 {DRAFT_REPLY_SCOPE}")
+    item = by_code(profile.approval_types, code)
+    if item is None or not item.checks:
+        return Decision(False, "档案没有授权预审这种审批")
+    if host and (host, model) != (profile.model_host, profile.model_name):
+        return Decision(False, "配置的模型服务与档案授权的不一致")
+    return Decision(True, "档案已授权预审")
 
 
 def _authorize_request(

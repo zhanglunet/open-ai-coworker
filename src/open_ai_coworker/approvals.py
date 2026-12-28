@@ -1,10 +1,12 @@
 """卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
 
+另有两种不由上级裁决：代拟的飞书审批单只能由申请人本人确认，预审结果的登记只能由收到意见的审批人点。
+
 审批人身份来自飞书回调的 open_id，不接受任何人自报姓名。点击时
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos、meetings 或 proposals → memory
+加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos、meetings、filings、prechecks 或 proposals → memory
 （见 coworker 模块）。
 """
 from __future__ import annotations
@@ -23,6 +25,9 @@ from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import RECALLED, DraftQueue
+from .filings import FIXED_KEYS as FILING_KEYS
+from .filings import PENDING as FILING_PENDING
+from .filings import FilingStore
 from .im import has_mentions, mentions_everyone
 from .meetings import CREATE as MEETING_CREATE
 from .meetings import FIXED_KEYS as MEETING_KEYS
@@ -43,11 +48,14 @@ from .permissions import (
     PATROL_MAX_MESSAGES,
     READ_GROUP_SCOPE,
     authorize_draft,
+    authorize_filing,
     authorize_group_action,
     authorize_meeting,
+    authorize_precheck,
     authorize_todo,
     authorize_write,
 )
+from .prechecks import SAVING, SENT, PrecheckStore
 from .practices import PENDING as PRACTICE_PENDING
 from .practices import PracticeChanged, PracticeStore
 from .profile import CoworkerProfile
@@ -72,6 +80,8 @@ KIND_PRACTICE = "practice"
 KIND_CHANGE = "change"
 KIND_TODO = "todo"
 KIND_MEETING = "meeting"
+KIND_FILING = "filing"  # 代拟的飞书审批单，申请人本人确认
+KIND_PRECHECK = "precheck"  # 把预审结果登记到表格，收到意见的审批人点
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
 _ONBOARD_STAGES = {PENDING_SUPERVISOR: KIND_SUPERVISOR, PENDING_DEPARTMENT: KIND_DEPARTMENT}
@@ -342,6 +352,22 @@ def _meeting_lines(item: dict) -> list[str]:
     ]
 
 
+def _filing_digest(item: dict) -> str:
+    return _digest([item[key] for key in FILING_KEYS])
+
+
+def _filing_lines(item: dict) -> list[str]:
+    return [
+        *item["notes"],
+        f"审批类型：{item['type']}",
+        "以你本人的名义提交，内容如下：",
+        *item["lines"],
+        f"你的要求（原文）：{item['request']}",
+        "以上由 AI 根据群消息整理，请逐项核对。点「确认提交」后就会提交到飞书审批；不对就点「不提交」，重新 @ 我说，"
+        "或自己在飞书里提。直属上级或别人都不能替你确认",
+    ]
+
+
 def _profile_lines(profile: CoworkerProfile) -> list[str]:
     def joined(values: list[str]) -> str:
         return "、".join(values) or "（无）"
@@ -421,6 +447,20 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             f"会发给上述模型服务，忙闲不发：{joined(profile.meeting_groups)}")
         if external := [g for g in profile.meeting_groups if g in profile.external_groups]:
             lines.append(f"注意：其中这些群有外部人员，外部人员不能提出，但会议的主题和时间可能涉及他们：{joined(external)}")
+    if usable := [t for t in profile.approval_types if t.groups]:
+        lines.append(
+            "注意：在下面写明的群里，任何群成员都可以请它代拟这些飞书审批单，由申请人本人在卡片上确认后才以本人名义提交；"
+            "也可以查审批进度，只告诉这张单子的申请人、审批人和抄送人。为整理审批单，近期群消息和发言人姓名会发给上述模型服务：")
+        lines += [f"「{t.name}」（编码 {t.code}）用于群：{joined(list(t.groups))}" for t in usable]
+    if checked := [t for t in profile.approval_types if t.checks]:
+        lines.append(
+            f"注意：下面这些审批到了审批人手里时，它会把整张审批单的内容和附件（可能含金额、人事信息）发给模型服务 {profile.model_host} "
+            "预审，意见由 AI 直接私聊发给这位审批人，发出前没有人检查。它不会、也不能同意或拒绝：")
+        for t in checked:
+            lines.append(f"「{t.name}」（编码 {t.code}）预审的节点：{joined(list(t.nodes)) if t.nodes else '全部'}；清单："
+                         + "；".join(f"{n}. {check}" for n, check in enumerate(t.checks, 1)))
+            if t.table:
+                lines.append(f"审批人点按钮后，把「{t.name}」的审批编号和各项结论登记到 {t.table}，能看这张表的人都会看到")
     if profile.file_groups:
         lines.append(
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
@@ -445,6 +485,8 @@ class Approvals:
         changes: ChangeStore,
         todos: TodoStore,
         meetings: MeetingStore,
+        filings: FilingStore,
+        prechecks: PrecheckStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -458,6 +500,8 @@ class Approvals:
         self.changes = changes
         self.todos = todos
         self.meetings = meetings
+        self.filings = filings
+        self.prechecks = prechecks
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -600,6 +644,32 @@ class Approvals:
             KIND_MEETING, item_id, _meeting_digest(item), _meeting_lines(item),
             self._approvers(KIND_MEETING, onboarding, None), actor)
 
+    def create_filing(self, item_id: str, actor: str) -> Ticket:
+        """为代拟的审批单创建确认请求，只发给申请人本人。可用来重发。"""
+        item = self.filings.get(item_id)
+        if item["status"] != FILING_PENDING:
+            raise ValueError(f"审批单 {item_id} 已是 {item['status']}，无需确认")
+        decision = authorize_filing(self.coworker.load(), item["group_id"], item["code"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        return self._create_own(
+            KIND_FILING, item_id, _filing_digest(item), _filing_lines(item), item["requester_open_id"],
+            item["requester"], actor)
+
+    def create_precheck(self, record: dict) -> Ticket:
+        """为「登记到表格」按钮创建请求，只有收到意见的审批人能点。"""
+        return self._create_own(
+            KIND_PRECHECK, record["id"], _digest(record["results"]), [], record["approver"], "审批人", "precheck")
+
+    def _create_own(
+        self, kind: str, target: str, digest: str, lines: list[str], open_id: str, name: str, actor: str,
+    ) -> Ticket:
+        """只有一个指定的人能点的请求。这个人不一定在名册里，所以按飞书账号认。"""
+        if not open_id:
+            raise ValueError("不知道该由谁确认")
+        person = self.people.find_active(open_id=open_id) or {"id": "", "name": name, "open_id": open_id}
+        return self._create(kind, target, digest, lines, [person], actor, own_open_id=open_id)
+
     def create_requirements(self, actor: str) -> Ticket:
         """为待确认的工作要求创建请求，只由直属上级审批。可用来重发。"""
         version = self.requirements.pending()
@@ -640,7 +710,7 @@ class Approvals:
 
     def _create(
         self, kind: str, target: str, digest: str, lines: list[str],
-        approvers: list[dict], actor: str,
+        approvers: list[dict], actor: str, own_open_id: str = "",
     ) -> Ticket:
         if not actor.strip():
             raise ValueError("操作人不能为空")
@@ -654,6 +724,7 @@ class Approvals:
             "expires_at": self._clock() + REQUEST_TTL_SECONDS,
             "status": PENDING,
             "decided_at": None,
+            **({"open_id": own_open_id} if own_open_id else {}),
         }
         with file_lock(self.path):
             requests = self._load()
@@ -702,6 +773,9 @@ class Approvals:
             if request is None or decision not in (APPROVE, REJECT):
                 return Outcome("审批请求无效")
             person = self.people.find_active(open_id=open_id) if open_id else None
+            own = request.get("open_id")  # 只有本人能点的，按飞书账号认，不看名册
+            if own and own == open_id and person is None:
+                person = {"id": "", "name": open_id, "open_id": open_id}
             identity = {
                 "via": "feishu_card", "auth": VERIFIED, "event_id": event_id,
                 "actor_id": person["id"] if person else "", "request_id": request_id,
@@ -714,7 +788,7 @@ class Approvals:
                     f"kind={request['kind']} {reason}", **identity,
                 )
 
-            if person is None or person["id"] not in request["approver_ids"]:
+            if person is None or (own != open_id if own else person["id"] not in request["approver_ids"]):
                 denied("点击人不是该请求的审批人")
                 return Outcome("你不是这条请求的审批人")
             if request["status"] != PENDING:
@@ -728,7 +802,8 @@ class Approvals:
                 KIND_DRAFT: self._apply_draft, KIND_MEMORY: self._apply_memory,
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
                 KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
-                KIND_MEETING: self._apply_meeting,
+                KIND_MEETING: self._apply_meeting, KIND_FILING: self._apply_filing,
+                KIND_PRECHECK: self._apply_precheck,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -741,6 +816,8 @@ class Approvals:
                 reason = str(exc.args[0]) if exc.args else "未知原因"
                 denied(reason)
                 return Outcome(f"未生效：{reason}")
+            if request["kind"] == KIND_PRECHECK:  # 没登记上的可以再点；会不会重复由预审记录的状态管
+                return Outcome("已批准", decided=True, request={**request, "status": APPROVED}, person=person)
             request["status"] = APPROVED if decision == APPROVE else REJECTED
             request["decided_at"] = utc_now_iso()
             write_json(self.path, requests)
@@ -871,6 +948,36 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.meetings.decide(item["id"], decision == APPROVE, person["name"], **identity)
         return _meeting_lines(item)
+
+    def _apply_filing(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下本人的决定；提交放到响应点击之后（见 applying.Applying.execute）。"""
+        item = self.filings.get(request["target"])
+        if item["status"] != FILING_PENDING:
+            raise _Stale("这张审批单已经处理过，或已过期、撤回，本次点击未生效")
+        if _filing_digest(item) != request["digest"] or item["requester_open_id"] != person["open_id"]:
+            raise ValueError("审批单内容与卡片不一致，请重新提")
+        if decision == APPROVE:
+            allowed = authorize_filing(self.coworker.load(), item["group_id"], item["code"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.filings.decide(item["id"], decision == APPROVE, person["name"], **identity)
+        return _filing_lines(item)
+
+    def _apply_precheck(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下要登记；写表格放到响应点击之后（见 prechecking.Prechecking.save）。"""
+        record = self.prechecks.get(request["target"])
+        if decision != APPROVE or record["approver"] != person["open_id"] \
+                or _digest(record["results"]) != request["digest"]:
+            raise ValueError("预审记录与卡片不一致")
+        allowed = authorize_precheck(self.coworker.load(), record["code"])
+        if not allowed.allowed:
+            raise ValueError(allowed.reason)
+        self.prechecks.move(record["id"], (SENT,), SAVING)
+        return []
 
     def _apply_requirements(
         self, request: dict, decision: str, person: dict, identity: dict

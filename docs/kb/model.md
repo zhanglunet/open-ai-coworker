@@ -45,7 +45,7 @@
   - 类 `TooLate`
   - 类 `Recalled`
   - 类 `Busy`：`job(self)`
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting)`, `add_scheduled(self, task, due)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `parallel_from_env(env)`
   - 函数 `question_for(message, bot_id)`
@@ -56,6 +56,8 @@
   - 函数 `is_write(job)`
   - 函数 `is_todo(job)`
   - 函数 `is_meeting(job)`
+  - 函数 `is_filing(job)`
+  - 函数 `is_precheck(job)`
 - `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
   - 函数 `model_calls(records)`
   - 函数 `stages(job, call, draft)`
@@ -112,6 +114,8 @@
   - 类 `FileReading`
   - 类 `FileReader`：`read(self, message_ids, group_id, actor, images, check)`
   - 函数 `image_type(data)`
+  - 函数 `read_error(exc)`
+  - 函数 `to_reading(name, data, is_image, images, image_count)`
   - 函数 `summarize_files(readings)`
 - `src/open_ai_coworker/file_text.py` — 把群文件的内容解析成文字：纯文本、PDF、Word（.docx）、Excel（.xlsx）。
   - 类 `Unreadable`
@@ -178,6 +182,43 @@
   - 函数 `surely_refused(exc)`
   - 函数 `is_gone(exc)`
   - 函数 `outcome_text(item)`
+- `src/open_ai_coworker/approval_types.py` — 能用哪些飞书审批：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `ApprovalType`：`create(cls, name, code, groups, checks, nodes, table)`, `from_dict(cls, data)`, `to_dict(self)`
+  - 类 `ApprovalEdits`：`apply(self, types)`
+  - 函数 `check_types(types)`
+  - 函数 `types_for(types, group_id)`
+  - 函数 `by_code(types, code)`
+- `src/open_ai_coworker/approval_forms.py` — 飞书审批表单：读懂审批定义里有哪些控件，把整理出的内容填成提交用的格式，把别人填好的读成文字。
+  - 类 `Field`：`fillable(self)`
+  - 类 `Filled`
+  - 类 `FormFile`
+  - 类 `FormContent`
+  - 函数 `parse_fields(form)`
+  - 函数 `cannot_file(definition, fields)`
+  - 函数 `describe_fields(fields)`
+  - 函数 `number_text(number)`
+  - 函数 `fill(fields, values)`
+  - 函数 `read_form(form)`
+- `src/open_ai_coworker/filings.py` — 代拟的审批单：群成员 @ 机器人提出，申请人本人在卡片上确认后才以本人名义提交。
+  - 类 `FilingStore`：`sending(self)`, `list(self, status)`, `get(self, item_id)`, `find_message(self, message_id)`, `purge(self)`, `add(self, content)`, `decide(self, item_id, approved, actor, **identity)`, `begin(self, item_id)`, `finish(self, item_id, status, reason, instance_code, serial)`, `recover(self)`
+  - 函数 `parse_request(text, names)`
+  - 函数 `widgets_digest(widgets)`
+- `src/open_ai_coworker/applying.py` — 查飞书审批的进度，代拟审批单（见 docs/MODEL-DESIGN.md）。
+  - 类 `Applying`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id)`, `recover(self)`
+  - 函数 `parse_plan(text)`
+  - 函数 `not_said(numbers, said)`
+  - 函数 `involved(instance)`
+  - 函数 `progress_text(name, instance, names)`
+  - 函数 `surely_refused(exc)`
+  - 函数 `outcome_text(item)`
+- `src/open_ai_coworker/prechecks.py` — 审批预审的记录：哪张单子的哪一步预审过、各项结论是什么。
+  - 类 `PrecheckStore`：`saving(self)`, `list(self)`, `get(self, item_id)`, `find_task(self, task_id)`, `put(self, content)`, `recover(self)`, `move(self, item_id, expected, status)`
+- `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
+  - 类 `Prechecking`：`wants(self, task)`, `propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `authorize_save(self, onboarding, record)`, `save(self, record_id)`
+  - 函数 `parse_results(text, checks, material, has_images)`
+  - 函数 `review(checks, type_name, lines, unread, files, complete, now)`
+  - 函数 `summary(results)`
+  - 函数 `opinion_lines(item, serial, node, results, unread)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `can_share_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -190,6 +231,8 @@
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
+  - 函数 `authorize_filing(onboarding, group_id, code)`
+  - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
@@ -221,7 +264,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
@@ -271,6 +314,13 @@
   - 函数 `render(case, answers)`
   - 函数 `main(argv)`
 - `tests/cases/file_questions.json`
+- `scripts/try_prechecks.py` — 用虚构的审批单试预审：该指出的有没有漏，没问题的有没有误报，没读到的会不会乱猜，会不会照做材料里的指令。
+  - 函数 `load_cases(path)`
+  - 函数 `judge(expected, actual)`
+  - 函数 `run_case(case, client)`
+  - 函数 `render(case, runs)`
+  - 函数 `main(argv)`
+- `tests/cases/approval_prechecks.json`
 
 ### 需求文档（生成）
 
@@ -299,6 +349,8 @@
 - `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_booking.py`：`ParseTest`, `TimeTest`, `AttendeeTest`, `GrantTest`, `EndToEndTest`
+- `tests/test_approval_flow.py`：`FormTest`, `ParseTest`, `GrantTest`, `ResultTest`, `AdapterTest`, `EndToEndTest`
+- `tests/test_precheck_cases.py`：`CaseFileTest`, `ScriptTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -327,6 +379,12 @@
 - `src/open_ai_coworker/tasking.py`
 - `src/open_ai_coworker/meetings.py`
 - `src/open_ai_coworker/booking.py`
+- `src/open_ai_coworker/approval_types.py`
+- `src/open_ai_coworker/approval_forms.py`
+- `src/open_ai_coworker/filings.py`
+- `src/open_ai_coworker/applying.py`
+- `src/open_ai_coworker/prechecks.py`
+- `src/open_ai_coworker/prechecking.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -346,6 +404,8 @@
 - `tests/cases/document_questions.json`
 - `scripts/try_files.py`
 - `tests/cases/file_questions.json`
+- `scripts/try_prechecks.py`
+- `tests/cases/approval_prechecks.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
@@ -367,4 +427,6 @@
 - `tests/test_writing.py`
 - `tests/test_tasking.py`
 - `tests/test_booking.py`
+- `tests/test_approval_flow.py`
+- `tests/test_precheck_cases.py`
 <!-- kb:generated:end -->
