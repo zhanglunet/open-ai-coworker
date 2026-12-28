@@ -1,5 +1,6 @@
 """查忙闲、约会议、改期、取消：授权、不猜人和时间、批准后才办、情况变了不办、防重复。飞书与模型均为本地模拟。"""
 import json
+import re
 import sys
 import unittest
 from datetime import datetime
@@ -591,6 +592,17 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual((meeting["status"], meeting["start_now"], self.calendar.count("PATCH")),
                          ("open", f"{DAY} 14:30", 1))
         self.assertEqual(self.states(), ["open", "done"])
+
+    def test_move_within_a_range_keeps_the_new_length(self):
+        with self.model(plan(), moved(**WINDOW, 时长=120, 时长原话="两小时"),
+                        moved("13:00", 时间原话=f"{DAY} 13:00", 时长=120, 时长原话="120 分钟")), \
+                self.running_server("--auto-draft") as post:
+            self.booked(post)
+            self.ask(post, "@_user_1 会议 1 改到那天下午，两小时", message_id="om_2")
+            said = re.search("说「(.+?)」", self.private("ou_a")[-1])[1]
+            self.assertEqual(said, f"会议 1 改到 {DAY} 13:00，开 120 分钟")
+            self.ask(post, f"@_user_1 {said}", message_id="om_3")
+            self.assertIn(span_text(f"{DAY} 13:00", f"{DAY} 15:00"), self.text(self.cards()[-1]))
 
     def test_other_event_at_the_same_time_still_counts_when_moving(self):
         own = (when("14:00"), when("15:00"))

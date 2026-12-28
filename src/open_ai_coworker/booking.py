@@ -581,10 +581,12 @@ class Booking:
             seconds, own = times["seconds"] or now_end - now_start, (now_start, now_end)
             if "range" in times:
                 options, note = self._options(meeting["attendees"], times["range"], seconds, own)
+                # 时间由提出人再说一遍；改了时长的也要带上，否则会按原来的时长
+                length = f"，开 {round(seconds / 60)} 分钟" if times["seconds"] else ""
                 self._notify(who, "\n".join([
                     f"{_title(meeting)}可以改到这几个时间，大家都有空：",
                     *(span_text(*option) for option in options), *([note] if note else []),
-                    f"请在群里 @我 说「会议 {meeting['number']} 改到 {options[0][0]}」，写明选的那个。"]))
+                    f"请在群里 @我 说「会议 {meeting['number']} 改到 {options[0][0]}{length}」，写明选的那个。"]))
                 return None
             if (times["start"], times["start"] + seconds) == own:
                 raise ValueError(f"{_title(meeting)}现在就是这个时间")
