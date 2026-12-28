@@ -40,6 +40,7 @@ BOT_INFO_PATH = "/open-apis/bot/v3/info"
 CHATS_PATH = "/open-apis/im/v1/chats"
 MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
+REACTIONS_PATH = "/open-apis/im/v1/messages/{}/reactions"
 MESSAGE_PATH = "/open-apis/im/v1/messages/{}"
 RESOURCE_PATH = "/open-apis/im/v1/messages/{}/resources/{}"
 WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
@@ -564,12 +565,17 @@ class FeishuAdapter:
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
         """以机器人身份向群 chat_id 发文本。调用方须先过草稿门；
-        唯一例外是进新群时的固定说明（learning.NOTICE）。
+        例外只有固定文字：进新群时的说明（learning.NOTICE），和回在提问下面的说明（autodraft）。
 
         dedup_key 作为飞书的 uuid：相同值 1 小时内至多成功发送一次。
         reply_to 给定时回复该消息，发到原消息所在的群。
         """
         return self._send("chat_id", chat_id, "text", {"text": content}, dedup_key, reply_to)
+
+    def react(self, message_id: str, emoji: str) -> None:
+        """给一条消息加表情回复。emoji 是飞书的 emoji_type，区分大小写。"""
+        path = REACTIONS_PATH.format(urllib.parse.quote(message_id, safe=""))
+        self._fetch("POST", path, "添加表情回复", {}, {"reaction_type": {"emoji_type": emoji}})
 
     def send_private_text(self, open_id: str, content: str) -> dict:
         """私聊发文本。只用于系统文案；AI 生成的内容须走草稿门。"""
@@ -705,6 +711,16 @@ class FeishuAdapter:
             event_id=header.get("event_id") or "",
         )
 
+    def parse_recall(self, payload: dict) -> tuple[str, str] | None:
+        """解析撤回消息的事件，返回（消息 ID，会话 ID）；其他事件返回 None，校验失败抛错。"""
+        if not isinstance(payload, dict):
+            raise FeishuVerificationError("事件 payload 不是 JSON 对象")
+        self._check_token(payload)
+        if (payload.get("header") or {}).get("event_type") != "im.message.recalled_v1":
+            return None
+        event = payload.get("event") or {}
+        return str(event.get("message_id") or ""), str(event.get("chat_id") or "")
+
     def _parse_message_event(self, payload: dict) -> InboundMessage | None:
         header = payload.get("header") or {}
         event_type = header.get("event_type") or payload.get("event_type")
@@ -816,6 +832,7 @@ def process_webhook(
     on_ignored: Callable[[InboundMessage], None] | None = None,
     on_private: Callable[[InboundMessage], bool] | None = None,
     on_card: Callable[[CardAction], dict] | None = None,
+    on_recall: Callable[[str, str], None] | None = None,
 ) -> tuple[int, dict]:
     """webhook 处理核心（与 HTTP 层解耦，便于单测）。
 
@@ -824,11 +841,17 @@ def process_webhook(
     on_ignored 在消息被忽略时回调，供服务端提示 chat_id。
     on_private 先处理私聊消息（身份绑定），返回 True 表示已处理，
     不再走白名单与落盘。on_card 处理卡片点击并返回响应体。
+    on_recall 在有消息被撤回时回调（消息 ID，会话 ID），不看白名单：只会让事情停下。
     """
     try:
         action = adapter.parse_card_action(payload)
         if action is not None:
             return 200, on_card(action) if on_card is not None else {}
+        recalled = adapter.parse_recall(payload)
+        if recalled is not None:
+            if on_recall is not None and all(recalled):
+                on_recall(*recalled)
+            return 200, {}
         status, body, message = adapter.handle_event(payload)
     except FeishuVerificationError:
         return 403, {"error": "verification failed"}

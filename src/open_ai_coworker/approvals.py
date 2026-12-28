@@ -22,7 +22,7 @@ from .changes import ADD_RECORD, APPEND, FIXED_KEYS, UPDATE_RECORD, ChangeStore,
 from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
-from .drafts import DraftQueue
+from .drafts import RECALLED, DraftQueue
 from .im import has_mentions, mentions_everyone
 from .meetings import CREATE as MEETING_CREATE
 from .meetings import FIXED_KEYS as MEETING_KEYS
@@ -747,6 +747,8 @@ class Approvals:
         self, request: dict, decision: str, person: dict, identity: dict
     ) -> list[str]:
         draft = self.drafts.get(request["target"])
+        if draft["decided_by"] == RECALLED:
+            raise _Stale("提问人已撤回这个问题，草稿不会发送")
         if draft["status"] != DRAFT_PENDING:
             raise _Stale(f"草稿已是 {draft['status']}，本次点击未生效")
         if _draft_digest(draft) != request["digest"]:
