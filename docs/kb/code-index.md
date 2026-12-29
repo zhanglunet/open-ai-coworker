@@ -71,7 +71,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
@@ -157,6 +157,7 @@
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
+- `tests/test_shared_memory.py`：`RuleTest`, `FlowTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`

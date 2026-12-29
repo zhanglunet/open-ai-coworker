@@ -48,6 +48,10 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
 
 
+def _circles(profile: CoworkerProfile) -> str:
+    return ";".join(",".join(circle) for circle in profile.memory_circles) or "-"
+
+
 @dataclass(frozen=True)
 class Handover:
     """一次交接的结果。revoked 是退回待审批的草稿数。"""
@@ -67,6 +71,7 @@ def _handover_profile(
     file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
     approvals: ApprovalEdits | None = None,
     asker_limits: list[tuple[str, list[str]]] | None = None, own_rows: list[tuple[str, str]] | None = None,
+    memory_circles: list[list[str]] | None = None,
     add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
@@ -124,6 +129,8 @@ def _handover_profile(
         data["file_groups"] = file_groups
     if meeting_groups is not None:
         data["meeting_groups"] = meeting_groups
+    if memory_circles is not None:
+        data["memory_circles"] = memory_circles
     if approvals is not None:
         data["approval_types"] = [t.to_dict() for t in approvals.apply(old.approval_types)]
     if add_mailboxes or remove_mailboxes:
@@ -134,7 +141,7 @@ def _handover_profile(
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
               "auto_reply_groups", "auto_learn", "private_chat_users", "documents", "task_groups",
-              "file_groups", "meeting_groups", "approval_types", "mailboxes")
+              "file_groups", "meeting_groups", "approval_types", "mailboxes", "memory_circles")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -214,9 +221,10 @@ class CoworkerStore:
         approvals: ApprovalEdits | None = None,
         asker_limits: list[tuple[str, list[str]]] | None = None,
         own_rows: list[tuple[str, str]] | None = None,
+        memory_circles: list[list[str]] | None = None,
         add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群、可以用的飞书审批、可以读的邮箱，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -232,7 +240,7 @@ class CoworkerStore:
                 old, supervisor, department, department_approver, draft_approvers,
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
                 add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
-                approvals, asker_limits, own_rows, add_mailboxes, remove_mailboxes)
+                approvals, asker_limits, own_rows, memory_circles, add_mailboxes, remove_mailboxes)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -264,6 +272,7 @@ class CoworkerStore:
                 f"meeting_groups={','.join(old.meeting_groups) or '-'} -> {','.join(new.meeting_groups) or '-'} "
                 f"approval_types={','.join(t.name for t in old.approval_types) or '-'} -> "
                 f"{','.join(t.name for t in new.approval_types) or '-'} "
+                f"memory_circles={_circles(old)} -> {_circles(new)} "
                 f"mailboxes={','.join(m.name for m in old.mailboxes) or '-'} -> "
                 f"{','.join(m.name for m in new.mailboxes) or '-'} "
                 f"status={current.status} revoked_drafts={revoked}",

@@ -11,13 +11,13 @@
 ### 代码模块与关键符号（生成）
 
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
-  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
+  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `memory_peers(self, group_id)`, `to_dict(self)`, `from_dict(cls, data)`
 - `src/open_ai_coworker/onboarding.py` — 入职状态机：draft → pending_supervisor → pending_department → active，可 suspended。
   - 类 `InvalidTransition`
   - 类 `Onboarding`：`submit(self, actor)`, `approve_supervisor(self, actor, **identity)`, `approve_department(self, actor, **identity)`, `reject(self, actor, **identity)`, `suspend(self, actor)`, `reinstate(self, actor)`, `is_active(self)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - 类 `Handover`
-  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups, auto_learn, private_chat_users, add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups, approvals, asker_limits, own_rows, add_mailboxes, remove_mailboxes)`
+  - 类 `CoworkerStore`：`exists(self)`, `locked(self)`, `load(self)`, `save(self, onboarding)`, `set_auth_mode(self, mode, actor, people, drafts, requirements)`, `handover(self, actor, people, drafts, supervisor, department, department_approver, draft_approvers, allow_same_approver, auto_reply_groups, auto_learn, private_chat_users, add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups, approvals, asker_limits, own_rows, memory_circles, add_mailboxes, remove_mailboxes)`
   - 函数 `pin_approvers(profile, people)`
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - 类 `PeopleStore`：`list(self)`, `find_active(self, name, open_id, person_id)`, `invite(self, name, actor)`, `bind(self, text, open_id)`, `confirm(self, person_id, check, actor)`, `disable(self, person_id, actor)`
