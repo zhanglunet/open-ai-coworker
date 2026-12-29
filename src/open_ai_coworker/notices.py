@@ -100,10 +100,12 @@ def needed_scopes(profile: CoworkerProfile, group_id: str, feature: str, names: 
                 scopes.add("wiki:node:read")
             # 知识库里的，链接指明了数据表就是多维表格
             if link.kind == DOCX or not link.table:
-                scopes.add("docx:document:readonly" if feature == READ_DOCS else "docx:document:write_only")
-            elif feature == READ_DOCS:
-                scopes |= {"base:field:read", "base:record:retrieve"}
-            else:
+                scopes.add("docx:document:readonly")
+                if feature == WRITE_DOCS:
+                    scopes.add("docx:document:write_only")
+                continue
+            scopes |= {"base:field:read", "base:record:retrieve"}
+            if feature == WRITE_DOCS:  # 写之前要先读：拿字段、找到那一行、写入前核对
                 scopes |= {"base:record:create", "base:record:update", "base:record:read"}
     return scopes
 
@@ -251,12 +253,12 @@ class NoticeStore:
 class Announcer:
     """后台线程：同事在职时核对授权有没有变化，把就绪的通知发出去。
 
-    images() 返回模型能不能看图；alert(text) 私聊直属上级。groups 非空时只发这些群。
+    images() 返回模型能不能看图；alert(text) 私聊直属上级，返回是否送达。groups 非空时只发这些群。
     """
 
     def __init__(
         self, store: NoticeStore, coworker: CoworkerStore, adapter: FeishuAdapter,
-        images: Callable[[], bool], alert: Callable[[str], object], groups: Collection[str] = (),
+        images: Callable[[], bool], alert: Callable[[str], bool], groups: Collection[str] = (),
         clock: Callable[[], float] = time.time,
     ):
         self.store = store
@@ -270,6 +272,7 @@ class Announcer:
         self._problem = ""  # 上次为什么查不到权限
         self._next_check = 0.0
         self._next_try: dict[str, float] = {}
+        self._next_tell: dict[str, float] = {}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="announcer", daemon=True)
 
@@ -307,7 +310,8 @@ class Announcer:
             profile, e["group_id"], feature, names) for feature, names in e["items"].items()} for e in waiting}
         if any(any(n.values()) for n in needs.values()):
             # 新来的马上查，不用旧结果：权限可能刚开好
-            self._refresh_scopes(any(not e["told"] and any(needs[e["id"]].values()) for e in waiting))
+            self._refresh_scopes(any(
+                not e["told"] and e["id"] not in self._next_tell and any(needs[e["id"]].values()) for e in waiting))
         ready: dict[str, dict[str, Items]] = {}
         for entry in waiting:
             missing = {feature: scopes - self._scopes for feature, scopes in needs[entry["id"]].items()}
@@ -334,21 +338,28 @@ class Announcer:
 
     def _tell(self, entry: dict, missing: dict[str, set[str]]) -> None:
         """有功能要等权限时，告诉直属上级一次。"""
-        self.store.told(entry["id"])
+        entry_id, now = entry["id"], self._clock()
+        if now < self._next_tell.get(entry_id, 0):
+            return
+        self._next_tell[entry_id] = now + RETRY_SECONDS
         reason = self._problem or f"飞书后台还没开好这些权限：{'、'.join(sorted(set().union(*missing.values())))}"
-        self._alert(f"群 {entry['group_id']} 的「{'」「'.join(missing)}」已授权，但还没在群里通知：{reason}。"
+        told = self._alert(f"群 {entry['group_id']} 的「{'」「'.join(missing)}」已授权，但还没在群里通知：{reason}。"
                     "开好后我会自动在群里通知，不用再操作。确认已经能用的，可以让管理员运行 "
-                    f"notice release {entry['id']}。")
+                    f"notice release {entry_id}。")
+        if told:  # 没送达的过一会儿再说
+            self.store.told(entry_id)
 
     def _send(self, entry: dict) -> None:
         now, entry_id, group_id = self._clock(), entry["id"], entry["group_id"]
-        if now - entry["first_try"] > SEND_WINDOW_SECONDS:
-            self.store.finish(entry_id)
-            self._next_try.pop(entry_id, None)
-            self._alert(f"群 {group_id} 的开通通知没能确认发出：{describe(entry['items'])}。"
-                        f"请看一下群里有没有，没有的话让管理员运行 notice queue {group_id}。")
-            return
         if now < self._next_try.get(entry_id, 0):
+            return
+        if now - entry["first_try"] > SEND_WINDOW_SECONDS:
+            self._next_try[entry_id] = now + RETRY_SECONDS
+            told = self._alert(f"群 {group_id} 的开通通知没能确认发出：{describe(entry['items'])}。"
+                        f"请看一下群里有没有，没有的话让管理员运行 notice queue {group_id}。")
+            if told:  # 没送达的留着，过一会儿再说；群里不会再发
+                self.store.finish(entry_id)
+                self._next_try.pop(entry_id, None)
             return
         onboarding = self._coworker.load()  # 发之前再看一次，刚被停用或在重新审批的先不发
         if not onboarding.is_active:

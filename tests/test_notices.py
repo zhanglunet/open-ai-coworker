@@ -53,7 +53,7 @@ class AnnouncerCase(TempDirCase):
     def setUp(self):
         super().setUp()
         self.now = 1_000_000.0
-        self.adapter, self.alerts = FakeAdapter(), []
+        self.adapter, self.alerts, self.alert_works = FakeAdapter(), [], True
         self.start()
         self.activate()
         self.step()
@@ -63,7 +63,11 @@ class AnnouncerCase(TempDirCase):
         self.store = Store(str(self.dir))
         self.store.notices._clock = lambda: self.now
         self.worker = Announcer(self.store.notices, self.store.coworker, self.adapter, lambda: True,
-                                self.alerts.append, groups, clock=lambda: self.now)
+                                self.alert, groups, clock=lambda: self.now)
+
+    def alert(self, text):
+        self.alerts.append(text)
+        return self.alert_works
 
     def activate(self, status=ACTIVE, **kwargs):
         self.store.coworker.save(Onboarding(profile(**kwargs), status=status))
@@ -177,6 +181,30 @@ class AnnouncerTest(AnnouncerCase):
         self.assertIn("没能确认发出", self.alerts[0])
         self.assertEqual(self.store.notices.pending(), [])
 
+    def test_undelivered_alerts_are_repeated(self):
+        self.alert_works = False
+        self.activate(task_groups=["g1"])
+        self.step()
+        self.step(10)
+        self.assertEqual((len(self.alerts), self.adapter.asked), (1, 1))
+        self.alert_works = True
+        self.step(301)
+        self.step(301)
+        self.assertEqual(len(self.alerts), 2)
+
+    def test_give_up_alert_is_repeated_without_sending(self):
+        self.adapter.error, self.alert_works = OSError("断网"), False
+        self.activate(file_groups=["g1"])
+        self.step()
+        self.step(3600)
+        self.step(10)
+        self.assertEqual((len(self.adapter.sent), len(self.alerts)), (1, 1))
+        self.alert_works = True
+        self.step(301)
+        self.step(301)
+        self.assertEqual((len(self.adapter.sent), len(self.alerts)), (1, 2))
+        self.assertEqual(self.store.notices.pending(), [])
+
     def test_new_grant_during_retry_is_not_lost(self):
         self.adapter.error = OSError("断网")
         self.activate(file_groups=["g1"])
@@ -217,8 +245,9 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(need(READ_DOCS, "文档"), {"docx:document:readonly"})
         self.assertEqual(need(READ_DOCS, "表"), {"base:field:read", "base:record:retrieve"})
         self.assertEqual(need(READ_DOCS, "库里的表"), {"base:field:read", "base:record:retrieve", "wiki:node:read"})
-        self.assertEqual(need(module.WRITE_DOCS, "文档"), {"docx:document:write_only"})
-        self.assertIn("base:record:update", need(module.WRITE_DOCS, "表"))
+        self.assertEqual(need(module.WRITE_DOCS, "文档"), {"docx:document:readonly", "docx:document:write_only"})
+        self.assertEqual(need(module.WRITE_DOCS, "表"), {  # 写之前要先读
+            "base:field:read", "base:record:retrieve", "base:record:create", "base:record:update", "base:record:read"})
 
     def test_scopes_are_the_documented_ones(self):
         """要查的权限，文档里都写了要开；否则会一直等。"""
