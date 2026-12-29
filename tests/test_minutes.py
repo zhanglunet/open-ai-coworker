@@ -187,6 +187,15 @@ class AnswerTest(TempDirCase, FakeServerCase):
         self.assertIn("发布会前碰头", result.note)
         self.assertIn("写接口文档", result.text)
 
+    def test_output_format_has_every_field_that_is_read(self):
+        """指令里给模型的样例，要能写出 compose 用到的每一项。"""
+        self.ask()
+        system = json.loads(self.calls[0][2])["messages"][0]["content"]
+        sample = json.loads(next(line for line in system.splitlines() if line.startswith("{")))
+        self.assertEqual(set(sample), {"回答", "依据", "结论", "待办", "没列全"})
+        self.assertEqual(set(sample["结论"][0]), {"内容", "依据"})
+        self.assertEqual(set(sample["待办"][0]), {"内容", "负责人", "期限", "期限原话", "依据"})
+
     def test_nothing_from_the_meeting_is_stored(self):
         self.ask()
         saved = "".join(p.read_text(encoding="utf-8") for p in self.dir.iterdir() if p.is_file())
