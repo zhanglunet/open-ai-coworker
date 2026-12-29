@@ -5,6 +5,7 @@
 提问被撤回的，排队的取消，还没发出的不再发。不同的群同时处理，同一个群按先后顺序。
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 查审批进度、代拟审批单（见 applying）和审批预审（见 prechecking）同样排队，结果只私聊。
+私聊查邮件、拟回信（见 mailing）也在这里排队，结果只给提出的人。
 私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
@@ -28,6 +29,7 @@ from .coworker import CoworkerStore
 from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
 from .feishu import ApprovalTask
 from .im import TEXT_TYPES, InboundMessage, remove_mention
+from .mailing import Mailing
 from .model import ModelError
 from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
@@ -141,6 +143,10 @@ def is_filing(job: dict) -> bool:
     return bool(job.get("filing"))
 
 
+def is_mail(job: dict) -> bool:
+    return bool(job.get("mail"))
+
+
 def is_precheck(job: dict) -> bool:
     return bool(job.get("approver"))
 
@@ -199,7 +205,7 @@ class JobQueue:
     def add(
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
         requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
-        meeting: bool = False, filing: bool = False,
+        meeting: bool = False, filing: bool = False, mail: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
@@ -208,7 +214,7 @@ class JobQueue:
         write_to 是要写的资料名称，此时 question 是写入要求；requester_name 是提出人在
         名册里的姓名，不在名册里则留空。
         todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求，
-        filing 为真时是查审批进度或代拟审批单的要求。
+        filing 为真时是查审批进度或代拟审批单的要求，mail 为真时是私聊里查邮件、拟回信的要求。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
@@ -220,7 +226,7 @@ class JobQueue:
         if write_to:
             extra = {"write_to": write_to, "requester": message.sender_id,
                      "requester_name": requester_name}
-        if kind := "todo" if todo else "meeting" if meeting else "filing" if filing else "":
+        if kind := "todo" if todo else "meeting" if meeting else "filing" if filing else "mail" if mail else "":
             extra = {kind: True, "requester": message.sender_id, "requester_name": requester_name,
                      "mentions": list(message.mentions), "reply_to": message.reply_to}
         return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
@@ -390,7 +396,7 @@ class AutoDrafter:
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的，
-    applying 给定时才处理查审批和代拟的，prechecking 给定时才预审；submitted(提议 ID)
+    applying 给定时才处理查审批和代拟的，prechecking 给定时才预审，mailing 给定时才处理邮件的；submitted(提议 ID)
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
@@ -423,6 +429,7 @@ class AutoDrafter:
         parallel: int = 1,
         applying: Applying | None = None,
         prechecking: Prechecking | None = None,
+        mailing: Mailing | None = None,
     ):
         self.queue = queue
         self.coworker = coworker
@@ -444,6 +451,7 @@ class AutoDrafter:
         self._booking = booking
         self._applying = applying
         self._prechecking = prechecking
+        self._mailing = mailing
         self._submitted = submitted
         self._group_name = group_name
         self._reply_note = reply_note
@@ -539,14 +547,16 @@ class AutoDrafter:
 
     @staticmethod
     def _is_request(job: dict) -> bool:
-        return any(kind(job) for kind in (is_write, is_todo, is_meeting, is_filing, is_precheck))
+        return any(kind(job) for kind in (is_write, is_todo, is_meeting, is_filing, is_precheck, is_mail))
 
-    def _handler(self, job: dict) -> Writing | Tasking | Booking | Applying | Prechecking | None:
-        """处理写资料、建任务、会议、审批的，都不建草稿，另走各自的流程；普通提问返回 None。"""
+    def _handler(self, job: dict) -> Writing | Tasking | Booking | Applying | Prechecking | Mailing | None:
+        """处理写资料、建任务、会议、审批、邮件的，都不建草稿，另走各自的流程；普通提问返回 None。"""
         if is_filing(job):
             return self._applying
         if is_precheck(job):
             return self._prechecking
+        if is_mail(job):
+            return self._mailing
         if is_meeting(job):
             return self._booking
         return self._writing if is_write(job) else self._tasking if is_todo(job) else None
@@ -667,7 +677,7 @@ class AutoDrafter:
             return
         self.audit.append("auto-draft", "notice.send", job["message_id"], f"group={job['group_id']}", via="auto")
 
-    def _propose(self, handler: Writing | Tasking | Booking | Applying | Prechecking, job: dict) -> None:
+    def _propose(self, handler: Writing | Tasking | Booking | Applying | Prechecking | Mailing, job: dict) -> None:
         if self.queue.is_stale(job):
             raise TooLate("消息已过时，不再处理")
         handler.propose(job, self._submitted, lambda: self._stop_if_recalled(job))

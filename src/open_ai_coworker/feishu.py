@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hmac
 import http.client
+import itertools
 import json
 import os
 import re
@@ -54,6 +55,8 @@ EVENTS_PATH = "/open-apis/calendar/v4/calendars/{}/events"
 FREEBUSY_PATH = "/open-apis/calendar/v4/freebusy/batch"
 APPROVALS_PATH = "/open-apis/approval/v4/approvals/{}"
 INSTANCES_PATH = "/open-apis/approval/v4/instances"
+MAILS_PATH = "/open-apis/mail/v1/user_mailboxes/{}/messages"
+MAIL_PAGE = 20  # 飞书一页最多给 20 封
 # 审批附件的地址由飞书给出，只从飞书自己的域名下载
 _FILE_HOST = re.compile(r"([a-z0-9-]+\.)+(feishu\.cn|feishucdn\.com|larkoffice\.com)")
 FREEBUSY_USERS = 10  # 一次最多查几个人
@@ -372,7 +375,7 @@ class FeishuAdapter:
                 f"{what}失败：code={resp.get('code')} msg={resp.get('msg')}", resp.get("code"))
         return resp.get("data") or {}
 
-    def _pages(self, path: str, what: str, **params) -> Iterator[dict]:
+    def _pages(self, path: str, what: str, **params) -> Iterator:
         """逐页取列表接口的 items。"""
         page_token = ""
         while True:
@@ -660,6 +663,23 @@ class FeishuAdapter:
             raise FeishuError("附件不在飞书的域名下，没有下载")
         return self._download(url, {}, limit)
 
+    # ---- 邮件（只读档案登记的邮箱，见 mailing）。发信的接口只接受用户本人的授权，这里没有 ----
+
+    def mail_ids(self, address: str, limit: int, unread: bool = False) -> list[str]:
+        """收件箱里的邮件 ID，按飞书给的顺序，最多 limit 封。"""
+        path = MAILS_PATH.format(urllib.parse.quote(address, safe=""))
+        items = self._pages(path, "列出邮件", page_size=min(limit, MAIL_PAGE), folder_id="INBOX",
+                            **({"only_unread": "true"} if unread else {}))
+        return [item for item in itertools.islice(items, limit) if isinstance(item, str) and item]
+
+    def mail(self, address: str, message_id: str, form: str) -> dict:
+        """一封邮件。form 为 metadata 时不含正文，为 plain_text_full 时含纯文本正文。不会标为已读。"""
+        path = f"{MAILS_PATH.format(urllib.parse.quote(address, safe=''))}/{urllib.parse.quote(message_id, safe='')}"
+        message = self._fetch("GET", path, "读取邮件", {"format": form}).get("message")
+        if not message:
+            raise FeishuError("读取邮件的响应里没有邮件")
+        return message
+
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
@@ -677,7 +697,7 @@ class FeishuAdapter:
         self._fetch("POST", path, "添加表情回复", {}, {"reaction_type": {"emoji_type": emoji}})
 
     def send_private_text(self, open_id: str, content: str, dedup_key: str = "") -> dict:
-        """私聊发文本。直接调用只用于系统文案；AI 生成的内容须走草稿门。dedup_key 同 send_text。"""
+        """私聊发文本。直接调用只用于系统文案，以及拟给本人看的回信正文（见 mailing）；其余 AI 生成的内容须走草稿门。dedup_key 同 send_text。"""
         return self._send("open_id", open_id, "text", {"text": content}, dedup_key)
 
     def send_private_card(self, open_id: str, card: dict) -> dict:
