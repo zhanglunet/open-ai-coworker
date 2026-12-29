@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from .approval_types import by_code, types_for
 from .documents import Document, for_group, writable
+from .mailboxes import Mailbox
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
 
@@ -285,6 +286,27 @@ def authorize_private_chat(onboarding: Onboarding, person: dict | None) -> Decis
             and profile.approver_ids.get(person["name"]) != person["id"]):
         return Decision(False, f"{person['name']} 换过绑定，须重新走入职审批")
     return Decision(True, "档案已授权私聊提问")
+
+
+def readable_mailboxes(onboarding: Onboarding, person: dict | None) -> list[Mailbox]:
+    """此人现在能问的邮箱。person 是名册里已生效的人员，查不到则为 None。"""
+    profile = onboarding.profile
+    policy = PermissionPolicy(profile)
+    if person is None or not onboarding.is_active or not all(
+            policy.has_scope(scope) for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE)):
+        return []
+    if onboarding.auth_mode == AUTH_FEISHU and profile.approver_ids.get(person["name"]) != person["id"]:
+        return []  # 换过绑定，须重新走入职审批
+    return [m for m in profile.mailboxes if person["name"] in m.readers]
+
+
+def authorize_mail(onboarding: Onboarding, person: dict | None, name: str, host: str, model: str) -> Decision:
+    """能否把这个邮箱的一封邮件发给模型，概括或拟回信给此人看。没有任何授权能让它发信。"""
+    if name not in [m.name for m in readable_mailboxes(onboarding, person)]:
+        return Decision(False, "档案没有授权你查这个邮箱")
+    if (host, model) != (onboarding.profile.model_host, onboarding.profile.model_name):
+        return Decision(False, "配置的模型服务与档案授权的不一致")
+    return Decision(True, "档案已授权读这个邮箱")
 
 
 def authorize_private_reply(

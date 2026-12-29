@@ -4,7 +4,7 @@
 - 当前状态：已实现、默认关闭（自动起草、定时任务、巡检、读文档等基本流程已在真实飞书走通，未全面验收）
 
 <!-- kb:manual:start -->
-需求出处：docs/MODEL-DESIGN.md。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。云文档和多维表格（documents 管登记和选取，document_reader 管读取，档案 documents 按群登记，默认空）只在回答群里提问时现读、不落盘，没登记给本群的链接不读；草稿的 documents 记下用到的链接，撤回后不能再批准或发送（permissions.check_draft_documents），改指令前后用 scripts/try_documents.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
+需求出处：docs/MODEL-DESIGN.md。邮件（mailboxes、mailing，档案 mailboxes 登记，默认空）只在私聊里办、只读，点名的人才能问，结果只给本人，内容不落盘；飞书发信只接受用户本人授权，所以只拟不发；收件人由程序从原信里取，来信不可信。被 @ 后起草回复并自动送审（autodraft，serve-webhook --auto-draft 启用，默认关）；模型无工具、只能写草稿；外发须在档案授权并经入职审批，记忆的来源群也须获准外发。工作要求（requirements）由直属上级修改，generate_reply 每次读取，外部群不使用。定时任务（schedules，serve-webhook --schedule 启用，默认关）到点排入同一个队列，按任务+日期去重；用量预警在 usage.pending_alert，由 autodraft 在每个任务后检查。群内巡检（patrol，patrol try 试跑、schedule add --patrol 定时）须在档案 patrol_groups 单独授权：模型只返回消息编号，程序核对后用原文拼提醒，草稿的 about 记下所提消息、避免重复，改指令前后用 scripts/try_patrol.py 试。云文档和多维表格（documents 管登记和选取，document_reader 管读取，档案 documents 按群登记，默认空）只在回答群里提问时现读、不落盘，没登记给本群的链接不读；草稿的 documents 记下用到的链接，撤回后不能再批准或发送（permissions.check_draft_documents），改指令前后用 scripts/try_documents.py 试。携带凭据的请求一律用 safe_http（禁止重定向）。换模型或改 drafting 的指令前后，用 scripts/try_cases.py 跑典型问题并人工比较。
 <!-- kb:manual:end -->
 
 <!-- kb:generated:start -->
@@ -51,7 +51,7 @@
   - 类 `TooLate`
   - 类 `Recalled`
   - 类 `Busy`：`job(self)`
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing, mail)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `parallel_from_env(env)`
   - 函数 `question_for(message, bot_id)`
@@ -63,6 +63,7 @@
   - 函数 `is_todo(job)`
   - 函数 `is_meeting(job)`
   - 函数 `is_filing(job)`
+  - 函数 `is_mail(job)`
   - 函数 `is_precheck(job)`
 - `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
   - 函数 `model_calls(records)`
@@ -225,6 +226,19 @@
   - 函数 `review(checks, type_name, lines, unread, files, complete, now)`
   - 函数 `summary(results)`
   - 函数 `opinion_lines(item, serial, node, results, unread)`
+- `src/open_ai_coworker/mailboxes.py` — 能读哪些邮箱、谁能问：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `Mailbox`：`create(cls, name, address, readers)`, `from_dict(cls, data)`, `to_dict(self)`, `is_outside(self, address)`
+  - 函数 `check_mailboxes(mailboxes)`
+  - 函数 `edit_mailboxes(mailboxes, remove, add)`
+- `src/open_ai_coworker/mailing.py` — 读指定邮箱的邮件：列出、概括、拟回信（见 docs/MODEL-DESIGN.md）。
+  - 类 `Mail`：`parse(cls, mailbox, message_id, data)`
+  - 类 `Mailing`：`asker(self, open_id)`, `propose(self, job, delivered, check)`, `report_failure(self, job, error)`
+  - 函数 `parse_request(text)`
+  - 函数 `mail_code(mailbox, message_id)`
+  - 函数 `parse_summary(text)`
+  - 函数 `parse_reply(text)`
+  - 函数 `check_reply(body, request, mail)`
+  - 函数 `describe(mailboxes)`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - 类 `Decision`
   - 类 `PermissionPolicy`：`has_scope(self, scope)`, `can_read_group(self, group_id)`, `is_sensitive_group(self, group_id)`, `is_external_group(self, group_id)`, `can_use_memory_across_groups(self, source_group, target_group)`, `can_share_across_groups(self, source_group, target_group)`, `check_write(self, action, scope)`
@@ -243,6 +257,8 @@
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
   - 函数 `authorize_private_chat(onboarding, person)`
+  - 函数 `readable_mailboxes(onboarding, person)`
+  - 函数 `authorize_mail(onboarding, person, name, host, model)`
   - 函数 `authorize_private_reply(onboarding, person, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
@@ -358,6 +374,7 @@
 - `tests/test_booking.py`：`ParseTest`, `TimeTest`, `AttendeeTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_approval_flow.py`：`FormTest`, `ParseTest`, `GrantTest`, `ResultTest`, `AdapterTest`, `EndToEndTest`
 - `tests/test_precheck_cases.py`：`CaseFileTest`, `ScriptTest`
+- `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -393,6 +410,8 @@
 - `src/open_ai_coworker/applying.py`
 - `src/open_ai_coworker/prechecks.py`
 - `src/open_ai_coworker/prechecking.py`
+- `src/open_ai_coworker/mailboxes.py`
+- `src/open_ai_coworker/mailing.py`
 - `src/open_ai_coworker/permissions.py`
 - `src/open_ai_coworker/im.py`
 - `src/open_ai_coworker/inbox.py`
@@ -438,4 +457,5 @@
 - `tests/test_booking.py`
 - `tests/test_approval_flow.py`
 - `tests/test_precheck_cases.py`
+- `tests/test_mailing.py`
 <!-- kb:generated:end -->

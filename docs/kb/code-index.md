@@ -19,13 +19,13 @@
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`, `is_filing(job)`, `is_precheck(job)`
+  - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`, `is_filing(job)`, `is_mail(job)`, `is_precheck(job)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
   - `Booking`, `parse_plan(text, action, count)`, `check_times(plan, said, now, need_minutes)`, `find_attendees(names, job, sources, members)`, `surely_refused(exc)`, `is_gone(exc)`, `outcome_text(item)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
@@ -56,6 +56,10 @@
   - `Inbox`, `has_text(record)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
   - `BadOutput`, `LearnedStore`, `Learner`, `is_internal_chat(chat)`, `basis(note)`
+- `src/open_ai_coworker/mailboxes.py` — 能读哪些邮箱、谁能问：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
+  - `Mailbox`, `check_mailboxes(mailboxes)`, `edit_mailboxes(mailboxes, remove, add)`
+- `src/open_ai_coworker/mailing.py` — 读指定邮箱的邮件：列出、概括、拟回信（见 docs/MODEL-DESIGN.md）。
+  - `Mail`, `Mailing`, `parse_request(text)`, `mail_code(mailbox, message_id)`, `parse_summary(text)`, `parse_reply(text)`, `check_reply(body, request, mail)`, `describe(mailboxes)`
 - `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
   - `MeetingStore`, `parse_request(text)`, `parse_moment(text)`, `moment(timestamp)`, `offset_text(timestamp)`, `span_text(start, end, zone)`, `free_spans(busy, start, end)`, `suggest(spans, seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
@@ -69,7 +73,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
@@ -137,6 +141,7 @@
 - `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
 - `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
 - `tests/test_limited_documents.py`：`RuleTest`, `OwnRowsTest`, `EndToEndTest`
+- `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_ontology_memory.py`：`OntologyMemoryTest`

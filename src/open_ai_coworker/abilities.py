@@ -109,6 +109,8 @@ def render(items: list[Ability], refer_to: list[str]) -> str:
         if names := [item.name for item in items if item.state == state]:
             lines.append(title + "；".join(names))
     lines.append("在群里回答时能参考的内容：" + "；".join(refer_to))
+    # 私聊问答、查邮件只对点名的人开放。不论开没开都写同一句，既不透露，也不让它断言没有
+    lines.append("私聊里能做什么不在这份清单里：问到就说这里看不到，请向管理员确认，不要说有或没有。")
     return "\n".join(lines)
 
 

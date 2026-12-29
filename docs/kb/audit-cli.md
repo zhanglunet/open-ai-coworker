@@ -29,6 +29,7 @@
   - 函数 `cmd_change(store, args)`
   - 函数 `cmd_todo(store, args)`
   - 函数 `cmd_meeting(store, args)`
+  - 函数 `cmd_mail(store, args)`
   - 函数 `cmd_approval(store, args)`
   - 函数 `cmd_schedule(store, args)`
   - 函数 `cmd_patrol(store, args)`

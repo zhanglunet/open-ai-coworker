@@ -20,6 +20,7 @@ from open_ai_coworker.cli import Store  # noqa: E402
 from open_ai_coworker.documents import Document  # noqa: E402
 from open_ai_coworker.drafting import generate_reply  # noqa: E402
 from open_ai_coworker.inbox import Inbox  # noqa: E402
+from open_ai_coworker.mailboxes import Mailbox  # noqa: E402
 from open_ai_coworker.model import ModelClient  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.practices import parse_practice  # noqa: E402
@@ -112,6 +113,14 @@ class ListTest(unittest.TestCase):
                 self.assertNotIn(hidden, text)
         self.assertNotIn("产品手册", text)  # 只登记给 g1
 
+    def test_private_features_are_neither_confirmed_nor_denied(self):
+        def text(**kwargs):
+            return render(list(listed("g2", **kwargs).values()),
+                          sources(Onboarding(full(**kwargs), status=ACTIVE), "g2", "h", "m"))
+        self.assertIn("不要说有或没有", text())
+        self.assertEqual(text(), text(private_chat_users=["李小明"],
+                                      mailboxes=[Mailbox.create("客服", "help@example.com", ["李小明"])]))
+
     def test_startup_options(self):
         off = listed("g1", Service())
         self.assertEqual(in_state(off, OFF), {REMEMBER, PRACTICE, SCHEDULE})
@@ -155,7 +164,8 @@ class ListTest(unittest.TestCase):
                    "documents", "task_groups", "file_groups", "meeting_groups", "approval_types"}
         not_in_list = {"name", "department", "supervisor", "collaborators", "scopes", "group_allowlist",
                        "department_approver", "draft_approvers", "allow_same_approver", "approver_ids", "model_host",
-                       "model_name", "model_groups", "allow_sensitive_model", "private_chat_users"}
+                       "model_name", "model_groups", "allow_sensitive_model",
+                       "private_chat_users", "mailboxes"}  # 后两项只在私聊里办、只对点名的人开放
         self.assertEqual({f.name for f in dataclasses.fields(CoworkerProfile)}, in_list | not_in_list)
 
 
@@ -174,7 +184,7 @@ class PromptTest(TempDirCase, FakeServerCase):
         system = self.ask()
         self.assertIn(f"能用的：\n- {ANSWER}：", system)
         self.assertRegex(system, f"还没开通的（要用请找管理员）：.*{TASKS}")
-        self.assertIn("清单里没有的功能就说没有", system)
+        self.assertIn("清单里没有的功能就说在群里没有", system)
         self.assertNotIn("功能清单", self.ask(scheduled=True))
 
 
