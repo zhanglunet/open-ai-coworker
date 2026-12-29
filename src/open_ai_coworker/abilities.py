@@ -94,7 +94,8 @@ def sources(onboarding: Onboarding, group_id: str, host: str, model: str) -> lis
     public = [doc for doc in for_group(profile.documents, group_id) if not doc.restricted]
     return [
         "本群最近一天内的部分消息",
-        "团队记忆（负责人批准或管理员录入的规则、方法和事实）",
+        "团队记忆（负责人批准或管理员录入的规则、方法和事实"
+        + ("，包括和本群互通记忆的群记下的）" if profile.memory_peers(group_id) else "）"),
         *(["团队情况（从本群消息自动整理，可能有误）"]
           if authorize_learning(onboarding, group_id, host, model).allowed else []),
         *([f"登记的资料：{_names(public)}"] if public else []),

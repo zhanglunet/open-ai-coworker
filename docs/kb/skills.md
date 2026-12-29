@@ -16,7 +16,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
-  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
+  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `memory_peers(self, group_id)`, `to_dict(self)`, `from_dict(cls, data)`
 
 ### 需求文档（生成）
 

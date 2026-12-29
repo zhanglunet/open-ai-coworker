@@ -224,6 +224,17 @@ def _limits(args: argparse.Namespace) -> tuple[list[tuple[str, list[str]]], list
     return askers, [(name, column) for name, column in args.document_own_rows or []]
 
 
+def _circles(args: argparse.Namespace) -> list[list[str]] | None:
+    """命令行写的互通记忆的几组群；没写为 None，填空字符串即全部收回。"""
+    if args.share_memory is None:
+        return None
+    return [_split(value) for value in args.share_memory if value.strip()]
+
+
+def _describe_circles(profile: CoworkerProfile) -> str:
+    return "；".join("、".join(circle) for circle in profile.memory_circles)
+
+
 class Store:
     """数据目录内的全部状态文件。"""
 
@@ -325,6 +336,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             file_groups=_split(args.file_groups),
             meeting_groups=_split(args.meeting_groups),
             approval_types=approvals.apply([]) if approvals else [],
+            memory_circles=_circles(args) or [],
             mailboxes=_mailboxes(args),
         )
         if auth_mode == AUTH_FEISHU:
@@ -352,6 +364,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"file_groups={','.join(profile.file_groups) or '-'} "
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
                        f"approval_types={','.join(t.name for t in profile.approval_types) or '-'} "
+                       f"memory_circles={_describe_circles(profile) or '-'} "
                        f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
@@ -365,6 +378,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后 {'、'.join(profile.private_chat_users)} 可以私聊提问，直接回复，不逐条审批")
     if profile.documents:
         print("注意：入职后会读取登记的资料来回答提问，用 document list 查看")
+    if profile.memory_circles:
+        print(f"注意：入职后这些群互通团队记忆：{_describe_circles(profile)}")
     if profile.file_groups:
         print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
     if checked := [t.name for t in profile.approval_types if t.checks]:
@@ -412,7 +427,7 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群、可以用的飞书审批和可以读的邮箱。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群、互通记忆的群、可以用的飞书审批和可以读的邮箱。"""
     try:
         mailboxes = _mailboxes(args)
         added, grants, approvals = _documents(args.add_document), _write_grants(args), _approval_edits(args)
@@ -435,6 +450,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "file_groups": None if args.file_groups is None else _split(args.file_groups),
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
         "approvals": approvals,
+        "memory_circles": _circles(args),
         "add_mailboxes": mailboxes or None, "remove_mailboxes": args.remove_mailbox,
     }
     if args.resend:
@@ -468,6 +484,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以建任务的群", "、".join(old.task_groups), "、".join(new.task_groups)),
         ("可以读文件的群", "、".join(old.file_groups), "、".join(new.file_groups)),
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
+        ("互通记忆的群", *map(_describe_circles, (old, new))),
         ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
         ("可以读的邮箱", *(describe_mailboxes(p.mailboxes) for p in (old, new))),
     ):
@@ -988,6 +1005,8 @@ def _try_model(
     print(reply.completion.text)
     if reply.practice_note:
         print(f"\n参考做法：{reply.practice_note}")
+    if reply.memory_groups:
+        print(f"\n可参考这些互通的群的记忆：{'、'.join(reply.memory_groups)}")
     if reply.document_note:
         print(f"\n读取的资料：{reply.document_note}")
     print(f"\n（仅供试看，未建草稿、未发送。本次发给 {client.host} 的内容："
@@ -1590,6 +1609,7 @@ def _auto_drafter(
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
             "documents": reply.documents, "document_note": reply.document_note,
+            "memory_groups": reply.memory_groups,
             "file_note": reply.file_note,
             **({"answer_to": asker, "answer_person": person and {"id": person["id"], "name": person["name"]},
                 "own_columns": reply.own_columns}
@@ -2290,6 +2310,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"可以读文件和图片的群：{'、'.join(profile.file_groups)}（只读提问所指的；"
               f"PDF {'能读' if pdf_available() else '不能读，须安装 requirements-files.txt'}；"
               f"图片{'能看' if sees else f'不看，模型支持的话设 {IMAGES_ENV}=on'}）")
+    if profile.memory_circles:
+        print(f"互通团队记忆的群：{_describe_circles(profile)}（其余群的记忆只在来源群使用）")
     if profile.external_groups:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
@@ -2410,6 +2432,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--file-groups", default="",
                         help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）")
+    p_init.add_argument("--share-memory", action="append", metavar="群ID,群ID",
+                        help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
+                             "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次")
     p_init.add_argument("--actor", default="admin", help="操作人")
     p_init.add_argument("--force", action="store_true", help="覆盖已有档案")
     p_init.set_defaults(func=cmd_init)
@@ -2425,7 +2450,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、可以用的飞书审批、可以读的邮箱，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2482,6 +2507,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--file-groups", default=None,
                             help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔，整份替换；"
                                  "填空字符串则全部收回")
+    p_handover.add_argument("--share-memory", action="append", metavar="群ID,群ID",
+                            help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
+                                 "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次，"
+                                 "整份替换；填空字符串则全部收回")
     p_handover.add_argument("--resend", action="store_true",
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
@@ -2495,7 +2524,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mem_add.add_argument("--source", required=True, help="谁纠正/来源")
     p_mem_add.add_argument("--supersedes", default=None, help="被替代的旧条目 ID")
     p_mem_add.add_argument("--group", default=None,
-                           help="来源群 ID，只在该群使用；不填视为内部通用，各内部群都能用，外部群不使用")
+                           help="来源群 ID，只在该群和档案写明与它互通的群使用；不填视为内部通用，各内部群都能用，外部群不使用")
     p_mem_add.add_argument("--about-person", default=None,
                            help="关联的人：稳定编号 urn:onto:<ns>:Person:<id>，或原文写法（全名/缩写/邮箱，经数据目录下的 aliases.json 解析，没有该文件时用 ontology/aliases.json，解析不了保留原文并标记未解析）")
     p_mem_add.add_argument("--about-project", default=None,

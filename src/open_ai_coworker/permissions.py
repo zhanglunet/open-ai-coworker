@@ -1,6 +1,7 @@
 """权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
 
-默认策略：不在白名单的群不可读；群里的记忆只在来源群使用；
+默认策略：不在白名单的群不可读；群里的记忆只在来源群使用，
+档案写明互通的群（memory_circles）除外；
 外部群只使用该群自己的记忆，连未标注来源群的通用记忆也不用；
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
 被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批；
@@ -56,10 +57,13 @@ class PermissionPolicy:
     ) -> Decision:
         """source_group 沉淀的记忆能否在 target_group 使用；None 表示未标注来源群。
 
-        提问人不一定在来源群里，所以记忆不出来源群；要各群都能用的，录入时不标来源群。
+        提问人不一定在来源群里，所以记忆默认不出来源群；档案写明互通的群之间可以。
+        要各群都能用的，录入时不标来源群。敏感群和外部群即使写进互通也不行。
         """
         decision = self.can_share_across_groups(source_group, target_group)
         if decision.allowed and source_group not in (None, target_group):
+            if source_group in self.profile.memory_peers(target_group) and not self.is_external_group(source_group):
+                return Decision(True, "档案写明这两个群互通记忆")
             return Decision(False, f"群 {source_group} 的记忆只在该群使用")
         return decision
 
@@ -151,9 +155,18 @@ def check_draft_files(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "读文件的授权有效")
 
 
+def check_draft_memories(profile: CoworkerProfile, draft: dict) -> Decision:
+    """收回互通后，用到别的群记忆的草稿不能再批准或发送。"""
+    policy = PermissionPolicy(profile)
+    if all(policy.can_use_memory_across_groups(group, draft["group_id"]).allowed
+           for group in draft.get("memory_groups", ())):
+        return Decision(True, "记忆的来源仍可使用")
+    return Decision(False, "起草时用到了别的群的记忆，现在已不互通，请重新起草")
+
+
 def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
     """草稿内容的来源，现在是否仍可以在该群使用。"""
-    for check in (check_external_mark, check_draft_documents, check_draft_files):
+    for check in (check_external_mark, check_draft_documents, check_draft_files, check_draft_memories):
         decision = check(profile, draft)
         if not decision.allowed:
             return decision

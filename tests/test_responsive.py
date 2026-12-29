@@ -405,7 +405,7 @@ class ServiceTest(FeishuCase):
         def reply(*args, **kwargs):
             self.release.wait(10)
             return mock.Mock(private=False, completion=mock.Mock(text="下周三发布"), practice_ids=[], practice_note="",
-                             documents=[], document_note="", file_note="")
+                             documents=[], document_note="", file_note="", memory_groups=[])
 
         for patcher in (
             mock.patch.object(feishu, "urllib_transport", transport),

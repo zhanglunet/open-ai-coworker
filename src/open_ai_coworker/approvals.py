@@ -140,6 +140,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["documents"], draft["document_note"]]
     if draft.get("file_note"):
         parts += [draft["file_note"]]
+    if draft.get("memory_groups"):
+        parts += [draft["memory_groups"]]
     if draft.get("answer_to"):
         parts += [draft["answer_to"]]
     if draft.get("todo"):
@@ -160,6 +162,8 @@ def _draft_lines(draft: dict) -> list[str]:
         lines.append(f"起草时读取的资料：{draft['document_note']}")
     if draft.get("file_note"):
         lines.append(f"起草时读取的群文件：{draft['file_note']}")
+    if draft.get("memory_groups"):
+        lines.append(f"起草时可参考这些互通的群的记忆：{'、'.join(draft['memory_groups'])}")
     if draft.get("reply_to"):
         if draft.get("answer_to"):
             person = draft.get("answer_person")
@@ -200,6 +204,8 @@ def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
         proposal["content"],
         "来自敏感群，只在该群使用" if group in profile.sensitive_groups
         else "批准后，只在该群使用" if group in profile.external_groups
+        else f"批准后，来源群和与它互通记忆的群 {'、'.join(peers)} 都会使用，那些群里的人也能问到；"
+             "能私聊提问、也在来源群的人，私聊里也能问到" if (peers := profile.memory_peers(group))
         else "批准后，群里只在来源群使用；能私聊提问、也在来源群的人，私聊里也能问到",
     ]
     if group in profile.external_groups:
@@ -461,6 +467,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
                          + "；".join(f"{n}. {check}" for n, check in enumerate(t.checks, 1)))
             if t.table:
                 lines.append(f"审批人点按钮后，把「{t.name}」的审批编号和各项结论登记到 {t.table}，能看这张表的人都会看到")
+    if profile.memory_circles:
+        lines.append(
+            "注意：下面每一组里的群互通团队记忆，包括以前已经记下的：在其中一个群里提问，回答可能用到同组其他群的记忆，"
+            "提问人不在那些群里也能问到。群聊消息和自动整理的团队情况不互通：")
+        lines += [f"互通记忆的一组群：{joined(circle)}" for circle in profile.memory_circles]
     if profile.mailboxes:
         lines.append(
             f"注意：下面这些邮箱，写明的人可以私聊请它查邮件、概括和拟回信。邮件正文、主题和来信人姓名会发给模型服务 {profile.model_host}，"

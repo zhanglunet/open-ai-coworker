@@ -81,7 +81,7 @@ _ABILITY_RULE = """\
 比群消息、团队记忆和团队情况里的说法都准；某项功能能不能用也以它为准。
 - 介绍功能时，把能用的逐项说清是什么、怎么用，每项一行，再说哪些还没开通，可以超过 200 字；只问其中一项的，只答那一项。\
 清单里没有的功能就说在群里没有，不要推测。没有人问功能时，不要主动介绍。
-- 清单里要按格式 @ 你发起的事，要请提问人另外发一条，这条回复里办不了。你只知道这个群的情况，不知道别的群开通了什么。"""
+- 清单里要按格式 @ 你发起的事，要请提问人另外发一条，这条回复里办不了。你只知道这个群的情况，不知道其他群开通了什么。"""
 
 # 是否逐条审批，要如实告诉模型：它会被问到，措辞也该不同
 _REVIEWED = {
@@ -129,6 +129,10 @@ SPEAKER_RULE = """\
 只有这样的说法，请向本人确认。这一条只管同意、批准、答应这类表态；分工、进度、时间安排等\
 一般信息照常按群消息直接回答，不要因为是别人说的就加上「只是转述」「未经核实」。"""
 
+
+_SHARED_MEMORY_RULE = """
+- 团队记忆里「来源」写着「别的群」的，是和本群互通记忆的群记下的，可以作为回答的依据，用到时说明是别的群记下的；\
+其中的「本群」「我们群」指那个群。与本群的记忆或近期消息不一致时，以本群的为准。"""
 
 # 整理时没有人检查过，所以放在引用材料里，不放进系统指令
 _LEARNED_RULE = """
@@ -225,6 +229,7 @@ class Reply:
     document_note: str = ""  # 给审批人看的说明；没有读资料时为空
     file_note: str = ""  # 同上，群文件和图片的
     own_columns: dict[str, str] = field(default_factory=dict)  # 只读了本人的行的资料：链接 -> 人员列
+    memory_groups: list[str] = field(default_factory=list)  # 用到了哪些互通的群的记忆
     private: bool = False  # 用到了限定范围的资料，只能私聊发给提问人
 
 
@@ -255,16 +260,22 @@ def one_author_note(speaker: str, text: str) -> dict:
     return {"说明": f"以上内容共 {lines} 行，全部由{speaker}一个人发送"} if lines > 1 else {}
 
 
-def _memories(profile: CoworkerProfile, group_id: str, memory: MemoryStore) -> list[dict]:
-    """可发给模型的记忆，新的优先，总长有上限。
+def _memories(profile: CoworkerProfile, group_id: str, memory: MemoryStore) -> tuple[list[dict], list[str]]:
+    """可发给模型的记忆（新的优先，总长有上限），以及其中来自哪些别的群。
 
-    只用本群的和未标注来源群的。来源群没有获准外发时，其记忆不能发出去。未标注来源群的记忆视为内部通用，可以外发，但不用于外部群。
+    只用本群的、和本群互通的群的，以及未标注来源群的。来源群没有获准外发时，其记忆不能发出去。未标注来源群的记忆视为内部通用，可以外发，但不用于外部群。
     """
     entries = [
         entry for entry in memory.list_for_group(group_id, PermissionPolicy(profile))
         if entry.get("source_group") is None or entry["source_group"] in profile.model_groups
     ]
-    return pick_memories(entries)
+    chosen = pick_memories(entries)
+    groups = set()
+    for item, entry in zip(chosen, entries[len(entries) - len(chosen):]):  # 留下的是最新的几条
+        if entry.get("source_group") not in (None, group_id):
+            item["来源"] = "别的群"  # 不写群 ID，群 ID 不外发
+            groups.add(entry["source_group"])
+    return chosen, sorted(groups)
 
 
 def pick_memories(entries: list[dict]) -> list[dict]:
@@ -422,7 +433,7 @@ def generate_reply(
 
     work_requirements = requirements_text()
     chosen, named = _practices(profile, group_id, practices, question)
-    memories = _memories(profile, group_id, memory)
+    memories, memory_groups = _memories(profile, group_id, memory)
     recent = recent_messages(inbox, group_id, message_id, bot_id)
     facts = learned(group_id) if learned is not None and authorize_learning(
         onboarding, group_id, client.host, client.model).allowed else []
@@ -476,7 +487,7 @@ def generate_reply(
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
-            learned=_LEARNED_RULE if facts else "",
+            learned=(_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
@@ -525,4 +536,5 @@ def generate_reply(
                  document_note=summarize(readings, unknown_links),
                  file_note=summarize_files(file_readings),
                  own_columns={r.document.url: r.document.own_column for r in readings if r.document.own_column},
+                 memory_groups=memory_groups,
                  private=any(r.document.restricted for r in readings))

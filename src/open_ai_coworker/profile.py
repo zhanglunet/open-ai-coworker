@@ -25,6 +25,20 @@ def _clean_list(values, field_name: str) -> list[str]:
     return cleaned
 
 
+def _clean_circles(values) -> list[list[str]]:
+    """互通记忆的几组群；重复写的同一组只留一份，不论顺序。"""
+    if not isinstance(values, (list, tuple)):
+        raise ValueError("memory_circles 必须是列表")
+    circles: list[list[str]] = []
+    for value in values:
+        circle = _clean_list(value, "memory_circles")
+        if len(circle) < 2:
+            raise ValueError("互通记忆的每一组至少写两个不同的群")
+        if all(set(circle) != set(other) for other in circles):
+            circles.append(circle)
+    return circles
+
+
 def _clean_host(value: str) -> str:
     """模型服务主机名：只要主机名或 IP，不带协议、端口和路径。"""
     host = value.strip().lower()
@@ -70,6 +84,8 @@ class CoworkerProfile:
         不能是有外部人员的群（见 file_reader）。
     approval_types: 可以用的飞书审批（见 approval_types）。各自写明可以在哪些群里查进度和代拟，群的限制与
         task_groups 一样；写了预审清单的，审批单到了审批人手里就把内容发给模型预审，意见只私聊给审批人。
+    memory_circles: 互通团队记忆的几组群，每组至少两个。同一组里的群可以互相使用记忆，不同组之间不传递；
+        没写进来的群，记忆仍只在来源群使用。群须已在 model_groups 里，不能是敏感群或有外部人员的群。
     mailboxes: 可以读的邮箱，各写明谁能问（见 mailboxes）。只在私聊里办，结果只给提出的人；只读，不能发信。
         启用飞书认证时与审批人一起固定人员 ID。
     """
@@ -99,6 +115,7 @@ class CoworkerProfile:
     file_groups: list[str] = field(default_factory=list)
     meeting_groups: list[str] = field(default_factory=list)
     approval_types: list[ApprovalType] = field(default_factory=list)
+    memory_circles: list[list[str]] = field(default_factory=list)
     mailboxes: list[Mailbox] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -178,6 +195,12 @@ class CoworkerProfile:
             raise ValueError(f"读文件的群须先允许发给模型: {unknown}")
         if external := [g for g in self.file_groups if g in self.external_groups]:
             raise ValueError(f"有外部人员的群不能读文件: {external}")
+        self.memory_circles = _clean_circles(self.memory_circles)
+        shared = [g for circle in self.memory_circles for g in circle]
+        if unknown := [g for g in shared if g not in self.model_groups]:
+            raise ValueError(f"互通记忆的群须先允许发给模型: {unknown}")
+        if guarded := [g for g in shared if g in self.sensitive_groups or g in self.external_groups]:
+            raise ValueError(f"敏感群和有外部人员的群不能互通记忆: {guarded}")
         check_types(self.approval_types)
         for item in self.approval_types:
             if not self.model_host:
@@ -203,6 +226,11 @@ class CoworkerProfile:
     @property
     def sensitive_model_groups(self) -> list[str]:
         return [g for g in self.model_groups if g in self.sensitive_groups]
+
+    def memory_peers(self, group_id: str) -> list[str]:
+        """和这个群互通记忆的其他群。"""
+        return list(dict.fromkeys(
+            g for circle in self.memory_circles if group_id in circle for g in circle if g != group_id))
 
     def to_dict(self) -> dict:
         return {
@@ -232,6 +260,7 @@ class CoworkerProfile:
             **({"file_groups": list(self.file_groups)} if self.file_groups else {}),
             **({"meeting_groups": list(self.meeting_groups)} if self.meeting_groups else {}),
             **({"approval_types": [t.to_dict() for t in self.approval_types]} if self.approval_types else {}),
+            **({"memory_circles": [list(c) for c in self.memory_circles]} if self.memory_circles else {}),
             **({"mailboxes": [m.to_dict() for m in self.mailboxes]} if self.mailboxes else {}),
         }
 
@@ -267,5 +296,6 @@ class CoworkerProfile:
             file_groups=data.get("file_groups", []),
             meeting_groups=data.get("meeting_groups", []),
             approval_types=[ApprovalType.from_dict(item) for item in data.get("approval_types", [])],
+            memory_circles=data.get("memory_circles", []),
             mailboxes=[Mailbox.from_dict(item) for item in data.get("mailboxes", [])],
         )

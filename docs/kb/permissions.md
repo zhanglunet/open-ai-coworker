@@ -18,6 +18,7 @@
   - 函数 `may_ask(profile, document, person)`
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_files(profile, draft)`
+  - 函数 `check_draft_memories(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
@@ -35,7 +36,7 @@
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
   - 函数 `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
-  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `to_dict(self)`, `from_dict(cls, data)`
+  - 类 `CoworkerProfile`：`sensitive_model_groups(self)`, `memory_peers(self, group_id)`, `to_dict(self)`, `from_dict(cls, data)`
 
 ### 需求文档（生成）
 
@@ -46,6 +47,7 @@
 - `tests/test_open_ai_coworker.py`：`ProfileTest`, `OnboardingTest`, `PermissionsTest`, `MemoryTest`, `DraftsTest`, `AuditTest`, `CliSmokeTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
 - `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
+- `tests/test_shared_memory.py`：`RuleTest`, `FlowTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -57,4 +59,5 @@
 - `tests/test_open_ai_coworker.py`
 - `tests/test_governance.py`
 - `tests/test_external_groups.py`
+- `tests/test_shared_memory.py`
 <!-- kb:generated:end -->

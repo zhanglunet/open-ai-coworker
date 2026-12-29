@@ -121,6 +121,13 @@ class ListTest(unittest.TestCase):
         self.assertEqual(text(), text(private_chat_users=["李小明"],
                                       mailboxes=[Mailbox.create("客服", "help@example.com", ["李小明"])]))
 
+    def test_shared_memory_is_mentioned_without_naming_groups(self):
+        onboarding = Onboarding(full(memory_circles=[["g1", "g2"]]), status=ACTIVE)
+        text = "".join(sources(onboarding, "g2", "h", "m"))
+        self.assertIn("互通记忆的群记下的", text)
+        self.assertNotIn("g1", text)
+        self.assertNotIn("互通", "".join(sources(Onboarding(full(), status=ACTIVE), "g2", "h", "m")))
+
     def test_startup_options(self):
         off = listed("g1", Service())
         self.assertEqual(in_state(off, OFF), {REMEMBER, PRACTICE, SCHEDULE})
@@ -161,7 +168,8 @@ class ListTest(unittest.TestCase):
     def test_new_profile_options_are_considered(self):
         """档案多了授权项时在这里失败：先想好要不要写进功能清单，再加进来。"""
         in_list = {"external_groups", "sensitive_groups", "patrol_groups", "auto_reply_groups", "auto_learn",
-                   "documents", "task_groups", "file_groups", "meeting_groups", "approval_types"}
+                   "documents", "task_groups", "file_groups", "meeting_groups", "approval_types",
+                   "memory_circles"}
         not_in_list = {"name", "department", "supervisor", "collaborators", "scopes", "group_allowlist",
                        "department_approver", "draft_approvers", "allow_same_approver", "approver_ids", "model_host",
                        "model_name", "model_groups", "allow_sensitive_model",
