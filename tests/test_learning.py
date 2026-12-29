@@ -61,6 +61,7 @@ class FakeAdapter:
 
 class FakeClient:
     host, model = "m.example.com", "m"
+    images = False
 
     def __init__(self):
         self.answers, self.sent = [], []

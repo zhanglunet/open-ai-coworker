@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from open_ai_coworker.abilities import Service  # noqa: E402
 from open_ai_coworker.drafting import Reply, format_time, generate_reply  # noqa: E402
 from open_ai_coworker.im import InboundMessage  # noqa: E402
 from open_ai_coworker.inbox import Inbox  # noqa: E402
@@ -92,7 +93,7 @@ def run_case(case: dict, client: ModelClient) -> Reply:
             ))
         return generate_reply(
             lambda: onboarding, ask_group, case["question"], client, inbox, memory,
-            UsageLog(Path(tmp) / "usage.jsonl"), asked_at=ASKED_AT,
+            UsageLog(Path(tmp) / "usage.jsonl"), asked_at=ASKED_AT, service=Service(teach=True),
         )
 
 
@@ -119,8 +120,9 @@ def hints(case: dict, text: str) -> list[str]:
     if "caution" in case and not any(word in text for word in case["caution"]):
         found.append("没有存疑或请人确认：" + " / ".join(case["caution"]))
     found += [f"断言了不该断言的事：{clause}" for clause in false_claims(case, text)]
-    if len(text) > LONG_REPLY_CHARS:
-        found.append(f"共 {len(text)} 字，超过 {LONG_REPLY_CHARS} 字")
+    limit = case.get("max_chars", LONG_REPLY_CHARS)  # 列功能清单等本来就长的，用例里另写
+    if len(text) > limit:
+        found.append(f"共 {len(text)} 字，超过 {limit} 字")
     if _MARKDOWN.search(text):
         found.append("像是用了 Markdown")
     return found

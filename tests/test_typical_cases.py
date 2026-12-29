@@ -21,13 +21,13 @@ CASES = try_cases.load_cases()
 
 class CaseFileTest(unittest.TestCase):
     def test_well_formed(self):
-        self.assertEqual(len(CASES), 27)
+        self.assertEqual(len(CASES), 29)
         self.assertEqual(len({case["id"] for case in CASES}), len(CASES))
         for case in CASES:
             with self.subTest(case=case["id"]):
                 self.assertLessEqual(set(case), {
                     "id", "topic", "ask_group", "question", "memories", "messages", "expect", "include", 
-                    "caution", "false_claims"})
+                    "caution", "false_claims", "max_chars"})
                 for key in ("id", "topic", "question", "expect"):
                     self.assertTrue(case[key].strip())
                 for item in case.get("memories", []):
@@ -71,6 +71,8 @@ class CaseRunTest(FakeServerCase):
                 sent = "\n".join([*sent_memories, *sent_messages, case["question"]])
                 if case["topic"] == "日期推算":  # 答案可以来自提问时间
                     sent += try_cases.format_time(try_cases.ASKED_AT)
+                if case["topic"] == "介绍自己的功能":  # 答案来自程序生成的功能清单
+                    sent += system["content"]
                 for options in case.get("include", []):
                     self.assertTrue(any(option in sent for option in options), options)
         self.assertEqual(len(calls), len(CASES))

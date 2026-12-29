@@ -28,7 +28,13 @@
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
   - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
+- `src/open_ai_coworker/abilities.py` — 功能清单：按本群现在的授权和服务的启动选项，列出能用什么、怎么用、哪些没开通（见 drafting）。
+  - 类 `Service`
+  - 类 `Ability`
+  - 函数 `abilities(onboarding, group_id, host, model, images, service)`
+  - 函数 `sources(onboarding, group_id, host, model)`
+  - 函数 `render(items, refer_to)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
   - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
@@ -348,6 +354,7 @@
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_abilities.py`：`ListTest`, `PromptTest`, `ServeTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
@@ -378,6 +385,7 @@
 - `src/open_ai_coworker/model.py`
 - `src/open_ai_coworker/safe_http.py`
 - `src/open_ai_coworker/drafting.py`
+- `src/open_ai_coworker/abilities.py`
 - `src/open_ai_coworker/requirements.py`
 - `src/open_ai_coworker/usage.py`
 - `src/open_ai_coworker/autodraft.py`
@@ -429,6 +437,7 @@
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_drafting.py`
+- `tests/test_abilities.py`
 - `tests/test_autodraft.py`
 - `tests/test_responsive.py`
 - `tests/test_auto_reply.py`
