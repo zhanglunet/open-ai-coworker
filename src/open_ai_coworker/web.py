@@ -96,13 +96,13 @@ class Sessions:
 
 
 def check_host(host: str) -> str:
-    """只允许本机地址，免得没有 HTTPS 就开放到网络上。"""
+    """只允许本机的 IPv4 地址，免得没有 HTTPS 就开放到网络上。"""
     try:
-        if host == "localhost" or ipaddress.ip_address(host).is_loopback:
+        if host == "localhost" or ipaddress.IPv4Address(host).is_loopback:
             return host
     except ValueError:
         pass
-    raise ValueError(f"后台只能监听本机地址，不能是 {host}；内网访问请用 HTTPS 反向代理，见 docs/WEB-DESIGN.md")
+    raise ValueError(f"后台只能监听本机的 IPv4 地址（如 127.0.0.1），不能是 {host}；内网访问请用 HTTPS 反向代理，见 docs/WEB-DESIGN.md")
 
 
 def check_public_url(url: str) -> str:

@@ -319,9 +319,10 @@ class RequestTest(ServerCase):
 
 class SettingsTest(TempDirCase):
     def test_only_loopback(self):
-        for host in ("127.0.0.1", "localhost", "::1"):
+        for host in ("127.0.0.1", "localhost"):
             self.assertEqual(check_host(host), host)
-        for host in ("0.0.0.0", "::", "", "example.com", "8.8.8.8"):
+            make_server(None, host, 0).server_close()  # 接受的地址都要真的能监听
+        for host in ("0.0.0.0", "::", "::1", "", "example.com", "8.8.8.8"):
             with self.assertRaises(ValueError, msg=host):
                 check_host(host)
 
