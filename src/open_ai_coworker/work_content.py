@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from decimal import Decimal
 
 from .im import strip_mentions
 from .model import ModelError
@@ -32,6 +33,7 @@ MAX_BARS = 8
 MAX_ITEM_TITLE_CHARS = 14
 MAX_NOTE_CHARS = 50
 MAX_UNIT_CHARS = 6
+MAX_VALUE_CHARS = 18
 MAX_SOURCES = 5
 
 
@@ -137,6 +139,8 @@ def image_content(plan: dict, count: int) -> dict:
                 raise ModelError("模型给的数值不是数字")
             if value < 0:
                 raise TooMuch("条形图画不了负数")
+            if len(number_text(value)) > MAX_VALUE_CHARS:
+                raise TooMuch("数值的位数太多，图上放不下")
             items.append({"title": _text(item.get("标题"), MAX_ITEM_TITLE_CHARS, "一项的标题"), "value": value})
         if not any(item["value"] for item in items):
             raise TooMuch("数值都是 0，画不成条形图")
@@ -144,11 +148,10 @@ def image_content(plan: dict, count: int) -> dict:
     raise ModelError("模型用了没有的版式")
 
 
-def number_text(value: float) -> str:
-    """不带多余的 0，也不用科学计数法。"""
-    if value == int(value):
-        return str(int(value))
-    return f"{value:.10f}".rstrip("0").rstrip(".")
+def number_text(value: int | float | Decimal) -> str:
+    """照原来的十进制写法，不四舍五入，不带多余的 0，也不用科学计数法。"""
+    text = format(value if isinstance(value, Decimal) else Decimal(repr(value)), "f")
+    return (text.rstrip("0").rstrip(".") if "." in text else text) or "0"
 
 
 def outline(kind: str, content: dict) -> list[str]:
@@ -180,7 +183,7 @@ _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 def _numbers(text: str) -> list[str]:
     text = unicodedata.normalize("NFKC", text)
-    return [number_text(float(n)) for n in _NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))]
+    return [number_text(Decimal(n)) for n in _NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))]
 
 
 def unsaid_numbers(kind: str, content: dict, said: list[str]) -> list[str]:

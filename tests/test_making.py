@@ -22,7 +22,7 @@ from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
 from open_ai_coworker.slides import render_slides  # noqa: E402
 from open_ai_coworker.web_data import WORK, View  # noqa: E402
 from open_ai_coworker.work_content import (  # noqa: E402
-    IMAGE, SLIDES, TooMuch, clean, image_content, outline, slides_content, unsaid_numbers,
+    IMAGE, SLIDES, TooMuch, clean, image_content, number_text, outline, slides_content, unsaid_numbers,
 )
 from open_ai_coworker.works import parse_request  # noqa: E402
 from test_documents import MODEL, profile  # noqa: E402
@@ -111,6 +111,17 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(unsaid_numbers(IMAGE, image, ["一组 42 单"]), ["17.5"])
         self.assertEqual(unsaid_numbers(IMAGE, image_content(chart(内容=[
             {"标题": "a", "数值": 1200}, {"标题": "b", "数值": 3}]), 0), ["1,200 和３"]), [])
+
+
+    def test_numbers_shown_exactly(self):
+        for value, shown in ((1234567.89, "1234567.89"), (0.00000000001, "0.00000000001"), (0.1, "0.1"), (42.0, "42"),
+                             (100, "100"), (1e14, "100000000000000"), (0, "0"), (0.0, "0")):
+            self.assertEqual(number_text(value), shown)
+        image = image_content(chart(内容=[{"标题": "a", "数值": 1234567.89}, {"标题": "b", "数值": 1}]), 0)
+        self.assertEqual(unsaid_numbers(IMAGE, image, ["1,234,567.89 和 1.0"]), [])
+        self.assertIn("a：1234567.89单", outline(IMAGE, image))
+        with self.assertRaises(TooMuch):
+            image_content(chart(内容=[{"标题": "a", "数值": 1e-300}, {"标题": "b", "数值": 1}]), 0)
 
 
 class SlidesTest(unittest.TestCase):
