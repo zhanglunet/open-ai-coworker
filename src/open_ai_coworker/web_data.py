@@ -28,7 +28,7 @@ from .approvals import (
     KIND_TODO,
 )
 from .approvals import PENDING as REQUEST_PENDING
-from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, JobQueue
+from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, JobQueue
 from .drafts import AUTO_REPLY, PENDING, RECALLED, REJECTED, SENDABLE, SENT
 from .timings import duration
 from .usage import DAY, PRECHECK, PRIVATE, PURPOSE_NAMES, Call, Limit, UsageLog
@@ -53,6 +53,9 @@ _RESULTS = {
     "writing": R_RUNNING, "sending": R_RUNNING, "open": R_DONE, "done": R_DONE,
     "rejected": R_REFUSED, "failed": R_FAILED, "unknown": R_FAILED,
 }
+# 卡片或回复没送达时，草稿和提议会停在这些状态
+_UNDECIDED = (PENDING, SENDABLE, meetings.CHOOSING)
+_CARDS = {WRITE: KIND_CHANGE, TODO: KIND_TODO, MEETING: KIND_MEETING, FILING: KIND_FILING}
 _CHANGE_STATUS = {
     changes.PENDING: "等上级批准", changes.APPROVED: "已批准，还没写", changes.REJECTED: "没有获批",
     changes.WRITING: "正在写", changes.DONE: "已写入", changes.FAILED: "没有写成",
@@ -313,12 +316,14 @@ class View:
         if draft:
             self._add_draft(activity, draft)
             if job["status"] == FAILED:
-                self._add_undelivered(activity, job, draft)
+                self._add_undelivered(activity, job, KIND_DRAFT, draft)
         elif item:
             self._add_object(activity, kind, item)
+            if job["status"] in (FAILED, SKIPPED) and job["reason"] != RECALLED_REASON:
+                self._add_undelivered(activity, job, _CARDS[kind], item)
         else:
-            activity.hidden = (HIDDEN_MAIL if kind == MAIL else HIDDEN_PRIVATE if private else HIDDEN_FILING if kind in (FILING, CHECK)
-                               else HIDDEN_MEETING if kind == MEETING else self.hidden_group(group_id))
+            activity.hidden = (HIDDEN_MAIL if kind == MAIL else HIDDEN_PRIVATE if private
+                               else HIDDEN_FILING if kind in (FILING, CHECK) else HIDDEN_MEETING if kind == MEETING else self.hidden_group(group_id))
             if job["status"] in (QUEUED, RUNNING):
                 activity.result = R_RUNNING
                 activity.status = "排队中" if job["status"] == QUEUED else "正在处理"
@@ -337,11 +342,11 @@ class View:
         reason = job["reason"] if job["reason"] == RECALLED_REASON or not activity.hidden else ""
         return scrub(reason) or f"{activity.result}，管理员可用 model jobs 看原因"
 
-    def _add_undelivered(self, activity: Activity, job: dict, draft: dict) -> None:
-        """草稿写好了，但审批卡片或回复没有发出去。之后重发了卡片、有人处理过的，以草稿现在的状态为准。"""
+    def _add_undelivered(self, activity: Activity, job: dict, card: str, item: dict) -> None:
+        """草稿或提议已保存，但审批卡片或回复没有发出去。之后重发了卡片、有人处理过的，以现在的状态为准。"""
         failed_at = job["finished_at"] or job["asked_at"]
-        handled = draft["status"] not in (PENDING, SENDABLE) or timestamp(draft["decided_at"]) > failed_at or any(
-            r["kind"] == KIND_DRAFT and r["target"] == draft["id"] and r["status"] == REQUEST_PENDING
+        handled = item["status"] not in _UNDECIDED or timestamp(item.get("decided_at")) > failed_at or any(
+            r["kind"] == card and r["target"] == item["id"] and r["status"] == REQUEST_PENDING
             and timestamp(r["created_at"]) > failed_at for r in self.store.approvals.list())
         now = activity.result, activity.status
         activity.result = R_FAILED

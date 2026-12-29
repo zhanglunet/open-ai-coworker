@@ -475,6 +475,33 @@ class NumbersTest(WebCase):
         self.assertEqual(lost.status, "已发出")
         self.assertEqual([at for at, _ in lost.steps], sorted(at for at, _ in lost.steps))
 
+    def test_undelivered_proposals_count_as_failures(self):
+        """提议已保存但卡片没送达；卡片重发后回到等批准。"""
+        jobs_path, requests_path = self.dir / "jobs.json", self.dir / "approvals.json"
+        jobs = json.loads(jobs_path.read_text(encoding="utf-8"))
+        requests = json.loads(requests_path.read_text(encoding="utf-8"))
+        at, later = self.now - 620, datetime.fromtimestamp(self.now - 300, timezone.utc).isoformat()
+        reason = web_samples.SECRET
+        for message_id, target, flag, card, status, shown in (
+                ("om_c1", "c1", "write_to", "change", "failed", True), ("om_t1", "t1", "todo", "todo", "failed", True),
+                ("om_e1", "e1", "meeting", "meeting", "failed", False),
+                ("om_e1", "e1", "meeting", "meeting", "skipped", False),
+                ("om_f1", "f1", "filing", "filing", "failed", False)):
+            with self.subTest(target=target, status=status):
+                job = {**jobs[0], "message_id": message_id, "draft_id": "", flag: True, "status": status,
+                       "reason": reason, "asked_at": at, "started_at": at + 5, "finished_at": at + 30}
+                jobs_path.write_text(json.dumps([job]), encoding="utf-8")
+                requests_path.write_text(
+                    json.dumps([r for r in requests if r["target"] != target]), encoding="utf-8")
+                lost = self._lost()
+                self.assertEqual(lost.result, R_FAILED)
+                self.assertEqual(reason in lost.status, shown)
+                self.assertEqual(reason in str(lost.steps), shown)
+                self.assertEqual(len(self.view().failed_today()), 1)
+                resent = {**requests[0], "kind": card, "target": target, "created_at": later}
+                requests_path.write_text(json.dumps([resent]), encoding="utf-8")
+                self.assertEqual(self._lost().result, "等批准")
+
     def test_activity_has_no_duplicates_and_resolves_people(self):
         found = self.view().activities(1)
         self.assertEqual(sum("d-open" in a.question or "本周值班" in a.answer for a in found), 1)
