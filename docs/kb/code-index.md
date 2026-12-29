@@ -35,7 +35,7 @@
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - `Link`, `Document`, `parse_link(url)`, `check_documents(documents)`, `for_group(documents, group_id)`, `writable(documents, group_id)`, `grant_write(documents, name, groups)`, `restrict(documents, name, askers, own_column)`, `choose(documents, question, only_named)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id, note)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/exemption_rules.py` — 免逐条审批的种类、每日上限，和按内容判断某一条能不能免（见 docs/MODEL-DESIGN.md「指定的群免逐条审批」）。

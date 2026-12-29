@@ -338,7 +338,11 @@ def _text(record: dict, bot_id: str) -> str:
     return readable_mentions(text)
 
 
-def recent_messages(inbox: Inbox, group_id: str, exclude_id: str, bot_id: str = "") -> list[dict]:
+def recent_messages(
+    inbox: Inbox, group_id: str, exclude_id: str, bot_id: str = "",
+    note: Callable[[dict], dict] = lambda record: {},
+) -> list[dict]:
+    """note(收件箱记录) 返回要随这条消息附上的、由程序核对过的情况。"""
     speakers: dict[str, str] = {}
     messages = []
     records = [
@@ -353,6 +357,7 @@ def recent_messages(inbox: Inbox, group_id: str, exclude_id: str, bot_id: str = 
             "发言人": speaker,
             "内容": text,
             **one_author_note(speaker, text),
+            **note(record),
         })
     return messages
 

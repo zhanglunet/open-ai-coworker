@@ -538,6 +538,47 @@ class EndToEndTest(AutoDraftEndToEnd):
             self.ask(post, "@_user_1 写入「周会纪要」：1 月 12 日复盘")
         self.assertIn("多了「2027年」", json.dumps(self.cards(), ensure_ascii=False))
 
+    def test_card_shows_group_name(self):
+        self.grant()
+        self.assertEqual(self.store.group_name("g1"), "g1")  # 还不知道群名
+        self.store.chat_names.refresh([{"chat_id": "g1", "name": "需求\n讨论群"}], ["g1", "g2"])
+        with self.model(UPDATE), self.running_server("--auto-draft") as post:
+            self.ask(post)
+            self.assertIn("来源群：需求 讨论群", json.dumps(self.cards()[0], ensure_ascii=False))
+            self.store.chat_names.refresh([{"chat_id": "g2", "name": "需求 讨论群"}], ["g1", "g2"])
+            self.assertEqual(self.store.group_name("g1"), "需求 讨论群（g1）")  # 重名的分得清
+            self.store.chat_names.path.write_text("坏了", encoding="utf-8")
+            self.decide(post, self.cards()[0])  # 群名只用来显示，读不出也能批
+        self.assertEqual(self.states(), ["done"])
+
+    def test_unapproved_request_is_not_a_fact(self):
+        """群里提过但没生效的改动：告诉模型没有写入，并在卡片上提醒。"""
+        self.grant()
+        append = '{"操作": "追加", "内容": "登录改版进行中"}'
+        with self.model(UPDATE, append, append), self.running_server("--auto-draft") as post:
+            self.ask(post)
+            self.ask(post, "@_user_1 把登录改版的情况写进「周会纪要」", message_id="om_2")
+            told = json.loads(json.loads(self.calls[-1][2])["messages"][1]["content"])["近期消息"]
+            self.assertEqual([m.get("写入情况") for m in told], ["还没批准，没有写入"])
+            card = json.dumps(self.cards()[-1], ensure_ascii=False)
+            self.assertIn("当时还没有生效", card)
+            self.assertIn("登录改版的截止改成 1 月 20 日」（还没批准，没有写入）", card)
+            self.decide(post, self.cards()[0])
+            self.decide(post, self.cards()[1])
+            post("", payload=self.event("大家看下「周会纪要」", mention="ou_x", message_id="om_3"))
+            self.ask(post, "@_user_1 把登录改版的情况写进「周会纪要」", message_id="om_4")
+            told = json.loads(json.loads(self.calls[-1][2])["messages"][1]["content"])["近期消息"]
+            self.assertEqual([m.get("写入情况") for m in told], ["已经写入", "已经写入", None])
+            self.assertNotIn("当时还没有生效", json.dumps(self.cards()[-1], ensure_ascii=False))
+
+    def test_request_that_never_became_a_proposal_is_not_a_fact(self):
+        self.grant()
+        with self.model('{"操作": "不写", "原因": "不明确"}', '{"操作": "追加", "内容": "已完成"}'), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post)
+            self.ask(post, "@_user_1 写入「周会纪要」：已完成", message_id="om_2")
+        self.assertIn("1 月 20 日」（没有写入）", json.dumps(self.cards(), ensure_ascii=False))
+
     def test_auto_reply_does_not_skip_approval(self):
         self.grant("--auto-reply-groups", "g1", "--scopes", "read:group,draft:reply,write:auto")
         with self.model(UPDATE), self.running_server("--auto-draft") as post:
