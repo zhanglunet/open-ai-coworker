@@ -96,6 +96,8 @@ from .meetings import STATUS_NAMES as MEETING_STATUS_NAMES
 from .meetings import parse_request as parse_meeting_request
 from .memory import KINDS, MemoryStore
 from .model import IMAGES_ENV, ModelClient, ModelError
+from .notices import FEATURES, Announcer, NoticeStore
+from .notices import describe as describe_notice
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, SUSPENDED, InvalidTransition, Onboarding
 from .patrol import PatrolResult, reminder, run_patrol
 from .people import INVITE_TTL_SECONDS, PeopleStore
@@ -149,6 +151,7 @@ STATE_FILES = (
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
     "filings.json", "prechecks.json", "web_codes.json", "chat_names.json", "exemptions.json",
+    "notices.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -283,10 +286,11 @@ class Store:
         self.chat_names = ChatNames(self.dir / "chat_names.json")
         self.exemptions = ExemptionStore(self.dir / "exemptions.json", self.audit)
         self.exempt_notes: dict[str, str] = {}  # 提议或草稿 ID -> 为什么没能免审，发卡片时写上
+        self.notices = NoticeStore(self.dir / "notices.json", self.audit)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
-            self.meetings, self.filings, self.prechecks,
+            self.meetings, self.filings, self.prechecks, self.notices,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -322,6 +326,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             return 1
         previous = store.coworker.load()
         auth_mode = previous.auth_mode  # 重建档案不能顺带关掉认证
+        if previous.is_active:  # 重建后新增的功能才比得出来
+            store.notices.settle(previous.profile)
     try:
         documents = _documents(args.document) or []
         for name, groups in _write_grants(args):
@@ -411,6 +417,9 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后可以读这些邮箱，并把邮件内容发给模型：{describe_mailboxes(profile.mailboxes)}")
     if profile.exemptions:
         print(f"注意：入职后这些群的操作不再逐条审批，由程序核对后直接办：{_describe_exemptions(profile)}")
+    if notices := store.notices.preview(profile):
+        print("注意：入职后会自动在这些群里通知新开通的功能：" + "；".join(
+            f"{group}（{describe_notice(items)}）" for group, items in notices.items()))
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -524,6 +533,10 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     if onboarding.status == SUSPENDED:
         print("同事仍是停用状态；要恢复请运行 onboard reinstate 再 onboard submit")
         return 0
+    if notices := store.notices.preview(new):
+        print("两道审批都通过、要用的飞书权限也开好后，会自动在群里通知新开通的功能：")
+        for group, items in notices.items():
+            print(f"  {group}：{describe_notice(items)}")
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
@@ -1076,6 +1089,36 @@ def cmd_learned(store: Store, args: argparse.Namespace) -> int:
     except (ValueError, KeyError) as exc:
         print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_notice(store: Store, args: argparse.Namespace) -> int:
+    """开通功能的群通知：查看等着发的、补发、不再等权限、取消。真正发送由运行中的服务做。"""
+    try:
+        if args.notice_action == "list":
+            for entry in (entries := store.notices.pending()):
+                state = "正在发" if entry["first_try"] else "不再查权限，等着发" if entry["skip_check"] else "等着发"
+                print(f"[{entry['id']}] {state} 群 {entry['group_id']}：{describe_notice(entry['items'])}")
+            if not entries:
+                print("（没有等着发的通知）")
+            return 0
+        if args.notice_action == "queue":
+            onboarding = store.load_onboarding()
+            if not onboarding.is_active:
+                raise ValueError(f"同事当前状态 {onboarding.status}，入职审批通过后再试")
+            if args.group not in onboarding.profile.group_allowlist:
+                raise ValueError(f"群 {args.group} 不在白名单内")
+            store.approvals.settle_notices()
+            entry = store.notices.queue(onboarding.profile, args.group, args.feature or [], args.by)
+        else:
+            entry = getattr(store.notices, args.notice_action)(args.notice_id, args.by)
+    except (ValueError, KeyError) as exc:
+        print(f"操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
+    print(f"[{entry['id']}] 群 {entry['group_id']}：{describe_notice(entry['items'])}")
+    print("已取消，不会发" if args.notice_action == "drop"
+          else "服务（带 --auto-draft）运行时会自动发到群里" + (
+              "" if entry["skip_check"] else "；要用的飞书权限还没开好的，等开好后再发"))
     return 0
 
 
@@ -2098,7 +2141,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     def notify(person, text: str) -> bool:
         return _notify(adapter, person, text)
 
-    drafter, learner, private, bot_id, schedules = None, None, None, "", []
+    drafter, learner, announcer, private, bot_id, schedules = None, None, None, None, "", []
     reaction_error = ""
     exempter = _exempter(store, adapter, notify)
     # 总是建好：没开自动起草时，之前发出的卡片仍可能被批准
@@ -2142,6 +2185,11 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     UsageLog.from_env(store.dir / "usage.jsonl"),
                     lambda text: _alert(store, notify, text), bot_id, only, drafter.busy,
                     skip=is_command)
+                store.notices.pending()  # 文件损坏时在这里就拒绝启动
+                announcer = Announcer(
+                    store.notices, store.coworker, adapter,
+                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name).images,
+                    lambda text: _alert(store, notify, text), only)
         except (ValueError, ModelError, FeishuError, OSError) as exc:
             feature = "自动起草" if args.auto_draft else "定时任务"
             print(f"无法启用{feature}：{exc}", file=sys.stderr)
@@ -2459,6 +2507,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         drafter.start()
     if learner is not None:
         learner.start()
+    if announcer is not None:
+        announcer.start()
     if args.auto_draft:
         tasking.start()  # 一直运行，每次按当前档案判定，授权后不用重启
     try:
@@ -2471,6 +2521,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     finally:
         if args.auto_draft:
             tasking.stop()
+        if announcer is not None:
+            announcer.stop()
         if learner is not None:
             learner.stop()
         if drafter is not None:
@@ -2746,6 +2798,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_jobs = model_sub.add_parser("jobs", help="最近的自动起草任务及失败、跳过原因")
     p_jobs.add_argument("-n", type=int, default=20)
     p_model.set_defaults(func=cmd_model)
+
+    p_notice = sub.add_parser("notice", help="开通功能后在群里的通知（见 docs/MODEL-DESIGN.md）")
+    notice_sub = p_notice.add_subparsers(dest="notice_action", required=True)
+    notice_sub.add_parser("list", help="还没发的通知")
+    p_queue = notice_sub.add_parser("queue", help="补发一条：在这个群里通知现在已开通的功能")
+    p_queue.add_argument("group", help="群 ID")
+    p_queue.add_argument("--feature", action="append", choices=FEATURES, help="只通知这项功能；可写多次")
+    p_release = notice_sub.add_parser("release", help="已确认功能能用，不再等飞书权限的查询结果，直接发")
+    p_drop = notice_sub.add_parser("drop", help="取消一条，不发")
+    for parser_ in (p_release, p_drop):
+        parser_.add_argument("notice_id")
+    for parser_ in (p_queue, p_release, p_drop):
+        parser_.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_notice.set_defaults(func=cmd_notice)
 
     p_learned = sub.add_parser("learned", help="自动从群里整理的团队情况（见 docs/MODEL-DESIGN.md）")
     learned_sub = p_learned.add_subparsers(dest="learned_action", required=True)

@@ -20,6 +20,14 @@ from .schedules import describe
 
 ON, OFF, NEVER = "能用", "还没开通", "不能开通"
 
+# 按群授权的功能，开通后会在群里通知（见 notices）
+READ_DOCS = "根据登记的飞书云文档、多维表格在群里回答"
+WRITE_DOCS = "往登记的资料里写内容"
+FILES = "读群里的文件和图片"
+TASKS = "建飞书任务并跟进"
+MEETINGS = "查忙闲、约会议"
+FILINGS = "查飞书审批进度、代拟审批单"
+
 
 @dataclass(frozen=True)
 class Service:
@@ -67,23 +75,23 @@ def abilities(
 
     # 用词限定在「在群里回答」：限定了谁能问的资料另走私聊，这里既不能透露，也不能说成没有
     public = [doc for doc in for_group(profile.documents, group_id) if not doc.restricted]
-    add("根据登记的飞书云文档、多维表格在群里回答", bool(public),
+    add(READ_DOCS, bool(public),
         f"直接问就行。现在登记的有：{_names(public)}。", external)
     can_write = [doc for doc in writable(profile.documents, group_id)
                  if authorize_write(onboarding, group_id, doc.url).allowed]
-    add("往登记的资料里写内容", bool(can_write),
+    add(WRITE_DOCS, bool(can_write),
         f"@ 我说「更新「资料名称」：要写的内容」，{needs(WRITE, '才写')}。能写的有：{_names(can_write)}。", guarded)
 
     unsupported = "、".join([*([] if pdf_available() else ["PDF"]), *([] if images else ["图片"])])
-    add("读群里的文件和图片", group_id in profile.file_groups,
+    add(FILES, group_id in profile.file_groups,
         "回复那条文件或图片消息，再 @ 我提问。" + (f"现在还读不了{unsupported}。" if unsupported else ""), external)
-    add("建飞书任务并跟进", authorize_todo(onboarding, group_id).allowed,
+    add(TASKS, authorize_todo(onboarding, group_id).allowed,
         f"@ 我说「建任务：做什么，谁负责，哪天之前」，{needs(TODO, '才建')}；说「任务列表」看还没办完的。", guarded)
-    add("查忙闲、约会议", authorize_meeting(onboarding, group_id).allowed,
+    add(MEETINGS, authorize_meeting(onboarding, group_id).allowed,
         "@ 我说「查忙闲：谁，哪段时间」或「约会议：主题，参会人，哪天几点，开多久」；"
         f"约会议、改期和取消，{needs(MEETING, '才办')}。" + ("只有本公司的同事可以提。" if external else ""),
         group_id in profile.sensitive_groups)
-    add("查飞书审批进度、代拟审批单", authorize_filing(onboarding, group_id).allowed,
+    add(FILINGS, authorize_filing(onboarding, group_id).allowed,
         "@ 我说「我的审批」查进度，说「提交审批「审批名称」：要填的内容」代拟，申请人本人确认后才提交。"
         f"能提的审批有：{_names(types_for(profile.approval_types, group_id))}。", guarded)
     if service is not None:
