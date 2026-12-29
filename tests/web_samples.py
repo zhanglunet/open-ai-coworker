@@ -46,7 +46,7 @@ def build(directory: Path, now: float) -> Store:
         "--meeting-groups", "g-week", "--private-chat", "李小明,赵小红",
         "--document", "值班表", OPEN_DOC, "g-week", "--allow-write", "值班表", "g-week",
         "--document", "报销明细", LIMITED_DOC, "g-product", "--document-askers", "报销明细", "李小明",
-        "--approval", "请假", "FAKE-LEAVE", "g-week", "--share-memory", "g-week,g-product",
+        "--approval", "请假", "FAKE-LEAVE", "g-week", "--share-memory", "g-week,g-product", "--exempt", "g-week", "建任务,约会议",
         "--mailbox", "客服邮箱", "support@example.com", "李小明")
     run("auth", "set", "feishu")
     state = json.loads((directory / "coworker.json").read_text(encoding="utf-8"))

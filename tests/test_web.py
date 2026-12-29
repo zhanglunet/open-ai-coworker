@@ -378,6 +378,7 @@ class ContentTest(ServerCase):
         self.assertIn("用了别的群的记忆：产品讨论群", activity)
 
     def test_access_lists_mailboxes_and_shared_memory(self):
+        self.assertIn("免逐条审批：项目周会群的建任务、约会议", self.pages["/access"])
         self.assertIn("互通团队记忆：项目周会群、产品讨论群", self.pages["/access"])
         self.assertIn("客服邮箱", self.pages["/access"])
 

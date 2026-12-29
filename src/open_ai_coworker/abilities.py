@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .approval_types import types_for
 from .documents import for_group, writable
+from .exemption_rules import MEETING, SCHEDULE, TODO, WRITE
 from .file_text import pdf_available
 from .onboarding import Onboarding
 from .permissions import (
@@ -49,6 +50,12 @@ def abilities(
     def add(name: str, allowed: bool, usage: str, never: bool = False) -> None:
         found.append(Ability(name, ON, usage) if allowed else Ability(name, NEVER if never else OFF))
 
+    def needs(kind: str, then: str) -> str:
+        """「负责人批准后才建」；开了免审的如实说。"""
+        if kind in profile.exemptions.get(group_id, ()):
+            return f"符合免审条件的直接办，其余负责人批准后{then}"
+        return f"负责人批准后{then}"
+
     add("回答问题", True, "@ 我直接问。"
         + ("我的回答会直接发出。" if group_id in profile.auto_reply_groups else "回答要经负责人批准才会发出。"))
     if service is not None:
@@ -65,16 +72,16 @@ def abilities(
     can_write = [doc for doc in writable(profile.documents, group_id)
                  if authorize_write(onboarding, group_id, doc.url).allowed]
     add("往登记的资料里写内容", bool(can_write),
-        f"@ 我说「更新「资料名称」：要写的内容」，负责人批准后才写。能写的有：{_names(can_write)}。", guarded)
+        f"@ 我说「更新「资料名称」：要写的内容」，{needs(WRITE, '才写')}。能写的有：{_names(can_write)}。", guarded)
 
     unsupported = "、".join([*([] if pdf_available() else ["PDF"]), *([] if images else ["图片"])])
     add("读群里的文件和图片", group_id in profile.file_groups,
         "回复那条文件或图片消息，再 @ 我提问。" + (f"现在还读不了{unsupported}。" if unsupported else ""), external)
     add("建飞书任务并跟进", authorize_todo(onboarding, group_id).allowed,
-        "@ 我说「建任务：做什么，谁负责，哪天之前」，负责人批准后才建；说「任务列表」看还没办完的。", guarded)
+        f"@ 我说「建任务：做什么，谁负责，哪天之前」，{needs(TODO, '才建')}；说「任务列表」看还没办完的。", guarded)
     add("查忙闲、约会议", authorize_meeting(onboarding, group_id).allowed,
         "@ 我说「查忙闲：谁，哪段时间」或「约会议：主题，参会人，哪天几点，开多久」；"
-        "约会议、改期和取消要负责人批准。" + ("只有本公司的同事可以提。" if external else ""),
+        f"约会议、改期和取消，{needs(MEETING, '才办')}。" + ("只有本公司的同事可以提。" if external else ""),
         group_id in profile.sensitive_groups)
     add("查飞书审批进度、代拟审批单", authorize_filing(onboarding, group_id).allowed,
         "@ 我说「我的审批」查进度，说「提交审批「审批名称」：要填的内容」代拟，申请人本人确认后才提交。"
@@ -84,7 +91,7 @@ def abilities(
                  and (not task.get("patrol") or group_id in profile.patrol_groups)]
         # 任务名称是内部起的，不告诉外部人员
         listed = "" if external else "现在有：" + "、".join(f"{t['name']}（{describe(t)}）" for t in tasks) + "。"
-        add("按时起草消息", bool(tasks), f"由管理员设定，负责人批准后才发到群里。{listed}")
+        add("按时起草消息", bool(tasks), f"由管理员设定，{needs(SCHEDULE, '才发到群里')}。{listed}")
     return found
 
 

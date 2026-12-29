@@ -55,7 +55,7 @@ from .documents import Document, for_group, grant_write, restrict, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
-from .drafts import AUTO_REPLY, RECALLED, DraftQueue, send_draft
+from .drafts import AUTO_REPLY, EXEMPT, RECALLED, DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
@@ -76,6 +76,11 @@ from .filings import STATUS_NAMES as FILING_STATUS_NAMES
 from .filings import FilingStore
 from .filings import parse_request as parse_filing_request
 from .im import strip_mentions
+from .exemption_rules import KINDS as EXEMPT_KINDS
+from .exemption_rules import NAMES as EXEMPT_NAMES
+from .exemption_rules import kinds_text, parse_kinds
+from .exemptions import Exempter, ExemptionStore
+from .exemptions import parse_command as parse_exempt_command
 from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
 from .learning import Learner, LearnedStore, basis
@@ -143,7 +148,7 @@ STATE_FILES = (
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
-    "filings.json", "prechecks.json", "web_codes.json", "chat_names.json",
+    "filings.json", "prechecks.json", "web_codes.json", "chat_names.json", "exemptions.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -232,6 +237,17 @@ def _circles(args: argparse.Namespace) -> list[list[str]] | None:
     return [_split(value) for value in args.share_memory if value.strip()]
 
 
+def _exemptions(args: argparse.Namespace) -> dict[str, list[str]] | None:
+    """--exempt 群ID 种类；没写为 None。种类填空字符串就是不给这个群免审。"""
+    if args.exempt is None:
+        return None
+    return {group.strip(): parse_kinds(kinds) for group, kinds in args.exempt}
+
+
+def _describe_exemptions(profile: CoworkerProfile) -> str:
+    return "；".join(f"{group}（{kinds_text(kinds)}）" for group, kinds in profile.exemptions.items())
+
+
 def _describe_circles(profile: CoworkerProfile) -> str:
     return "；".join("、".join(circle) for circle in profile.memory_circles)
 
@@ -265,6 +281,8 @@ class Store:
         self.prechecks = PrecheckStore(self.dir / "prechecks.json", self.audit)
         self.login_codes = LoginCodes(self.dir / "web_codes.json", self.audit)
         self.chat_names = ChatNames(self.dir / "chat_names.json")
+        self.exemptions = ExemptionStore(self.dir / "exemptions.json", self.audit)
+        self.exempt_notes: dict[str, str] = {}  # 提议或草稿 ID -> 为什么没能免审，发卡片时写上
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
@@ -341,6 +359,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             approval_types=approvals.apply([]) if approvals else [],
             memory_circles=_circles(args) or [],
             mailboxes=_mailboxes(args),
+            exemptions=_exemptions(args) or {},
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -368,7 +387,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
                        f"approval_types={','.join(t.name for t in profile.approval_types) or '-'} "
                        f"memory_circles={_describe_circles(profile) or '-'} "
-                       f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'}")
+                       f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'} "
+                       f"exemptions={_describe_exemptions(profile) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -389,6 +409,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后会把「{'」「'.join(checked)}」审批单的内容和附件发给模型预审，意见私聊给审批人")
     if profile.mailboxes:
         print(f"注意：入职后可以读这些邮箱，并把邮件内容发给模型：{describe_mailboxes(profile.mailboxes)}")
+    if profile.exemptions:
+        print(f"注意：入职后这些群的操作不再逐条审批，由程序核对后直接办：{_describe_exemptions(profile)}")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -435,6 +457,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         mailboxes = _mailboxes(args)
         added, grants, approvals = _documents(args.add_document), _write_grants(args), _approval_edits(args)
         asker_limits, own_rows = _limits(args)
+        exemptions = _exemptions(args)
     except ValueError as exc:
         print(f"交接失败，档案没有改动：{exc}", file=sys.stderr)
         return 1
@@ -455,6 +478,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "approvals": approvals,
         "memory_circles": _circles(args),
         "add_mailboxes": mailboxes or None, "remove_mailboxes": args.remove_mailbox,
+        "exemptions": exemptions,
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -489,6 +513,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
         ("互通记忆的群", *map(_describe_circles, (old, new))),
         ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
+        ("免逐条审批的群", *map(_describe_exemptions, (old, new))),
         ("可以读的邮箱", *(describe_mailboxes(p.mailboxes) for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
@@ -580,9 +605,11 @@ def _deliver(store: Store, adapter: FeishuAdapter, ticket: Ticket) -> str:
     """把审批卡片私聊发给每个审批人，返回送达者姓名；一个都没送达则作废并抛错。"""
     request = ticket.request
     delivered, error = [], None
+    why = store.exempt_notes.pop(request["target"], "")
+    lines = [f"这个群开了免审，但这一条仍要你批准：{why}", *ticket.lines] if why else ticket.lines
     try:
         title, label = CARD_TEXT[request["kind"]]
-        card = approval_card(title, ticket.lines, request["id"], label, ticket.person_open_id,
+        card = approval_card(title, lines, request["id"], label, ticket.person_open_id,
                              "不提交" if request["kind"] == KIND_FILING else "拒绝")
         for person in ticket.approvers:
             try:
@@ -717,10 +744,11 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
 def _draft_counts(drafts: list[dict], unit: str) -> str:
     """按结果计数。直接回复的没有人逐条看过，不能算进批准。"""
     counts = Counter(
-        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, RECALLED) else d["status"] for d in drafts)
+        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, EXEMPT, RECALLED) else d["status"] for d in drafts)
     return (f"{len(drafts)} {unit}批准 {counts['sendable'] + counts['sent']}、"
             f"拒绝 {counts['rejected']}、待审批 {counts['pending']}"
             + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else "")
+            + (f"、免审发出 {counts[EXEMPT]}" if counts[EXEMPT] else "")
             + (f"、提问撤回 {counts[RECALLED]}" if counts[RECALLED] else ""))
 
 
@@ -856,6 +884,7 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
                   f"{'（外部群）' if draft.get('external') else ''}"
                   f"{'（私聊）' if draft.get('private_to') else ''}"
                   f"{'（直接回复）' if draft.get('decided_by') == AUTO_REPLY else ''}"
+                  f"{'（免审）' if draft.get('decided_by') == EXEMPT else ''}"
                   f"{draft['content']}")
         return 0
     try:
@@ -1508,13 +1537,20 @@ def cmd_web(store: Store, args: argparse.Namespace) -> int:
 
 def _tasking(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
-    bot_id: Callable[[], str] = str, only: list[str] | None = None,
+    bot_id: Callable[[], str] = str, only: list[str] | None = None, exempter: Exempter | None = None,
 ) -> Tasking:
     def deliver_reminder(draft_id: str) -> str:
         draft = store.drafts.get(draft_id)
         return _deliver(store, adapter, store.approvals.create_draft(draft_id, draft["created_by"]))
 
-    return Tasking(
+    def send_reminder(draft_id: str) -> None:
+        def authorize(draft: dict) -> Decision:
+            decision = exempter.authorize_send(draft)
+            return _authorize_send(store, tasking, draft) if decision.allowed else decision
+
+        send_draft(store.drafts, draft_id, adapter, authorize=authorize, actor=EXEMPT, via="auto")
+
+    tasking = Tasking(
         store.todos, store.coworker, store.drafts, adapter, inbox,
         lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
         lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
@@ -1523,11 +1559,14 @@ def _tasking(
         deliver_reminder,
         lambda draft_id: store.approvals.requested(KIND_DRAFT, draft_id),
         lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
-        lambda text: _alert(store, notify, text), bot_id, only or [])
+        lambda text: _alert(store, notify, text), bot_id, only or [], exempter=exempter,
+        send_reminder=send_reminder)
+    return tasking
 
 
 def _booking(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify, bot_id: Callable[[], str] = str,
+    exempter: Exempter | None = None,
 ) -> Booking:
     def is_supervisor(open_id: str) -> bool:
         try:
@@ -1542,7 +1581,7 @@ def _booking(
         lambda item: _deliver(store, adapter, store.approvals.create_meeting(
             item["id"], item["requester"] or item["requester_open_id"])),
         lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
-        lambda text: _alert(store, notify, text), is_supervisor, bot_id)
+        lambda text: _alert(store, notify, text), is_supervisor, bot_id, exempter=exempter)
 
 
 def _applying(
@@ -1595,6 +1634,17 @@ def _mailing(store: Store, adapter: FeishuAdapter) -> Mailing:
         lambda open_id, title, lines: adapter.send_private_card(open_id, notice_card(title, lines)), notify)
 
 
+def _exempter(store: Store, adapter: FeishuAdapter, notify) -> Exempter:
+    def is_internal(group_id: str) -> bool:
+        return next((c.get("external") for c in adapter.joined_chats() if c.get("chat_id") == group_id), None) is False
+
+    return Exempter(
+        store.exemptions, store.coworker, store.todos, store.meetings, store.changes, store.drafts, is_internal,
+        lambda text: _alert(store, notify, text), store.exempt_notes.__setitem__,
+        lambda group_id: store.learned.groups().get(group_id, {}).get("name")
+        or store.chat_names.load().get(group_id) or group_id)
+
+
 def _alert(store: Store, notify, text: str) -> bool:
     """私聊通知直属上级，返回是否送达。"""
     try:
@@ -1610,6 +1660,7 @@ def _auto_drafter(
     bot_id: Callable[[], str] = str, writing: Writing | None = None, tasking: Tasking | None = None,
     booking: Booking | None = None, applying: Applying | None = None,
     prechecking: Prechecking | None = None, mailing: Mailing | None = None, teach: bool = False,
+    exempter: Exempter | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -1665,11 +1716,13 @@ def _auto_drafter(
     def send(draft_id: str) -> None:
         # 发送前再查一次授权，放行之后被停用或收回授权的不发
         def authorize(draft: dict) -> Decision:
+            if draft["decided_by"] == EXEMPT:
+                return exempter.authorize_send(draft)
             check = private.authorize_reply if draft.get("private_to") else authorize_auto_reply
             return _check_recipient(store, draft, check(store.load_onboarding(), draft))
 
         send_draft(store.drafts, draft_id, adapter, authorize=authorize,
-                   actor=AUTO_REPLY, via="auto")
+                   actor=store.drafts.get(draft_id)["decided_by"] or AUTO_REPLY, via="auto")
 
     queue = JobQueue(store.dir / "jobs.json")
 
@@ -1689,7 +1742,7 @@ def _auto_drafter(
         lambda job, text: adapter.send_text(
             job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
-        applying, prechecking, mailing,
+        applying, prechecking, mailing, exempter,
     )
 
 
@@ -1949,6 +2002,21 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 asked.append((person, ""))
         return True
 
+    def exempt_command(message, asked: list) -> bool:
+        """直属上级私聊「免审」「关闭免审」「恢复免审」：当场生效，响应飞书之后再答复。其他人当普通私聊。"""
+        command = parse_exempt_command(message.text)
+        person = store.people.find_active(open_id=message.sender_id)
+        if command is None or person is None:
+            return False
+        try:
+            if store.approvals.supervisor()["id"] != person["id"]:
+                return False
+        except ValueError:
+            return False
+        asked.append((person, exempter.command(
+            *command, person["name"], via="feishu_message", auth=VERIFIED, actor_id=person["id"])))
+        return True
+
     def login_command(message, logins: list) -> bool:
         """直属上级私聊「后台登录」：生成登录码，响应飞书之后再发。其他人不回应。"""
         if not is_login_command(message.text):
@@ -2032,6 +2100,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
 
     drafter, learner, private, bot_id, schedules = None, None, None, "", []
     reaction_error = ""
+    exempter = _exempter(store, adapter, notify)
     # 总是建好：没开自动起草时，之前发出的卡片仍可能被批准
     writing = Writing(
         store.changes, store.coworker, DocumentWriter(adapter), inbox,
@@ -2040,9 +2109,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         lambda change: _deliver(store, adapter, store.approvals.create_change(
             change["id"], change["requester"] or change["requester_open_id"])),
         lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text),
-        lambda: bot_id)
-    tasking = _tasking(store, adapter, inbox, notify, lambda: bot_id, only)
-    booking = _booking(store, adapter, inbox, notify, lambda: bot_id)
+        lambda: bot_id, exempter)
+    tasking = _tasking(store, adapter, inbox, notify, lambda: bot_id, only, exempter)
+    booking = _booking(store, adapter, inbox, notify, lambda: bot_id, exempter)
     applying = _applying(store, adapter, inbox, notify, lambda: bot_id)
     prechecking = _prechecking(store, adapter, notify)
     mailing = _mailing(store, adapter)
@@ -2061,7 +2130,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id, writing, tasking, booking, applying, prechecking, mailing, args.teach)
+                lambda: bot_id, writing, tasking, booking, applying, prechecking, mailing, args.teach, exempter)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -2186,7 +2255,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             recalled.append(message_id)
 
         def on_private(message) -> bool:
-            if requirements_command(message, asked) or login_command(message, logins):
+            if requirements_command(message, asked) or exempt_command(message, asked) or login_command(message, logins):
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
@@ -2346,9 +2415,13 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     if args.auto_draft and (names := [d.name for d in profile.documents if d.write_groups]):
         print(f"可以提出写入的资料：{'、'.join(names)}（每次由直属上级批准后才写）")
     if args.auto_draft and profile.task_groups:
-        print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（每个任务、每条提醒都要批准）")
+        print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（免审的除外，每个任务、每条提醒都要批准）")
     if args.auto_draft and profile.meeting_groups:
-        print(f"可以查忙闲、提出约会议的群：{'、'.join(profile.meeting_groups)}（约会议、改期、取消都要批准）")
+        print(f"可以查忙闲、提出约会议的群：{'、'.join(profile.meeting_groups)}（免审的除外，约会议、改期、取消都要批准）")
+    if profile.exemptions:
+        paused = [g for g in store.exemptions.paused() if g in profile.exemptions]  # 文件损坏时在这里就停下
+        print(f"免逐条审批的群：{_describe_exemptions(profile)}"
+              + (f"；直属上级已暂停：{'、'.join(paused)}" if paused else ""))
     if args.auto_draft and (usable := [t for t in profile.approval_types if t.groups]):
         print(f"可以查进度、代拟的飞书审批：{'；'.join(map(_describe_type, usable))}（申请人本人确认后才提交）")
     if args.auto_draft and (checked := [t.name for t in profile.approval_types if t.checks]):
@@ -2368,7 +2441,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"有外部人员的群：{'、'.join(profile.external_groups)}（只使用该群自己的记忆）")
     if args.schedule:
         print(f"定时任务已启用：到点时把所在群的近期消息发给 {profile.model_host}"
-              f"（{profile.model_name}）起草，批准后才发到群里")
+              f"（{profile.model_name}）起草，批准后才发到群里（免审的群除外）")
         for task in schedules:
             _print_schedule(task)
             if only and task["group_id"] not in only:
@@ -2409,6 +2482,14 @@ def _positive(text: str) -> int:
     if not (text.isascii() and text.isdigit() and 1 <= int(text) <= 3660):
         raise argparse.ArgumentTypeError("须是 1 到 3660 的整数")
     return int(text)
+
+
+def _add_exempt(parser: argparse.ArgumentParser, extra: str = "") -> None:
+    parser.add_argument("--exempt", action="append", nargs=2, metavar=("群ID", "种类"),
+                        help="这个群的这些操作不再逐条审批，种类用逗号分隔，可以写："
+                             + "、".join(EXEMPT_NAMES[kind] for kind in EXEMPT_KINDS)
+                             + "，或「全部」；功能本身须另外授权，不能是敏感群或外部群；有每日上限，见 docs/MODEL-DESIGN.md；"
+                               "可写多次" + extra)
 
 
 def _add_limits(parser: argparse.ArgumentParser) -> None:
@@ -2462,6 +2543,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="允许在这些群里提出写这份资料，每次仍由直属上级批准"
                              "（须已用 --document 登记，不能是敏感群）；可写多次")
     _add_limits(p_init)
+    _add_exempt(p_init)
     p_init.add_argument("--task-groups", default="",
                         help="可以提出建飞书任务的群 ID，逗号分隔；每个任务、每条提醒仍逐条批准"
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
@@ -2502,7 +2584,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2531,6 +2613,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--remove-write", action="append", metavar="名称",
                             help="收回写的授权，仍可以读；可写多次")
     _add_limits(p_handover)
+    _add_exempt(p_handover, "，整份替换；种类填空字符串则收回这个群的")
     p_handover.add_argument("--task-groups", default=None,
                             help="可以提出建飞书任务的群 ID，逗号分隔，整份替换；每个任务、每条提醒"
                                  "仍逐条批准；填空字符串则全部收回，也不再跟进已建的任务")

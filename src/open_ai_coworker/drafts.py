@@ -24,6 +24,7 @@ REJECTED = "rejected"
 SENT = "sent"
 
 AUTO_REPLY = "auto_reply"  # decided_by 取此值：按档案授权放行，没有人逐条看过
+EXEMPT = "exempt"  # 同上，是免逐条审批的群里的操作（见 exemptions）；提议的 decided_by 也用它
 RECALLED = "recalled"  # decided_by 取此值：提问被撤回而作废，不是谁拒绝的
 
 
@@ -166,13 +167,13 @@ class DraftQueue:
         """
         return self._decide(draft_id, actor, SENDABLE, "draft.approve", identity)
 
-    def approve_auto(self, draft_id: str, detail: str) -> dict:
+    def approve_auto(self, draft_id: str, detail: str, actor: str = AUTO_REPLY) -> dict:
         """按档案的授权放行。调用方须先通过 permissions.authorize_auto_reply
-        （私聊为 authorize_private_reply）。
+        （私聊为 authorize_private_reply；定时消息和任务提醒由 exemptions 核对，actor 为 EXEMPT）。
 
-        裁决人记为 AUTO_REPLY 而不是某个人，以免看上去像有人看过这一条。
+        裁决人记为 AUTO_REPLY 或 EXEMPT 而不是某个人，以免看上去像有人看过这一条。
         """
-        return self._decide(draft_id, AUTO_REPLY, SENDABLE, "draft.auto_approve",
+        return self._decide(draft_id, actor, SENDABLE, "draft.auto_approve",
                             {"via": "auto"}, detail)
 
     def reject(self, draft_id: str, actor: str, **identity) -> dict:

@@ -1,7 +1,7 @@
 """自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
-定时任务、巡检）送审，批准后才发。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
+定时任务、巡检）送审，批准后才发；定时任务所在的群开了免审的除外（见 exemptions）。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
 提问被撤回的，排队的取消，还没发出的不再发。不同的群同时处理，同一个群按先后顺序。
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 查审批进度、代拟审批单（见 applying）和审批预审（见 prechecking）同样排队，结果只私聊。
@@ -26,7 +26,9 @@ from .applying import Applying
 from .audit import AuditLog
 from .booking import Booking
 from .coworker import CoworkerStore
-from .drafts import AUTO_REPLY, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
+from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
+from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
+from .exemptions import Exempter
 from .feishu import ApprovalTask
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .mailing import Mailing
@@ -37,7 +39,7 @@ from .prechecking import Prechecking
 from .private_chat import FAILED_NOTE, PrivateChat
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
-from .tasking import Tasking
+from .tasking import RESEND_SECONDS, Tasking
 from .usage import ALERT_FULL, CALLS, DAY, QuotaExceeded, RateLimited, UsageLog
 from .writing import Writing
 
@@ -400,6 +402,7 @@ class AutoDrafter:
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
+    exempter 给定时，免审的群里定时起草的消息直接发，并每天汇总给直属上级。
     """
 
     def __init__(
@@ -430,7 +433,9 @@ class AutoDrafter:
         applying: Applying | None = None,
         prechecking: Prechecking | None = None,
         mailing: Mailing | None = None,
+        exempter: Exempter | None = None,
     ):
+        self._exempter = exempter
         self.queue = queue
         self.coworker = coworker
         self.drafts = drafts
@@ -506,6 +511,8 @@ class AutoDrafter:
                 self._start_jobs()
                 if self._applying is not None:  # 没人确认的审批单一过期就删掉内容，不等下次有人代拟
                     self._applying.filings.purge()
+                if self._exempter is not None:
+                    self._exempter.report()
             except Exception as exc:  # 磁盘等故障不能让线程退出
                 print(f"[auto] 任务队列出错：{type(exc).__name__}: {exc}", file=sys.stderr)
             self._wake.wait(POLL_SECONDS)
@@ -591,7 +598,7 @@ class AutoDrafter:
                 direct = self._release(job, draft)
                 if direct:
                     self._send(draft_id)
-                    print(f"[auto] 草稿 [{draft_id}] 已直接回复")
+                    print(f"[auto] 草稿 [{draft_id}] 已直接{'发出' if is_scheduled(job) else '回复'}")
                 else:
                     self._stop_if_recalled(job)
                     names = self._send_for_approval(draft)
@@ -616,7 +623,7 @@ class AutoDrafter:
         if draft_id and status != DONE and not isinstance(error, Recalled):
             status = FAILED
             reason = (f"私聊回复没有发出：{reason}" if is_private(job) else
-                      f"直接回复没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
+                      f"直接{'发送' if is_scheduled(job) else '回复'}没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
                       if direct else
                       f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}")
         self.queue.finish(job["message_id"], status, reason, draft_id)
@@ -735,12 +742,19 @@ class AutoDrafter:
 
     @staticmethod
     def _is_released(draft: dict) -> bool:
-        return draft["status"] == SENDABLE and draft["decided_by"] == AUTO_REPLY
+        return draft["status"] == SENDABLE and draft["decided_by"] in (AUTO_REPLY, EXEMPT)
 
     def _release(self, job: dict, draft: dict) -> bool:
         """档案授权直接回复时放行草稿，返回是否应直接发送。"""
-        if self._send is None or is_scheduled(job):
+        if self._send is None:
             return False
+        if is_scheduled(job):
+            if self._is_released(draft):  # 上次放行之后、发出之前中断了
+                if time.time() - datetime.fromisoformat(draft["decided_at"]).timestamp() > RESEND_SECONDS:
+                    raise ValueError("上次中断时可能已经发出，请先到群里看一下")
+                return True
+            return (draft["status"] == PENDING and self._exempter is not None and not job.get("patrol")
+                    and self._exempter.release(EXEMPT_SCHEDULE, draft["id"]).released)
         if self._is_released(draft):
             return True
         if draft["status"] != PENDING:

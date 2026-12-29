@@ -168,6 +168,7 @@
   - 函数 `parse_plan(text, count)`
   - 函数 `group_messages(inbox, job, members, bot_id, what)`
   - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`
+  - 函数 `own_words_first(messages, job, exempt, plan)`
   - 函数 `surely_not_created(exc)`
   - 函数 `todo_line(todo)`
   - 函数 `reminder_text(todo, key)`
@@ -189,6 +190,16 @@
   - 函数 `surely_refused(exc)`
   - 函数 `is_gone(exc)`
   - 函数 `outcome_text(item)`
+- `src/open_ai_coworker/exemption_rules.py` — 免逐条审批的种类、每日上限，和按内容判断某一条能不能免（见 docs/MODEL-DESIGN.md「指定的群免逐条审批」）。
+  - 函数 `parse_kinds(text)`
+  - 函数 `kinds_text(kinds)`
+  - 函数 `objection(kind, item, meeting)`
+- `src/open_ai_coworker/exemptions.py` — 免逐条审批：档案授权的群里，符合条件的操作由程序放行，不发审批卡片（见 docs/MODEL-DESIGN.md）。
+  - 类 `Release`
+  - 类 `ExemptionStore`：`paused(self)`, `entries(self, since)`, `set_paused(self, groups, paused, actor, **identity)`, `take(self, kind, group_id, person, target)`, `due_report(self)`, `reported(self, at)`
+  - 类 `Exempter`：`applies(self, kind, group_id)`, `release(self, kind, target)`, `authorize_send(self, draft)`, `report(self)`, `command(self, action, number, actor, **identity)`
+  - 函数 `parse_command(text)`
+  - 函数 `exemption_lines(profile)`
 - `src/open_ai_coworker/approval_types.py` — 能用哪些飞书审批：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
   - 类 `ApprovalType`：`create(cls, name, code, groups, checks, nodes, table)`, `from_dict(cls, data)`, `to_dict(self)`
   - 类 `ApprovalEdits`：`apply(self, types)`
@@ -256,6 +267,7 @@
   - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
+  - 函数 `authorize_exemption(onboarding, group_id, kind, item)`
   - 函数 `private_chat_groups(profile)`
   - 函数 `authorize_private_chat(onboarding, person)`
   - 函数 `readable_mailboxes(onboarding, person)`
@@ -281,7 +293,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns, memory_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns, memory_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -353,6 +365,7 @@
 
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
+- `tests/test_exemptions.py`：`GrantTest`, `ObjectionTest`, `EndToEndTest`
 - `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_abilities.py`：`ListTest`, `PromptTest`, `ServeTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
@@ -405,6 +418,8 @@
 - `src/open_ai_coworker/tasking.py`
 - `src/open_ai_coworker/meetings.py`
 - `src/open_ai_coworker/booking.py`
+- `src/open_ai_coworker/exemption_rules.py`
+- `src/open_ai_coworker/exemptions.py`
 - `src/open_ai_coworker/approval_types.py`
 - `src/open_ai_coworker/approval_forms.py`
 - `src/open_ai_coworker/filings.py`
@@ -436,6 +451,7 @@
 - `tests/cases/approval_prechecks.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
+- `tests/test_exemptions.py`
 - `tests/test_drafting.py`
 - `tests/test_abilities.py`
 - `tests/test_autodraft.py`
