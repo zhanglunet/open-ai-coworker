@@ -324,15 +324,24 @@ class ApproveTest(PortCase):
             self.assertEqual((len(self.contents()), self.store.requirements.text()), (count + 1, before))
             self.assertIn("1 条保留", self.run_cli("import", "cancel", batch["id"]))
 
-    def test_resume_requirements_left_pending(self):
-        batch = self.submit("## 工作要求\n新要求")
-        ticket = self.store.approvals.create_import(batch["id"], "admin")
-        with mock.patch.object(self.store.requirements, "decide", side_effect=ValueError("磁盘满")):
-            self.assertFalse(self.click(ticket).decided)
-        self.assertIsNotNone(self.store.requirements.pending())
-        self.assertTrue(self.click(ticket).approved)
-        self.assertEqual(self.store.requirements.text(), "新要求")
-        self.assertEqual(len(self.store.requirements.list()), 1)
+    def test_interrupted_requirements_leave_nothing_pending(self):
+        """工作要求一步写入：没写成就什么都不留，写成了、没记下进度的，再批准不会写两遍。"""
+        for after_write in (False, True):
+            batch = self.submit(f"## 工作要求\n新要求{after_write}", replace=True)
+            ticket = self.store.approvals.create_import(batch["id"], "admin")
+            versions, add = len(self.store.requirements.list()), self.store.requirements._add
+
+            def broken(*args, **kwargs):
+                if after_write:
+                    add(*args, **kwargs)
+                raise ValueError("磁盘满")
+
+            with mock.patch.object(self.store.requirements, "_add", side_effect=broken):
+                self.assertFalse(self.click(ticket).decided)
+            self.assertIsNone(self.store.requirements.pending())
+            self.assertTrue(self.click(ticket).approved)
+            self.assertEqual(self.store.requirements.text(), f"新要求{after_write}")
+            self.assertEqual(len(self.store.requirements.list()), versions + 1)
 
     def test_new_warning_voids_card(self):
         batch = self.submit("## 团队记忆\n### 规则\n- 周报周四交")

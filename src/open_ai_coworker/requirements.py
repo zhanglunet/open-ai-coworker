@@ -107,7 +107,7 @@ class RequirementStore:
                 "status": status,
                 "decided_by": actor if status == ACTIVE else None,
                 "decided_at": utc_now_iso() if status == ACTIVE else None,
-                "verified": False,
+                "verified": status == ACTIVE and identity.get("auth") == VERIFIED,
             }
             versions.append(version)
             write_json(self.path, versions)
@@ -117,6 +117,10 @@ class RequirementStore:
     def set(self, content: str, actor: str) -> dict:
         """直接生效。仅供 local 模式，调用方须先核对 actor 是直属上级。"""
         return self._add(content, actor, ACTIVE, "requirements.set")
+
+    def adopt(self, key: str, content: str, actor: str, **identity) -> dict:
+        """写入一版已经批准的导入内容，一步生效，不留待确认的中间状态。同一个 key 只写一次。"""
+        return self._add(content, actor, ACTIVE, "requirements.approve", key, **identity)
 
     def propose(self, content: str, actor: str, message_id: str = "", **identity) -> dict:
         """记下一版待确认的，取代之前待确认的；现行版本不受影响。"""
