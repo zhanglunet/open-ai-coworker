@@ -7,7 +7,7 @@
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
 加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos、meetings、filings、prechecks 或 proposals → memory
-（见 coworker 模块）。
+（见 coworker 模块）；开通通知为 coworker → notices。
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from .meetings import FIXED_KEYS as MEETING_KEYS
 from .meetings import MOVE as MEETING_MOVE
 from .meetings import PENDING as MEETING_PENDING
 from .meetings import MeetingStore, span_text
+from .notices import NoticeStore, describe as describe_notice
 from .onboarding import (
     AUTH_FEISHU,
     PENDING_DEPARTMENT,
@@ -149,9 +150,21 @@ def _draft_digest(draft: dict) -> str:
     return _digest(parts)
 
 
-def _onboarding_digest(onboarding: Onboarding) -> str:
-    """含本轮提交编号：停用后重新提交，上一轮的旧卡片不能再用。"""
-    return _digest([onboarding.profile.to_dict(), onboarding.status, onboarding.round_id])
+def _onboarding_digest(onboarding: Onboarding, notices: dict) -> str:
+    """含本轮提交编号：停用后重新提交，上一轮的旧卡片不能再用。没有要通知的，算法和以前一样。"""
+    parts = [onboarding.profile.to_dict(), onboarding.status, onboarding.round_id]
+    return _digest(parts + [notices] if notices else parts)
+
+
+def _notice_lines(notices: dict, profile: CoworkerProfile) -> list[str]:
+    if not notices:
+        return []
+    return [
+        "两道审批都通过后，它会在下面的群里自动通知新开通的功能和用法。通知是程序里的固定文字，不经过 AI，发出前不再单独审批；"
+        "要用的飞书权限还没开好的功能，等开好后再通知：",
+        *(f"{group}{'（有外部人员）' if group in profile.external_groups else ''}：{describe_notice(items)}"
+          for group, items in notices.items()),
+    ]
 
 
 def _draft_lines(draft: dict) -> list[str]:
@@ -503,6 +516,7 @@ class Approvals:
         meetings: MeetingStore,
         filings: FilingStore,
         prechecks: PrecheckStore,
+        notices: NoticeStore,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -518,6 +532,7 @@ class Approvals:
         self.meetings = meetings
         self.filings = filings
         self.prechecks = prechecks
+        self.notices = notices
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -717,11 +732,12 @@ class Approvals:
             raise ValueError(f"当前状态 {onboarding.status}，没有待审批的入职环节")
         approvers = self._approvers(kind, onboarding, None)
         profile = onboarding.profile
-        lines = _profile_lines(profile)
+        notices = self.notices.preview(profile)
+        lines = _profile_lines(profile) + _notice_lines(notices, profile)
         if kind == KIND_SUPERVISOR and self.requirements.text():
             lines.append("起草时沿用现有的工作要求；私聊机器人发「工作要求」可查看和修改")
         return self._create(
-            kind, profile.name, _onboarding_digest(onboarding), lines, approvers, actor,
+            kind, profile.name, _onboarding_digest(onboarding, notices), lines, approvers, actor,
         )
 
     def _create(
@@ -772,12 +788,20 @@ class Approvals:
         """
         with file_lock(self.path):
             requests = self._load()
+            self.settle_notices()
             result = self.coworker.handover(actor, self.people, self.drafts, **changes)
             for request in requests:
                 if request["status"] == PENDING:
                     request["status"] = VOID
             write_json(self.path, requests)
         return result
+
+    def settle_notices(self) -> None:
+        """改档案之前，先记下现在生效的授权，之后才比得出新增了什么。"""
+        with self.coworker.locked():
+            onboarding = self.coworker.load()
+            if onboarding.is_active:
+                self.notices.settle(onboarding.profile)
 
     # ---- 裁决 ----
 
@@ -1014,10 +1038,11 @@ class Approvals:
         self, request: dict, decision: str, person: dict, identity: dict
     ) -> list[str]:
         onboarding = self.coworker.load()
+        notices = self.notices.preview(onboarding.profile)
         if (
             onboarding.auth_mode != AUTH_FEISHU
             or _ONBOARD_STAGES.get(onboarding.status) != request["kind"]
-            or _onboarding_digest(onboarding) != request["digest"]
+            or _onboarding_digest(onboarding, notices) != request["digest"]
         ):
             raise _Stale("档案或入职状态已变化，这张卡片已作废")
         self._check_current(request, person, onboarding, None)
@@ -1028,4 +1053,4 @@ class Approvals:
         else:
             onboarding.approve_department(person["name"], **identity)
         self.coworker.save(onboarding)
-        return _profile_lines(onboarding.profile)
+        return _profile_lines(onboarding.profile) + _notice_lines(notices, onboarding.profile)

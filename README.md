@@ -23,6 +23,7 @@
 | 被 @ 后调用模型自动起草并送审 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 直接回复：获授权的群里被 @ 提问，不逐条审批，自己回答 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 介绍自己的功能：在群里问它会什么，按这个群实际授权的功能列出能用什么、怎么用、哪些还没开通 | 已实现，随自动起草启用，未经真实模型与飞书租户验收 |
+| 开通功能后在群里通知：入职审批通过、飞书权限也开好后，自动在那个群里说明新开了什么、怎么用 | 已实现，随自动起草启用，未经真实飞书租户验证 |
 | 私聊提问：只对档案点名的人开放，只用提问人也在的内部群的内容 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 自动了解团队：读所在的内部群，整理分工、项目和约定，回答时使用 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
 | 读云文档和多维表格：只读，只读经审批登记给本群的，回答时写明出处 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
@@ -153,7 +154,7 @@ python3 -m open_ai_coworker audit tail
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` / `web_codes.json` / `chat_names.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` / `web_codes.json` / `chat_names.json` / `notices.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

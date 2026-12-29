@@ -40,6 +40,7 @@ SEND_PATH = "/open-apis/im/v1/messages?receive_id_type="
 REPLY_PATH = "/open-apis/im/v1/messages/{}/reply"
 BOT_INFO_PATH = "/open-apis/bot/v3/info"
 CHATS_PATH = "/open-apis/im/v1/chats"
+SCOPES_PATH = "/open-apis/application/v6/scopes"
 MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
 REACTIONS_PATH = "/open-apis/im/v1/messages/{}/reactions"
@@ -386,6 +387,14 @@ class FeishuAdapter:
             if not data.get("has_more") or not page_token:
                 return
 
+    def granted_scopes(self) -> set[str]:
+        """企业已经批准给应用的权限（应用身份的）。这个接口本身不用另开权限。"""
+        scopes = self._fetch("GET", SCOPES_PATH, "查询应用权限", {}).get("scopes")
+        if not isinstance(scopes, list):
+            raise FeishuError("查询应用权限的响应里没有权限列表")
+        return {s["scope_name"] for s in scopes
+                if s.get("scope_name") and s.get("grant_status") == 1 and s.get("scope_type") != "user"}
+
     def joined_chats(self) -> list[dict]:
         """机器人所在的群（不含单聊），含 chat_id、name、description、external、tenant_key。"""
         return list(self._pages(CHATS_PATH, "获取所在的群", page_size=100))
@@ -684,7 +693,7 @@ class FeishuAdapter:
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""
     ) -> dict:
         """以机器人身份向群 chat_id 发文本。调用方须先过草稿门；
-        例外只有固定文字：进新群时的说明（learning.NOTICE），和回在提问下面的说明（autodraft）。
+        例外只有固定文字：进新群时的说明（learning.NOTICE）、回在提问下面的说明（autodraft），和开通功能的通知（notices）。
 
         dedup_key 作为飞书的 uuid：相同值 1 小时内至多成功发送一次。
         reply_to 给定时回复该消息，发到原消息所在的群。
