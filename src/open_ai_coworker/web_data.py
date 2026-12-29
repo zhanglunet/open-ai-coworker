@@ -30,6 +30,7 @@ from .approvals import (
 from .approvals import PENDING as REQUEST_PENDING
 from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, JobQueue
 from .drafts import AUTO_REPLY, PENDING, RECALLED, REJECTED, SENDABLE, SENT
+from .im import readable_mentions
 from .timings import duration
 from .usage import DAY, PRECHECK, PRIVATE, PURPOSE_NAMES, Call, Limit, UsageLog
 from .usage import MAIL as MAIL_PURPOSE
@@ -73,11 +74,12 @@ HIDDEN_MEETING = "不显示会议主题、参会人和时间"
 
 _IDS = re.compile(r"\b(?:ou|on|cli)_[A-Za-z0-9_-]+")
 NOT_IN_ROSTER = "不在名册里的人"
+NOT_RECORDED = "没有记录提问人"  # 旧版本不记
 
 
 def scrub(text: str) -> str:
-    """去掉正文里的飞书账号编号。"""
-    return _IDS.sub("（账号）", text or "")
+    """去掉正文里的飞书账号编号和 @ 占位符。"""
+    return _IDS.sub("（账号）", readable_mentions(text or ""))
 
 
 def timestamp(text: str | None) -> float:
@@ -146,7 +148,7 @@ class View:
         for person in reversed(self._people):
             if (person_id and person["id"] == person_id) or (open_id and person.get("open_id") == open_id):
                 return person["name"]
-        return NOT_IN_ROSTER
+        return NOT_IN_ROSTER if person_id or open_id else NOT_RECORDED
 
     def requester(self, item: dict) -> str:
         """提出人；记录里没有姓名的按飞书账号查名册。"""
@@ -461,10 +463,15 @@ class View:
 
     def usage_rows(self, by: str, days: int) -> list[tuple[str, dict]]:
         """按 day / group / purpose / model 分组的用量。除按天外，token 多的在前。"""
+        # 记录用途之前的旧记录，按私聊草稿认出是哪些会话
+        private = {d["group_id"] for d in self.store.drafts.list() if d.get("private_to")}
+
         def group_name(call: Call) -> str:
             # 私聊会话和审批没有群名，合在一起
             if call.purpose in (PRIVATE, PRECHECK, MAIL_PURPOSE):
                 return PURPOSE_NAMES[call.purpose]
+            if call.group in private:
+                return PURPOSE_NAMES[PRIVATE]
             return self.group(call.group)
 
         key = {
