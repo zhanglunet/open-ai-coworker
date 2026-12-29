@@ -510,6 +510,29 @@ class NumbersTest(WebCase):
         self.assertEqual(sum("准备演示环境" in str(a.steps) for a in found), 1)
         self.assertEqual([a.who for a in found if a.status == "正在处理"], ["不在名册里的人"])
 
+    def test_records_from_older_versions(self):
+        """旧记录里没有提问人和用途，正文里有飞书的 @ 占位符。"""
+        jobs = json.loads((self.dir / "jobs.json").read_text(encoding="utf-8"))
+        for job in jobs:
+            job.pop("asker", None)
+        (self.dir / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
+        drafts = json.loads((self.dir / "drafts.json").read_text(encoding="utf-8"))
+        next(d for d in drafts if d["id"] == "d-open")["question"] = "@_user_1 和 @_user_12 谁值班？"
+        (self.dir / "drafts.json").write_text(json.dumps(drafts), encoding="utf-8")
+        usage = self.dir / "usage.jsonl"
+        lines = [json.loads(line) for line in usage.read_text(encoding="utf-8").splitlines()
+                 if line.endswith("}")]  # 最后一行故意只写了一半
+        for line in lines:
+            line.pop("purpose", None)
+        usage.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        view = self.view()
+        found = view.activities(1)
+        self.assertEqual([a.who for a in found if a.status == "正在处理"], ["没有记录提问人"])
+        self.assertIn("@某人 和 @某人 谁值班？", [a.question for a in found])
+        groups = dict(view.usage_rows("group", 7))
+        self.assertIn("私聊提问", groups)
+        self.assertNotIn("oc-p2p", groups)
+
     def test_usage_matches_command(self):
         view = self.view()
         usage = UsageLog.from_env(self.dir / "usage.jsonl")
