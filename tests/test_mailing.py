@@ -136,6 +136,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
 
     def setUp(self):
         super().setUp()
+        self.unread = []
         self.mails, self.requests, self.fail = {"m1": message(1), "m2": message(2)}, [], None
         inner = feishu.urllib_transport
 
@@ -151,7 +152,10 @@ class EndToEndTest(test_tasking.EndToEndTest):
             query = dict(urllib.parse.parse_qsl(query))
             if not message_id:
                 self.assertEqual(query["folder_id"], "INBOX")
-                return {"code": 0, "data": {"items": list(self.mails), "has_more": False}}
+                items = list(self.unread if query.get("only_unread") else self.mails)
+                start = int(query.get("page_token") or 0)
+                end = start + int(query["page_size"])
+                return {"code": 0, "data": {"items": items[start:end], "has_more": end < len(items), "page_token": str(end)}}
             found = dict(self.mails[message_id[1:]])
             if query["format"] == "metadata":
                 del found["body_plain_text"]
@@ -217,6 +221,16 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual(self.private("ou_wang"), ["张先生：\n同意，300 件周五前给您报价。\n王经理"])
         self.assertEqual({method for method, _ in self.requests}, {"GET"})  # 没有任何写操作
         self.assertNotIn("报价", self.files())
+
+    def test_old_unread_mail_can_be_opened(self):
+        self.mails = {f"m{n}": message(n) for n in range(1, 131)}  # m130 排在最近 100 封之外
+        self.unread = ["m130"]
+        self.run_one("未读邮件")
+        self.assertIn(code("m130"), self.card())
+        self.run_one(f"概括邮件 {code('m130')}", message_id="om_2")
+        self.assertIn("张先生询价 300 件", self.card())
+        self.run_one(f"概括邮件 {code('m129')}", message_id="om_3")  # 已读的老邮件照旧找不到
+        self.assertIn("没有找到邮件", self.private("ou_wang")[-1])
 
     def test_reasons_are_told(self):
         for number, (said, why) in enumerate((

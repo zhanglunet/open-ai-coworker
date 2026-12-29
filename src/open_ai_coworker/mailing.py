@@ -319,13 +319,14 @@ class Mailing:
 
     def _find(self, mailboxes: list[Mailbox], code: str) -> tuple[Mailbox, str]:
         found, error = [], None
-        for mailbox in mailboxes:
-            try:
-                found += [(mailbox, i) for i in self._ids(mailbox, MAX_LOOKUP) if mail_code(mailbox, i) == code]
-            except ValueError as exc:  # 一个邮箱读不了，不影响在别的邮箱里找
-                error = exc
+        for unread in (False, True):  # 「未读邮件」会列出更早的，最近的里没有就再到未读里找
+            for mailbox in mailboxes if not found else ():
+                try:
+                    found += [(mailbox, i) for i in self._ids(mailbox, MAX_LOOKUP, unread) if mail_code(mailbox, i) == code]
+                except ValueError as exc:  # 一个邮箱读不了，不影响在别的邮箱里找
+                    error = exc
         if len(found) != 1:
-            raise error or ValueError(f"最近 {MAX_LOOKUP} 封里没有找到邮件 {code}，请先说「查邮件」，用列出来的编号")
+            raise error or ValueError(f"最近 {MAX_LOOKUP} 封和未读的信里没有找到邮件 {code}，请先说「查邮件」，用列出来的编号")
         return found[0]
 
     def _list(
