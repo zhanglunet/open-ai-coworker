@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from unittest import mock
@@ -425,6 +425,55 @@ class NumbersTest(WebCase):
         self.assertEqual({a.status for a in view.activities(1) if a.result == R_FAILED}, {"模型超时", "没有成功，管理员可用 model jobs 看原因"})
         mail = [a for a in view.activities(1) if a.kind == "邮件"]
         self.assertEqual([(a.where, a.group, a.who) for a in mail], [("私聊", "", "李小明")])
+
+    def _undelivered(self, status: str, decided: bool, group: str = "g-week", reason: str = "没有发出：超时"):
+        """草稿写好了，但卡片或回复没有发出去。"""
+        drafts = json.loads((self.dir / "drafts.json").read_text(encoding="utf-8"))
+        jobs = json.loads((self.dir / "jobs.json").read_text(encoding="utf-8"))
+        drafts, jobs = [d for d in drafts if d["id"] != "d-lost"], [j for j in jobs if j["draft_id"] != "d-lost"]
+        sample = next(d for d in drafts if d["id"] == "d-auto")
+        at = datetime.fromtimestamp(self.now - 600, timezone.utc).isoformat()
+        drafts.append({**sample, "id": "d-lost", "reply_to": "om_lost", "group_id": group, "status": status,
+                       "created_at": at, "decided_at": at if decided else None, "sent_at": None})
+        jobs.append({**jobs[0], "message_id": "om_lost", "draft_id": "d-lost", "group_id": group,
+                     "status": "failed", "reason": reason, "asked_at": self.now - 620,
+                     "started_at": self.now - 615, "finished_at": self.now - 590})
+        (self.dir / "drafts.json").write_text(json.dumps(drafts), encoding="utf-8")
+        (self.dir / "jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
+
+    def _lost(self):
+        return next(a for a in self.view().activities(1) if a.time == self.now - 620)
+
+    def test_undelivered_draft_counts_as_failure(self):
+        before = len(self.view().failed_today())
+        for status, decided in (("pending", False), ("sendable", True)):
+            with self.subTest(status):
+                self._undelivered(status, decided)
+                lost = self._lost()
+                self.assertEqual((lost.result, lost.status), (R_FAILED, "没有发出：超时"))
+                self.assertIn((self.now - 590, "没有发出：超时"), lost.steps)
+                self.assertEqual(len(self.view().failed_today()), before + 1)
+
+    def test_undelivered_reason_is_hidden_with_the_content(self):
+        self._undelivered("sendable", True, group="g-hr", reason=web_samples.SECRET)
+        lost = self._lost()
+        self.assertEqual(lost.result, R_FAILED)
+        self.assertNotIn(web_samples.SECRET, f"{lost.status}{lost.steps}")
+
+    def test_undelivered_draft_recovers(self):
+        self._undelivered("pending", False)
+        path = self.dir / "approvals.json"
+        requests = json.loads(path.read_text(encoding="utf-8"))
+        later = datetime.fromtimestamp(self.now - 300, timezone.utc).isoformat()
+        path.write_text(json.dumps([*requests, {**requests[0], "id": "r-lost", "target": "d-lost",
+                                                "created_at": later}]), encoding="utf-8")
+        self.assertEqual(self._lost().status, "等批准")  # 管理员重发了卡片
+        drafts = json.loads((self.dir / "drafts.json").read_text(encoding="utf-8"))
+        drafts[-1].update(status="sent", decided_at=later, sent_at=later)
+        (self.dir / "drafts.json").write_text(json.dumps(drafts), encoding="utf-8")
+        lost = self._lost()
+        self.assertEqual(lost.status, "已发出")
+        self.assertEqual([at for at, _ in lost.steps], sorted(at for at, _ in lost.steps))
 
     def test_activity_has_no_duplicates_and_resolves_people(self):
         found = self.view().activities(1)

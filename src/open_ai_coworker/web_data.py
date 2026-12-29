@@ -312,12 +312,13 @@ class View:
                             R_OTHER, "", steps=steps)
         if draft:
             self._add_draft(activity, draft)
+            if job["status"] == FAILED:
+                self._add_undelivered(activity, job, draft)
         elif item:
             self._add_object(activity, kind, item)
         else:
             activity.hidden = (HIDDEN_MAIL if kind == MAIL else HIDDEN_PRIVATE if private else HIDDEN_FILING if kind in (FILING, CHECK)
                                else HIDDEN_MEETING if kind == MEETING else self.hidden_group(group_id))
-            reason = job["reason"]
             if job["status"] in (QUEUED, RUNNING):
                 activity.result = R_RUNNING
                 activity.status = "排队中" if job["status"] == QUEUED else "正在处理"
@@ -325,12 +326,30 @@ class View:
                 activity.result, activity.status = R_DONE, "已处理"
             else:
                 activity.result = R_FAILED if job["status"] == FAILED else R_OTHER
-                # 失败原因里可能带着正文
-                activity.status = reason if reason == RECALLED_REASON or not activity.hidden else ""
-                activity.status = scrub(activity.status) or f"{activity.result}，管理员可用 model jobs 看原因"
+                activity.status = self._reason(activity, job)
             if job["finished_at"]:
                 activity.steps.append((job["finished_at"], activity.status))
         return activity
+
+    @staticmethod
+    def _reason(activity: Activity, job: dict) -> str:
+        """没有办成的原因。原因里可能带着正文，正文不能显示时原因也不显示。"""
+        reason = job["reason"] if job["reason"] == RECALLED_REASON or not activity.hidden else ""
+        return scrub(reason) or f"{activity.result}，管理员可用 model jobs 看原因"
+
+    def _add_undelivered(self, activity: Activity, job: dict, draft: dict) -> None:
+        """草稿写好了，但审批卡片或回复没有发出去。之后重发了卡片、有人处理过的，以草稿现在的状态为准。"""
+        failed_at = job["finished_at"] or job["asked_at"]
+        handled = draft["status"] not in (PENDING, SENDABLE) or timestamp(draft["decided_at"]) > failed_at or any(
+            r["kind"] == KIND_DRAFT and r["target"] == draft["id"] and r["status"] == REQUEST_PENDING
+            and timestamp(r["created_at"]) > failed_at for r in self.store.approvals.list())
+        now = activity.result, activity.status
+        activity.result = R_FAILED
+        activity.status = self._reason(activity, job)
+        activity.steps.append((failed_at, activity.status))
+        activity.steps.sort(key=lambda step: step[0])
+        if handled:
+            activity.result, activity.status = now
 
     def _from_draft(self, draft: dict, calls: list[Call]) -> Activity:
         kind = (PRIVATE_QUESTION if draft.get("private_to") else TODO if draft.get("todo")
