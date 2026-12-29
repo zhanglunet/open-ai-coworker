@@ -132,6 +132,7 @@
 - [`docs/AUTH-DESIGN.md`](../AUTH-DESIGN.md) — 操作人身份认证方案（第 1～4 步已实现）
 - [`docs/DEPLOYMENT-MODES.md`](../DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（第一期已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
+- [`docs/GUIDE.md`](../GUIDE.md) — 上手指南：它能做什么，怎么用，怎么教
 - [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未全面真机验收）
 - [`docs/PORTABILITY.md`](../PORTABILITY.md) — 导出、导入和交接：积累的内容能搬走
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
@@ -161,6 +162,7 @@
 - `tests/test_feishu_ws.py`：`LongConnectionAdapterTest`, `ServeWsTest`, `GiveUpTest`
 - `tests/test_files.py`：`ProfileTest`, `ParseTest`, `ReaderTest`, `DownloadTest`, `ModelImagesTest`, `EndToEndTest`, `CasesTest`
 - `tests/test_governance.py`：`SendGateTest`, `ConcurrencyTest`, `SharedInstanceTest`, `InboxTest`, `WebhookGateTest`, `MemoryIsolationTest`
+- `tests/test_guide.py`：`GuideTest`, `ExampleTest`
 - `tests/test_handover.py`：`LocalTest`, `CardTest`
 - `tests/test_hardening.py`：`PermissionTest`, `MalformedTest`, `WebhookTest`, `LeakGuardTest`
 - `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
