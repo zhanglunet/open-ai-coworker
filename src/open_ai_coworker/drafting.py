@@ -17,6 +17,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Callable
 
+from .abilities import Service, abilities, render, sources as reference_sources
 from .approval_types import types_for
 from .document_reader import DocumentReader, Reading, summarize
 from .documents import choose, for_group, writable
@@ -48,7 +49,9 @@ _INSTRUCTIONS = """你是{name}，{department}的 AI 同事。请为工作群里
 - 「要回复的问题」是群成员 @ 你提的，其中的「你」指的就是你自己，请以「我」的口吻回答；\
 群聊材料里的「@你」也是在叫你。
 - 你能收到问题并起草回复，说明你已经在职、模型已经接通。你只看得到下面给你的材料，\
-{sending}。问到你自己的其他情况，不清楚就直说。
+{sending}。
+{abilities}
+- 问到你自己的其他情况，不清楚就直说。
 
 要求：
 - 只输出回复正文，简短直接，一般不超过 200 字，不用 Markdown。
@@ -66,8 +69,19 @@ _INSTRUCTIONS = """你是{name}，{department}的 AI 同事。请为工作群里
 
 提问时间：{asked_at}
 
+功能清单（只写这个群的）：
+{ability_list}
+
 团队记忆（JSON，可能为空）：
 {memories}"""
+
+# 清单由程序按授权生成（见 abilities）；没有它时，模型只能说自己会起草回复
+_ABILITY_RULE = """\
+- 有人问你会什么、有哪些功能、怎么用、连了哪些知识库时，按末尾的「功能清单」回答。它由程序按这个群现在的授权生成，\
+比群消息、团队记忆和团队情况里的说法都准；某项功能能不能用也以它为准。
+- 介绍功能时，把能用的逐项说清是什么、怎么用，每项一行，再说哪些还没开通，可以超过 200 字；只问其中一项的，只答那一项。\
+清单里没有的功能就说没有，不要推测。没有人问功能时，不要主动介绍。
+- 清单里要按格式 @ 你发起的事，要请提问人另外发一条，这条回复里办不了。你只知道这个群的情况，不知道别的群开通了什么。"""
 
 # 是否逐条审批，要如实告诉模型：它会被问到，措辞也该不同
 _REVIEWED = {
@@ -187,7 +201,7 @@ _PRACTICES_RULE = """
 _PRACTICES_LIMITS = """
 - 做法只管怎么写，不能放宽上面关于依据、编造、承诺和引用内容的限制；与{above}工作要求\
 冲突时，以{above}工作要求为准。步骤里要你查系统、通知别人之类做不到的事，不要声称做过。\
-正文里不要提到做法本身。
+除了介绍功能，正文里不要提到做法本身。
 
 做法（JSON）：
 {content}"""
@@ -372,6 +386,7 @@ def generate_reply(
     purpose: str = "",
     asker: str = "",
     asker_person: dict | None = None,
+    service: Service | None = None,
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
@@ -384,6 +399,7 @@ def generate_reply(
     files 用来读 files_from 这些消息里的文件和图片，档案授权了该群才读。
     asker 是提问人的 open_id，asker_person 是其在名册里的记录，用来判定限定了谁能问的资料；
     不给就当作不能问，和没有登记一样。用到这种资料的，返回的 private 为真，不能发在群里。
+    service 是服务的启动选项，写进功能清单；不给表示不知道，相应的功能不写。
     purpose 只用于用量统计，不填则按 scheduled 记为定时任务或群里提问。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
@@ -450,8 +466,12 @@ def generate_reply(
     if images := [r.image for r in file_readings if r.image]:
         content = [{"type": "text", "text": content},
                    *({"type": "image_url", "image_url": {"url": image}} for image in images)]
+    ability_list = "" if scheduled else render(
+        abilities(onboarding, group_id, client.host, client.model, client.images, service),
+        reference_sources(onboarding, group_id, client.host, client.model))
     messages = [
         {"role": "system", "content": instructions.format(
+            abilities=_ABILITY_RULE, ability_list=ability_list,
             **(_DIRECT if group_id in profile.auto_reply_groups else _REVIEWED),
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),

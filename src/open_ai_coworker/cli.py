@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+from .abilities import Service
 from .approvals import (
     KIND_CHANGE,
     KIND_DEPARTMENT,
@@ -982,6 +983,8 @@ def _try_model(
           f"{f'、{len(reply.documents)} 份资料' if reply.documents else ''}"
           f"{f'、{reply.practice_count} 套做法' if reply.practice_count else ''}；"
           f"{'触发' if scheduled else '提问'}时间按 {format_time(asked_at)} 告诉模型）")
+    if not scheduled:
+        print("（试看时不知道服务的启动选项，功能清单里没有写「记住」、做法和定时任务）")
     return 0
 
 
@@ -1502,7 +1505,7 @@ def _auto_drafter(
     questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
     bot_id: Callable[[], str] = str, writing: Writing | None = None, tasking: Tasking | None = None,
     booking: Booking | None = None, applying: Applying | None = None,
-    prechecking: Prechecking | None = None,
+    prechecking: Prechecking | None = None, teach: bool = False,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -1528,6 +1531,7 @@ def _auto_drafter(
             documents=DocumentReader(lambda: adapter, store.audit),
             files=FileReader(lambda: adapter, store.audit), files_from=job.get("files_from"),
             asker=asker, asker_person=person,
+            service=Service(teach, store.schedules.list() if schedule else []),
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
@@ -1910,7 +1914,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id, writing, tasking, booking, applying, prechecking)
+                lambda: bot_id, writing, tasking, booking, applying, prechecking, args.teach)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
