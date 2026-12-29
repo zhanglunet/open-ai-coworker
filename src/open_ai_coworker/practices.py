@@ -61,6 +61,18 @@ def parse_practice(text: str) -> tuple[str, str, str] | None:
     return parts
 
 
+def check_practice(name: str, when: str, steps: str) -> None:
+    """名称和长度不合要求时抛 ValueError。"""
+    for label, text, limit in (("名称", name, MAX_NAME_CHARS), ("什么时候用", when, MAX_WHEN_CHARS),
+                               ("步骤", steps, MAX_STEPS_CHARS)):
+        if not text:
+            raise ValueError(f"「{label}」不能为空")
+        if len(text) > limit:
+            raise ValueError(f"「{label}」超过 {limit} 字")
+    if re.search(r"[「」\n]", name):  # 以后要靠「名称」点名
+        raise ValueError("名称不能换行，也不能含「」")
+
+
 class PracticeChanged(ValueError):
     """审批人看到的现行版本已经变了。"""
 
@@ -148,14 +160,7 @@ class PracticeStore:
         proposer 是提出人在名册里的姓名，不在名册里则留空，只记 open_id。
         """
         name, when, steps = (strip_mentions(part).strip() for part in (name, when, steps))
-        for label, text, limit in (("名称", name, MAX_NAME_CHARS), ("什么时候用", when, MAX_WHEN_CHARS),
-                                   ("步骤", steps, MAX_STEPS_CHARS)):
-            if not text:
-                raise ValueError(f"「{label}」不能为空")
-            if len(text) > limit:
-                raise ValueError(f"「{label}」超过 {limit} 字")
-        if re.search(r"[「」\n]", name):  # 以后要靠「名称」点名
-            raise ValueError("名称不能换行，也不能含「」")
+        check_practice(name, when, steps)
         if not message.message_id or not message.sender_id:
             raise ValueError("消息缺少 ID 或发送者")
         item = {
@@ -213,25 +218,62 @@ class PracticeStore:
                 current = self._current(items, item)
                 if replaces not in (None, current["id"] if current else ""):
                     raise PracticeChanged(f"做法「{item['name']}」的现行版本已有变化")
-                if current is not None:
-                    current["status"] = SUPERSEDED
-                item["version"] = 1 + max((
-                    old["version"] or 0 for old in items
-                    if (old["name"], old["group_id"]) == (item["name"], item["group_id"])
-                ), default=0)
-            item.update(status=ACTIVE if approved else REJECTED,
-                        decided_by=actor, decided_at=utc_now_iso())
+            item.update(status=REJECTED, decided_by=actor, decided_at=utc_now_iso())
             if approved:
-                for group in profile.group_allowlist:
-                    usable = self._usable(items, group, profile)
-                    if len(usable) > MAX_PER_GROUP and item in usable:
-                        raise ValueError(
-                            f"群 {group} 能用的做法已满 {MAX_PER_GROUP} 套，请先停用一套")
+                self._activate(items, item, profile)
             write_json(self.path, items)
         self.audit.append(
             actor, "practice.approve" if approved else "practice.reject", practice_id,
             f"group={item['group_id']} name={item['name']}"
             + (f" version={item['version']}" if approved else ""), **identity)
+        return item
+
+    @classmethod
+    def _activate(cls, items: list[dict], item: dict, profile: CoworkerProfile) -> None:
+        """让 items 里的这一版生效，替换同一来源群的同名旧版；放不下时抛 ValueError。"""
+        if (current := cls._current(items, item)) is not None:
+            current["status"] = SUPERSEDED
+        item["version"] = 1 + max((
+            old["version"] or 0 for old in items
+            if (old["name"], old["group_id"]) == (item["name"], item["group_id"])
+        ), default=0)
+        item["status"] = ACTIVE
+        for group in profile.group_allowlist:
+            usable = cls._usable(items, group, profile)
+            if len(usable) > MAX_PER_GROUP and item in usable:
+                raise ValueError(f"群 {group} 能用的做法已满 {MAX_PER_GROUP} 套，请先停用一套")
+
+    @classmethod
+    def _with_imported(
+        cls, items: list[dict], content: dict, profile: CoworkerProfile, key: str = "", actor: str = "",
+    ) -> tuple[list[dict], dict]:
+        items = [dict(old) for old in items]
+        now = utc_now_iso()
+        item = {
+            "id": uuid.uuid4().hex[:12], **{k: content[k] for k in ("name", "when", "steps", "group_id")},
+            "message_id": key, "proposer_open_id": "", "proposer": "导入", "created_at": now,
+            "status": PENDING, "version": None, "decided_by": actor, "decided_at": now,
+        }
+        cls._check_group(items, item, profile)
+        items.append(item)
+        cls._activate(items, item, profile)
+        return items, item
+
+    @classmethod
+    def preview(cls, items: list[dict], content: dict, profile: CoworkerProfile) -> list[dict]:
+        """假设导入这一套之后的全部做法，不写入；不能导入时抛 ValueError。"""
+        items, item = cls._with_imported(items, content, profile)
+        item["imported"] = True
+        return items
+
+    def adopt(self, key: str, content: dict, actor: str, profile: CoworkerProfile) -> dict:
+        """写入一套已经批准的导入内容。同一个 key 只写一次；审计由 importing 记。"""
+        with file_lock(self.path):
+            items = self.list()
+            if old := next((i for i in items if i["message_id"] == key), None):
+                return old
+            items, item = self._with_imported(items, content, profile, key, actor)
+            write_json(self.path, items)
         return item
 
     def remove(self, name: str, actor: str, group_id: str | None = None) -> dict:

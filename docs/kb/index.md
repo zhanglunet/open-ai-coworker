@@ -26,6 +26,7 @@
 | IM 抽象与微信研究 | 飞书已实现；微信为研究结论（不接入） | [im-wechat.md](im-wechat.md) |
 | 与任务网/AgentNet 结合 | 领单客户端+模拟服务端已实现，未联调 | [tasknet-agentnet.md](tasknet-agentnet.md) |
 | 技能层（引用 Superpowers / livepowers） | 引用已落地；装配工具二期 | [skills.md](skills.md) |
+| 导出、导入积累的内容 | 已实现，未在真实飞书验收 | [portability.md](portability.md) |
 | 审计与 CLI | 已实现 | [audit-cli.md](audit-cli.md) |
 | 只读后台 | 第一批五页已实现，未经真实租户和反向代理验收 | [web-console.md](web-console.md) |
 | 脱敏、知识库与开发日志 | 已实现 | [public-safe-kb.md](public-safe-kb.md) |

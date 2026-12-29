@@ -6,7 +6,7 @@
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → drafts、requirements、practices、changes、todos、meetings、filings、prechecks 或 proposals → memory
+加锁顺序：approvals → coworker → imports → drafts、requirements、practices、changes、todos、meetings、filings、prechecks 或 proposals → memory
 （见 coworker 模块）；开通通知为 coworker → notices。
 """
 from __future__ import annotations
@@ -30,6 +30,9 @@ from .filings import FIXED_KEYS as FILING_KEYS
 from .filings import PENDING as FILING_PENDING
 from .filings import FilingStore
 from .im import has_mentions, mentions_everyone
+from .importing import APPLYING as IMPORT_APPLYING
+from .importing import PENDING as IMPORT_PENDING
+from .importing import ImportChanged, Imports, item_text
 from .meetings import CREATE as MEETING_CREATE
 from .meetings import FIXED_KEYS as MEETING_KEYS
 from .meetings import MOVE as MEETING_MOVE
@@ -83,6 +86,7 @@ KIND_CHANGE = "change"
 KIND_TODO = "todo"
 KIND_MEETING = "meeting"
 KIND_FILING = "filing"  # 代拟的飞书审批单，申请人本人确认
+KIND_IMPORT = "import"
 KIND_PRECHECK = "precheck"  # 把预审结果登记到表格，收到意见的审批人点
 _MEMORY_KIND_NAMES = {"rule": "规则", "skill": "方法", "fact": "事实"}
 _PRACTICE_STALE = "这套做法已有变化，这张卡片已作废，请让管理员重发"
@@ -279,6 +283,27 @@ def _requirements_lines(
         lines.append(f"起草时会发给模型服务 {profile.model_host}")
     if profile.external_groups:
         lines.append("有外部人员的群不使用工作要求")
+    return lines
+
+
+def _import_digest(batch: dict) -> str:
+    return _digest([batch["id"], batch["source"], batch["rows"]])
+
+
+def _import_lines(batch: dict, profile: CoworkerProfile) -> list[str]:
+    groups = {row["item"]["group_id"] for row in batch["rows"]}
+    lines = [
+        f"注意：以下内容来自文件「{batch['source']}」（{batch['part']}），由 {batch['created_by']} 提交，"
+        "不是这里的群成员教的。请逐条看完，有一条不合适就拒绝",
+        *(f"{number}. {item_text(row)}" for number, row in enumerate(batch["rows"], 1)),
+        "批准后：团队记忆只在写明的来源群使用，没有来源群的各内部群都能用、私聊提问也能问到；"
+        "做法各非敏感的内部群都能用；定时任务要由管理员恢复后才运行",
+    ]
+    for group in sorted(groups - {""}):
+        if peers := profile.memory_peers(group):
+            lines.append(f"群 {group} 的记忆，与它互通的群 {'、'.join(peers)} 也会使用")
+    if profile.model_groups:
+        lines.append(f"起草时可能发给模型服务 {profile.model_host}，请确认内容可以外发")
     return lines
 
 
@@ -519,6 +544,7 @@ class Approvals:
         filings: FilingStore,
         prechecks: PrecheckStore,
         notices: NoticeStore,
+        imports: Imports,
         clock: Callable[[], float] = time.time,
     ):
         self.path = Path(path)
@@ -535,6 +561,7 @@ class Approvals:
         self.filings = filings
         self.prechecks = prechecks
         self.notices = notices
+        self.imports = imports
         self._clock = clock
 
     def _load(self) -> list[dict]:
@@ -564,6 +591,7 @@ class Approvals:
             KIND_DEPARTMENT: [profile.department_approver],
             KIND_MEMORY: [profile.supervisor],
             KIND_REQUIREMENTS: [profile.supervisor],
+            KIND_IMPORT: [profile.supervisor],
             KIND_PRACTICE: [profile.supervisor],
             KIND_CHANGE: [profile.supervisor],
             KIND_TODO: [profile.supervisor],
@@ -635,6 +663,19 @@ class Approvals:
             self._approvers(KIND_PRACTICE, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=item["proposer_open_id"])
+
+    def create_import(self, batch_id: str, actor: str) -> Ticket:
+        """为一批要导入的内容创建请求，只由直属上级审批。可用来重发。"""
+        batch = self.imports.get(batch_id)
+        if batch["status"] not in (IMPORT_PENDING, IMPORT_APPLYING):
+            raise ValueError(f"这一批导入已是 {batch['status']}，无需审批")
+        onboarding = self.coworker.load()
+        if not onboarding.is_active:
+            raise ValueError(f"同事当前状态 {onboarding.status}，入职审批通过后才能导入")
+        self.imports.check(batch, onboarding.profile)
+        return self._create(
+            KIND_IMPORT, batch_id, _import_digest(batch), _import_lines(batch, onboarding.profile),
+            self._approvers(KIND_IMPORT, onboarding, None), actor)
 
     def create_change(self, change_id: str, actor: str) -> Ticket:
         """为写资料的提议创建请求，只由直属上级审批。可用来重发。"""
@@ -845,7 +886,7 @@ class Approvals:
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
                 KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
                 KIND_MEETING: self._apply_meeting, KIND_FILING: self._apply_filing,
-                KIND_PRECHECK: self._apply_precheck,
+                KIND_PRECHECK: self._apply_precheck, KIND_IMPORT: self._apply_import,
             }.get(request["kind"], self._apply_onboarding)
             try:
                 with self.coworker.locked():
@@ -936,6 +977,22 @@ class Approvals:
         except PracticeChanged as exc:  # 核对之后、写入之前被停用
             raise _Stale(_PRACTICE_STALE) from exc
         return _practice_lines(item, current, onboarding.profile)
+
+    def _apply_import(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        batch = self.imports.get(request["target"])
+        if batch["status"] not in (IMPORT_PENDING, IMPORT_APPLYING) or _import_digest(batch) != request["digest"]:
+            raise _Stale("这一批导入已处理过或有变化，这张卡片已作废")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE and not onboarding.is_active:
+            raise ValueError(f"同事当前状态 {onboarding.status}，入职审批通过后才能导入")
+        try:
+            self.imports.decide(batch["id"], decision == APPROVE, person["name"], onboarding.profile, **identity)
+        except ImportChanged as exc:
+            raise _Stale(str(exc)) from exc
+        return _import_lines(batch, onboarding.profile)
 
     def _apply_change(
         self, request: dict, decision: str, person: dict, identity: dict

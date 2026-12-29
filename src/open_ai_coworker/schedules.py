@@ -119,9 +119,12 @@ class ScheduleStore:
 
     def add(
         self, name: str, group_id: str, at: str, days: str, prompt: str, actor: str,
-        patrol: bool = False,
+        patrol: bool = False, enabled: bool = True, key: str = "", **fields,
     ) -> dict:
-        """新建任务。从现在起算，今天已过的时刻不补跑。patrol 为真是巡检，没有任务要求。"""
+        """新建任务。从现在起算，今天已过的时刻不补跑。patrol 为真是巡检，没有任务要求。
+
+        key 给定时，同一个 key 只建一次（导入时用）。fields 原样写入审计。
+        """
         name, prompt = " ".join(name.split()), prompt.strip()
         if patrol and prompt:
             raise ValueError("巡检不接受任务要求")
@@ -139,14 +142,20 @@ class ScheduleStore:
             "days": parse_days(days),
             "prompt": prompt,
             "patrol": patrol,
-            "enabled": True,
+            "enabled": enabled,
             "created_by": actor,
             "created_at": utc_now_iso(),
             "handled_until": self._clock(),  # 此刻及以前的触发时刻都已处理
         }
+        if key:
+            task["import_key"] = key
         with file_lock(self.path):
-            write_json(self.path, [*self._load(), task])
-        self._record(actor, "schedule.add", task, describe(task) + (" 巡检" if patrol else ""))
+            tasks = self._load()
+            if key and (old := next((t for t in tasks if t.get("import_key") == key), None)):
+                return old
+            write_json(self.path, [*tasks, task])
+        self._record(actor, "schedule.add", task, describe(task) + (" 巡检" if patrol else "")
+                     + ("" if enabled else " 已暂停"), **fields)
         return task
 
     def set_enabled(self, task_id: str, enabled: bool, actor: str) -> dict:

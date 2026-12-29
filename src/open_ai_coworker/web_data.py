@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 
-from . import changes, filings, meetings, onboarding, todos
+from . import changes, filings, importing, meetings, onboarding, todos
 from .approval_types import by_code
 from .approvals import (
     KIND_CHANGE,
     KIND_DEPARTMENT,
     KIND_DRAFT,
     KIND_FILING,
+    KIND_IMPORT,
     KIND_MEETING,
     KIND_MEMORY,
     KIND_PRACTICE,
@@ -239,6 +240,10 @@ class View:
                         item["created_at"], note=hidden)
         if version := self.store.requirements.pending():
             add(KIND_REQUIREMENTS, version["id"], "新的工作要求", version["created_by"], version["created_at"])
+        for batch in self.store.imports.list():
+            if batch["status"] in (importing.PENDING, importing.APPLYING):
+                add(KIND_IMPORT, batch["id"], f"导入 {len(batch['rows'])} 条内容", batch["created_by"],
+                    batch["created_at"])
         for item in self.store.changes.list(changes.PENDING):
             add(KIND_CHANGE, item["id"], f"写资料：「{item['document']}」",
                 f"{self.group(item['group_id'])} · {self.requester(item)}", item["created_at"])

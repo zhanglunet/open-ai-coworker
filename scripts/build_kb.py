@@ -242,6 +242,20 @@ REQUIREMENTS: list[dict] = [
         "manual": "需求出处：docs/SKILLS.md。本仓管身份治理，技能包引用 Superpowers（编码方法）与 livepowers（业务工作流），只链接不 vendor。装什么技能才声明什么 scope；记忆 skill 条目是沉淀入口。",
     },
     {
+        "id": "portability",
+        "title": "导出、导入积累的内容",
+        "status": "已实现，未在真实飞书验收",
+        "docs": ["docs/PORTABILITY.md", "docs/import-template.md"],
+        "files": [
+            "src/open_ai_coworker/bundle.py",
+            "src/open_ai_coworker/exporting.py",
+            "src/open_ai_coworker/importing.py",
+            "src/open_ai_coworker/approvals.py",
+        ],
+        "tests": ["tests/test_portability.py"],
+        "manual": "需求出处：issue 91 与 docs/PORTABILITY.md。bundle 管 Markdown 格式的读写，exporting 决定带什么：只带现行有效的工作要求、记忆、做法、定时任务；敏感群、外部群、不在白名单的群和像密钥的内容一律不带，没有开关，提到人的默认不带，没带的逐条报原因。importing 先比对（plan，不写入），再存成待批准的批次，直属上级批准后写入；批准时重新比对，变了就作废；状态 applying 表示写到一半，再批准一次接着写，各存储按 key 去重。导入不带授权，定时任务导入后是暂停的。改格式要保证往返一致，旧格式的文件仍能读，不能读就升格式号。新增一类内容时，先想好隔离规则和人名检查。",
+    },
+    {
         "id": "audit-cli",
         "title": "审计与 CLI",
         "status": "已实现",

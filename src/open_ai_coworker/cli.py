@@ -6,7 +6,7 @@ inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 learned.json（自动整理的团队情况）、
-jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、filings.json（代拟的审批单，办完即清空内容）、prechecks.json（审批预审的结论，不含审批内容）、tasknet.json（领单幂等与处理状态），
+jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、filings.json（代拟的审批单，办完即清空内容）、prechecks.json（审批预审的结论，不含审批内容）、tasknet.json（领单幂等与处理状态）、imports.json（待批准和已处理的导入），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ from .approvals import (
     KIND_DEPARTMENT,
     KIND_DRAFT,
     KIND_FILING,
+    KIND_IMPORT,
     KIND_MEETING,
     KIND_PRECHECK,
     KIND_MEMORY,
@@ -46,6 +47,8 @@ from .autodraft import (
     parallel_from_env, question_for,
 )
 from .booking import Booking
+from .bundle import MAX_FILE_BYTES, clean, parse, render
+from .bundle import NAMES as BUNDLE_NAMES
 from .changes import PENDING as CHANGE_PENDING
 from .changes import ChangeStore, is_explicit, parse_request
 from .coworker import CoworkerStore, pin_approvers
@@ -76,6 +79,12 @@ from .filings import STATUS_NAMES as FILING_STATUS_NAMES
 from .filings import FilingStore
 from .filings import parse_request as parse_filing_request
 from .im import strip_mentions
+from .importing import APPLYING as IMPORT_APPLYING
+from .importing import PENDING as IMPORT_PENDING
+from .importing import STATUS_NAMES as IMPORT_STATUS_NAMES
+from .importing import Imports, item_text
+from .exporting import collect, left_out
+from .exporting import summary as bundle_summary
 from .exemption_rules import KINDS as EXEMPT_KINDS
 from .exemption_rules import NAMES as EXEMPT_NAMES
 from .exemption_rules import kinds_text, parse_kinds
@@ -123,7 +132,7 @@ from .proposals import MemoryProposals, name_mentions, parse_remember
 from .requirements import CLEAR, SHOW, RequirementStore, parse_command
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .schedules import ScheduleStore, describe, next_time
-from .storage import tighten
+from .storage import private_opener, tighten
 from .tasking import Tasking, todo_line
 from .tasknet import (
     DeploymentConfig,
@@ -151,7 +160,7 @@ STATE_FILES = (
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
     "filings.json", "prechecks.json", "web_codes.json", "chat_names.json", "exemptions.json",
-    "notices.json",
+    "notices.json", "imports.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -167,6 +176,7 @@ CARD_TEXT = {
     KIND_TODO: ("待审批：AI 同事要建飞书任务", "批准并建任务"),
     KIND_MEETING: ("待审批：AI 同事要约会议或改动会议", "批准并执行"),
     KIND_FILING: ("请你本人确认：AI 同事代拟的审批单", "确认提交"),
+    KIND_IMPORT: ("待审批：导入别处积累的内容", "全部批准并使用"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
 }
 
@@ -287,10 +297,12 @@ class Store:
         self.exemptions = ExemptionStore(self.dir / "exemptions.json", self.audit)
         self.exempt_notes: dict[str, str] = {}  # 提议或草稿 ID -> 为什么没能免审，发卡片时写上
         self.notices = NoticeStore(self.dir / "notices.json", self.audit)
+        self.imports = Imports(self.dir / "imports.json", self.audit, self.memory, self.practices,
+                               self.requirements, self.schedules)
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
-            self.meetings, self.filings, self.prechecks, self.notices,
+            self.meetings, self.filings, self.prechecks, self.notices, self.imports,
         )
 
     def load_onboarding(self) -> Onboarding:
@@ -540,7 +552,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
     print("已重新提交入职审批；两道都通过前，不接收群消息，不起草也不发送，"
           "期间的群消息和定时任务之后不会补上")
     if onboarding.auth_mode == AUTH_FEISHU:
-        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议、任务、会议、审批单和工作要求发给现在的审批人")
+        print("通过后运行 handover --resend，把还没处理的草稿、记忆、做法、写入提议、任务、会议、审批单、工作要求和导入发给现在的审批人")
         return _request_onboarding(store, args.actor)
     print("接下来运行 onboard approve-supervisor 和 onboard approve-department；"
           "通过后用 draft list --status pending 查看待审批的草稿，"
@@ -575,6 +587,8 @@ def _resend_pending(store: Store, actor: str) -> int:
               for f in store.filings.list(FILING_PENDING)]
     if store.requirements.pending():
         items.append(("工作要求", store.approvals.create_requirements, ()))
+    items += [(f"导入 [{b['id']}]", store.approvals.create_import, (b["id"],))
+              for b in store.imports.list() if b["status"] in (IMPORT_PENDING, IMPORT_APPLYING)]
     failed = 0
     if items:
         try:
@@ -862,6 +876,152 @@ def cmd_requirements(store: Store, args: argparse.Namespace) -> int:
         return _submit_requirements(store, args.by)
     print("工作要求已更新，从下一次起草开始使用；有外部人员的群不使用" if content
           else "工作要求已清空")
+    return 0
+
+
+def cmd_export(store: Store, args: argparse.Namespace) -> int:
+    """把积累的内容导出成一份 Markdown，见 docs/PORTABILITY.md。"""
+    kinds = {name: kind for kind, name in BUNDLE_NAMES.items()}
+    out = Path(args.out)
+    try:
+        if unknown := [name for name in _split(args.only) if name not in kinds]:
+            raise ValueError(f"--only 不认识 {'、'.join(unknown)}；可以写：{'、'.join(kinds)}")
+        profile = store.load_onboarding().profile
+        result = collect(store, profile, [kinds[name] for name in _split(args.only)], _split(args.groups),
+                         args.include_people)
+        if result.items:
+            # 先留痕再写文件；只新建，不覆盖已有的文件
+            if out.exists():
+                raise ValueError(f"{out} 已存在，请换个文件名")
+            store.audit.append(args.by, "content.export", profile.name,
+                               f"{bundle_summary(result.items)} withheld={len(result.withheld)} "
+                               f"include_people={args.include_people} "
+                               f"groups={','.join(result.groups.values()) or '-'}")
+            with open(out, "x", encoding="utf-8", opener=private_opener) as fh:
+                fh.write(render(result.items))
+    except (ValueError, OSError) as exc:
+        print(f"导出失败：{exc}", file=sys.stderr)
+        return 1
+    if result.items:
+        print(f"已导出到 {out}：{bundle_summary(result.items)}")
+        for label, group in result.groups.items():
+            print(f"  文件里的「{label}」是 {group}（只在这里显示，文件里没有群号）")
+    else:
+        print("范围内没有能导出的内容，没有生成文件")
+    if result.withheld:
+        print(f"\n没有带的 {len(result.withheld)} 条，内容可用 memory list、practice show、schedule list、requirements show 查看：")
+        for label, reason in result.withheld:
+            print(f"  {label}：{reason}")
+    if others := left_out(store, profile):
+        print("\n这些不属于导出的范围：")
+        for line in others:
+            print(f"  {line}")
+    print("\n群消息、私聊、草稿、旧版本、审计、人员名册、凭据和各种授权从不导出。")
+    if result.items:
+        print("程序只认得档案和名册等处出现过的人名，也认不出所有机密。把文件交给别人之前，请先自己看一遍。")
+    return 0 if result.items else 1
+
+
+def _read_import(path: str) -> tuple[list[dict], int]:
+    with open(path, "rb") as fh:
+        raw = fh.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError(f"文件超过 {MAX_FILE_BYTES // 1024} KB")
+    try:
+        text, hidden = clean(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise ValueError("文件不是 UTF-8 编码") from exc
+    return parse(text), hidden
+
+
+def _import_map(values: list[str] | None) -> dict[str, str]:
+    groups = {}
+    for value in values or []:
+        label, _, group = (part.strip() for part in value.partition("="))
+        if not label or not group:
+            raise ValueError(f"--map 要写成 群1=群ID：{value}")
+        if groups.setdefault(label, group) != group:
+            raise ValueError(f"「{label}」指定了两个群")
+    return groups
+
+
+def _submit_imports(store: Store, batches: list[dict], actor: str) -> int:
+    """飞书认证模式把每一批的卡片发给直属上级；local 模式由上级在命令行批准。"""
+    if store.load_onboarding().auth_mode != AUTH_FEISHU:
+        for batch in batches:
+            print(f"[{batch['id']}] 第 {batch['part']} 批，{len(batch['rows'])} 条，等直属上级批准："
+                  f"import approve {batch['id']} --by 上级姓名")
+        return 0
+    failed = 0
+    for batch in batches:
+        try:
+            names = _deliver(store, FeishuAdapter.from_env(), store.approvals.create_import(batch["id"], actor))
+            print(f"[{batch['id']}] 第 {batch['part']} 批，{len(batch['rows'])} 条，审批卡片已私聊发给 {names}，24 小时内有效")
+        except (FeishuError, OSError, ValueError) as exc:
+            failed += 1
+            print(f"[{batch['id']}] 审批卡片未发出，排除问题后运行 import request-approval {batch['id']}：{exc}",
+                  file=sys.stderr)
+    return 1 if failed else 0
+
+
+def cmd_import(store: Store, args: argparse.Namespace) -> int:
+    """导入内容包，见 docs/PORTABILITY.md。批准前不写入。"""
+    action = args.import_action
+    try:
+        if action in ("preview", "submit"):
+            items, hidden = _read_import(args.file)
+            onboarding = store.load_onboarding()
+            rows = store.imports.plan(items, onboarding.profile, _import_map(args.map), args.replace)
+            if hidden:
+                print(f"注意：文件里有 {hidden} 个看不见的字符，已去掉")
+            for number, row in enumerate(rows, 1):
+                print(f"{number}. 【{IMPORT_STATUS_NAMES[row['status']]}】{item_text(row)}\n")
+            counts = Counter(row["status"] for row in rows)
+            print("合计：" + "；".join(f"{name} {counts[status]} 条" for status, name in IMPORT_STATUS_NAMES.items()
+                                   if counts[status]))
+            if action == "preview":
+                print("只是列出来看，什么都没有写入。确认后用 import submit 送直属上级批准")
+                return 0
+            if not onboarding.is_active:
+                raise ValueError(f"同事当前状态 {onboarding.status}，入职审批通过后才能导入")
+            return _submit_imports(store, store.imports.submit(rows, Path(args.file).name, args.by), args.by)
+        if action == "list":
+            batches = store.imports.list()
+            for batch in batches:
+                print(f"[{batch['id']}] {batch['status']} {batch['created_at']} 「{batch['source']}」第 {batch['part']} 批 "
+                      f"{bundle_summary([row['item'] for row in batch['rows']])} 裁决 {batch['decided_by'] or '-'}")
+            if not batches:
+                print("（没有导入过）")
+            return 0
+        batch = store.imports.get(args.batch_id)
+        if action == "show":
+            for number, row in enumerate(batch["rows"], 1):
+                print(f"{number}. 【{IMPORT_STATUS_NAMES[row['status']]}】{item_text(row)}\n")
+            return 0
+        if action == "request-approval":
+            return _submit_imports(store, [batch], args.by)
+        if action == "cancel":
+            store.imports.cancel(batch["id"], args.by)
+            print(f"[{batch['id']}] 已取消，没有写入")
+            return 0
+        with store.coworker.locked():  # 防止期间切换认证模式或换上级
+            onboarding = store.load_onboarding()
+            if onboarding.auth_mode == AUTH_FEISHU:
+                raise ValueError("飞书认证模式只接受直属上级点卡片批准")
+            if args.by.strip() != onboarding.profile.supervisor:
+                raise ValueError(f"只能由直属上级 {onboarding.profile.supervisor} 批准或拒绝")
+            if action == "approve" and not onboarding.is_active:
+                raise ValueError(f"同事当前状态 {onboarding.status}，入职审批通过后才能导入")
+            store.imports.decide(batch["id"], action == "approve", args.by.strip(), onboarding.profile)
+    except (ValueError, KeyError, OSError) as exc:
+        print(f"导入失败：{exc.args[0] if isinstance(exc, KeyError) else exc}", file=sys.stderr)
+        return 1
+    if action == "reject":
+        print(f"[{batch['id']}] 已拒绝，没有写入")
+        return 0
+    print(f"[{batch['id']}] 已写入 {len(batch['rows'])} 条，从下一次起草开始使用")
+    if any(row["item"]["type"] == "schedule" for row in batch["rows"]):
+        print("导入的定时任务是暂停的，用 schedule list 查看，schedule resume 恢复")
     return 0
 
 
@@ -2281,6 +2441,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if kind == KIND_PRECHECK:
             prechecking.save(outcome.request["target"])
             return
+        if kind == KIND_IMPORT:
+            print(f"[import] 导入 [{outcome.request['target']}] {'已写入' if outcome.approved else '未获批准'}")
+            return
         if kind == KIND_REQUIREMENTS:
             print(f"[requirements] 新的工作要求{'已生效' if outcome.approved else '未获批准'}")
             return
@@ -2340,6 +2503,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 (KIND_MEETING, False): "不会办。",
                 (KIND_FILING, True): "正在提交，结果会私聊告诉你。",
                 (KIND_FILING, False): "没有提交，内容也不再保留。",
+                (KIND_IMPORT, True): "已写入，从下一次起草开始使用。",
+                (KIND_IMPORT, False): "都不会导入。",
                 (KIND_REQUIREMENTS, True): "已生效，从下一次起草开始使用。",
                 (KIND_REQUIREMENTS, False): "没有修改，仍按原来的工作要求。",
                 (KIND_SUPERVISOR, True): "接下来由部门审批人审批。",
@@ -2765,6 +2930,40 @@ def build_parser() -> argparse.ArgumentParser:
         "request-approval", help="把待确认的版本以卡片私聊发给直属上级（重复运行即重发）")
     p_req_request.add_argument("--by", default="coworker", help="发起人（记审计）")
     p_req.set_defaults(func=cmd_requirements)
+
+    p_export = sub.add_parser(
+        "export", help="把工作要求、团队记忆、做法和定时任务导出成一份 Markdown（见 docs/PORTABILITY.md）")
+    p_export.add_argument("--out", required=True, help="写到哪个文件，不能已经存在")
+    p_export.add_argument("--only", default="", help="只要哪几类，如 团队记忆,做法；不填就是全部")
+    p_export.add_argument("--groups", default="",
+                          help="只要哪几个群的，填群 ID，「通用」指工作要求和没有来源群的记忆；不填就是全部。"
+                               "敏感群和有外部人员的群不能导出")
+    p_export.add_argument("--include-people", action="store_true", help="提到了人或联系方式的也带上，默认不带")
+    p_export.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_export.set_defaults(func=cmd_export)
+
+    p_import = sub.add_parser("import", help="导入内容包，直属上级批准后才写入（见 docs/PORTABILITY.md）")
+    import_sub = p_import.add_subparsers(dest="import_action", required=True)
+    for verb, text in (("preview", "和现有内容比对，列出清单，不写入"), ("submit", "列出清单并送直属上级批准")):
+        p = import_sub.add_parser(verb, help=text)
+        p.add_argument("file", help="内容包，空白模板见 docs/import-template.md")
+        p.add_argument("--map", action="append", metavar="群1=群ID", help="文件里的代号对应哪个群；可写多次")
+        p.add_argument("--replace", action="store_true", help="同名但不一样的做法、已有的工作要求也替换；默认跳过")
+        if verb == "submit":
+            p.add_argument("--by", default="admin", help="操作人（记审计）")
+    import_sub.add_parser("list", help="提交过的导入和状态")
+    import_sub.add_parser("show", help="看一批的全文").add_argument("batch_id")
+    for verb, text in (
+        ("request-approval", "重发审批卡片"), ("approve", "批准（local 模式）"), ("reject", "拒绝（local 模式）"),
+        ("cancel", "取消还没批准的一批"),
+    ):
+        p = import_sub.add_parser(verb, help=text)
+        p.add_argument("batch_id")
+        if verb in ("approve", "reject"):
+            p.add_argument("--by", required=True, help="直属上级姓名")
+        else:
+            p.add_argument("--by", default="admin", help="操作人（记审计）")
+    p_import.set_defaults(func=cmd_import)
 
     p_draft = sub.add_parser("draft", help="回复草稿队列（人工确认后才 sendable）")
     draft_sub = p_draft.add_subparsers(dest="draft_action", required=True)
