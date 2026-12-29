@@ -65,7 +65,7 @@ class FormatTest(unittest.TestCase):
             {"type": "requirements", "group": "", "content": TRICKY},
             {"type": "memory", "group": "", "kind": "rule", "content": TRICKY},
             {"type": "memory", "group": "群1", "kind": "fact", "content": "b"},
-            {"type": "practice", "group": "群1", "name": "客诉（急）", "when": "w\nw2", "steps": TRICKY},
+            {"type": "practice", "group": "群1", "name": "客诉（急）", "when": "w\n步骤：先核对\n\\步骤: x", "steps": TRICKY},
             {"type": "schedule", "group": "群2", "name": "晨报", "time": "09:00", "days": [1, 3],
              "patrol": False, "prompt": TRICKY},
             {"type": "schedule", "group": "群2", "name": "巡检", "time": "09:00", "days": list(range(1, 8)),
@@ -323,6 +323,16 @@ class ApproveTest(PortCase):
             self.assertIn("import cancel", self.click(ticket).message)
             self.assertEqual((len(self.contents()), self.store.requirements.text()), (count + 1, before))
             self.assertIn("1 条保留", self.run_cli("import", "cancel", batch["id"]))
+
+    def test_resume_requirements_left_pending(self):
+        batch = self.submit("## 工作要求\n新要求")
+        ticket = self.store.approvals.create_import(batch["id"], "admin")
+        with mock.patch.object(self.store.requirements, "decide", side_effect=ValueError("磁盘满")):
+            self.assertFalse(self.click(ticket).decided)
+        self.assertIsNotNone(self.store.requirements.pending())
+        self.assertTrue(self.click(ticket).approved)
+        self.assertEqual(self.store.requirements.text(), "新要求")
+        self.assertEqual(len(self.store.requirements.list()), 1)
 
     def test_new_warning_voids_card(self):
         batch = self.submit("## 团队记忆\n### 规则\n- 周报周四交")

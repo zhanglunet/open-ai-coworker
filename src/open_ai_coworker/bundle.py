@@ -34,6 +34,7 @@ _FIELDS = {
     SCHEDULE: ("发到", "时间", "星期", "内容", "要求"),
 }
 _BLOCKS = ("什么时候用", "步骤", "要求")  # 可以写多行的
+_MARK = r"\\*(?:#|步骤\s*[：:])"  # 做法的「什么时候用」里可能有像「步骤：」的行
 PATROL = "群内巡检"
 PROMPT = "按要求起草"
 
@@ -50,12 +51,12 @@ def clean(text: str) -> tuple[str, int]:
 
 
 def _escape(text: str) -> str:
-    """正文里以 # 开头的行加反斜杠，免得被当成标题。"""
-    return re.sub(r"^(?=\\*#)", r"\\", text, flags=re.MULTILINE)
+    """正文里像标题、像「步骤：」的行，前面加反斜杠，免得被当成格式。"""
+    return re.sub(rf"^(?={_MARK})", r"\\", text, flags=re.MULTILINE)
 
 
 def _unescape(text: str) -> str:
-    return re.sub(r"^\\(?=\\*#)", "", text, flags=re.MULTILINE)
+    return re.sub(rf"^\\(?={_MARK})", "", text, flags=re.MULTILINE)
 
 
 def days_text(days: list[int]) -> str:

@@ -118,7 +118,10 @@ class Imports:
         return {**resolved, "group_id": groups.get(label, "") if label else "",
                 "label": label if label not in groups else ""}
 
-    def _compare(self, items: list[dict], profile: CoworkerProfile, replace: bool) -> list[dict]:
+    def _compare(
+        self, items: list[dict], profile: CoworkerProfile, replace: bool, resuming: str = "",
+    ) -> list[dict]:
+        """resuming 是接着写的那一项的 key：它自己留下的待确认工作要求不算别人的。"""
         practices = self.practices.list()
         # 撤回过的也看：不拦，但要让审批人知道
         memories = [entry for entry in self.memory.list(include_superseded=True)
@@ -137,7 +140,7 @@ class Imports:
                 elif item["type"] == SCHEDULE:
                     self._compare_schedule(row, schedules)
                 else:
-                    self._compare_requirements(row, replace)
+                    self._compare_requirements(row, replace, resuming)
             except ValueError as exc:
                 row.update(status=BLOCKED, note=str(exc))
         return rows
@@ -232,8 +235,9 @@ class Imports:
                 return
         schedules.append(item)
 
-    def _compare_requirements(self, row: dict, replace: bool) -> None:
-        if self.requirements.pending():
+    def _compare_requirements(self, row: dict, replace: bool, resuming: str = "") -> None:
+        pending = self.requirements.pending()
+        if pending and not (resuming and pending["message_id"] == resuming):
             raise ValueError("有一版工作要求在等直属上级确认，请先处理")
         current = self.requirements.current()
         if current is None or not current["content"]:
@@ -279,8 +283,10 @@ class Imports:
         写到一半的只比还没写的，不比提醒：前面已经写入的那几条会引出新的提醒。
         """
         resuming = batch["status"] == APPLYING
-        rows = batch["rows"][batch.get("done", 0):]
-        now = self._compare([row["item"] for row in rows], profile, replace=True)
+        done = batch.get("done", 0)
+        rows = batch["rows"][done:]
+        now = self._compare([row["item"] for row in rows], profile, replace=True,
+                            resuming=self._key(batch["id"], done + 1) if resuming else "")
         for number, (row, fresh) in enumerate(zip(rows, now)):
             if resuming and number == 0 and fresh["status"] == DUPLICATE:
                 continue  # 写入之后、记下进度之前中断的
@@ -308,7 +314,7 @@ class Imports:
                 for number, row in enumerate(batch["rows"], 1):
                     if number <= batch.get("done", 0):
                         continue
-                    written.append(self._write(f"import-{batch_id}-{number}", row, actor, profile, identity))
+                    written.append(self._write(self._key(batch_id, number), row, actor, profile, identity))
                     batch["done"] = number
                     write_json(self.path, batches)
             elif batch["status"] == APPLYING:
@@ -318,6 +324,10 @@ class Imports:
         self.audit.append(actor, "import.approve" if approved else "import.reject", batch_id,
                           f"written={','.join(written)}" if approved else "", **identity)
         return batch
+
+    @staticmethod
+    def _key(batch_id: str, number: int) -> str:
+        return f"import-{batch_id}-{number}"
 
     def _write(self, key: str, row: dict, actor: str, profile: CoworkerProfile, identity: dict) -> str:
         """写入一项，返回它的编号。key 相同的只写一次。"""
