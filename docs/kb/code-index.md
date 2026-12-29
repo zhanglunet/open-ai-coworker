@@ -41,7 +41,7 @@
 - `src/open_ai_coworker/exemption_rules.py` — 免逐条审批的种类、每日上限，和按内容判断某一条能不能免（见 docs/MODEL-DESIGN.md「指定的群免逐条审批」）。
   - `parse_kinds(text)`, `kinds_text(kinds)`, `objection(kind, item, meeting)`
 - `src/open_ai_coworker/exemptions.py` — 免逐条审批：档案授权的群里，符合条件的操作由程序放行，不发审批卡片（见 docs/MODEL-DESIGN.md）。
-  - `Release`, `ExemptionStore`, `Exempter`, `parse_command(text)`, `exemption_lines(profile)`
+  - `Release`, `ExemptionStore`, `Exempter`, `parse_command(text)`, `confirm_exempt(exempter, kind, item)`, `exemption_lines(profile)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - `CardAction`, `ApprovalTask`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id, reject_label)`, `notice_card(title, lines, request_id, label)`, `toast_response(message)`, `done_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall, on_approval)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。

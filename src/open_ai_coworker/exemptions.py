@@ -192,6 +192,14 @@ class Exempter:
         self._note(target, reason)
         return Release(False, reason)
 
+    def confirm(self, kind: str, item: dict) -> None:
+        """动手之前的最后一次核对：放行之后被关掉或收回授权的，抛 ValueError，不再办。"""
+        decision = authorize_exemption(self._coworker.load(), item["group_id"], kind, item)
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        if item["group_id"] in self.store.paused():
+            raise ValueError("免审刚被关闭")
+
     def authorize_send(self, draft: dict) -> Decision:
         """发送免审的提醒或定时消息之前再核对一次。"""
         kind = REMINDER if draft.get("todo") else SCHEDULE
@@ -272,6 +280,15 @@ class Exempter:
               for n, g in enumerate(groups, 1)),
             *(["今天直接办了的：", *self._listing(entries)] if entries else ["今天还没有直接办过。"]),
             "「关闭免审」全部关掉，「关闭免审 1」只关第 1 个，「恢复免审」再打开。"])
+
+
+def confirm_exempt(exempter: Exempter | None, kind: str, item: dict) -> None:
+    """建任务、办会议、写资料的前一刻调用；人批准的不受影响，核对不了的不办。"""
+    if item["decided_by"] != EXEMPT:
+        return
+    if exempter is None:
+        raise ValueError("没能核对免审")
+    exempter.confirm(kind, item)
 
 
 def exemption_lines(profile: CoworkerProfile) -> list[str]:

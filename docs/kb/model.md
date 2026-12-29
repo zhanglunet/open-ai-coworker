@@ -197,8 +197,9 @@
 - `src/open_ai_coworker/exemptions.py` — 免逐条审批：档案授权的群里，符合条件的操作由程序放行，不发审批卡片（见 docs/MODEL-DESIGN.md）。
   - 类 `Release`
   - 类 `ExemptionStore`：`paused(self)`, `entries(self, since)`, `set_paused(self, groups, paused, actor, **identity)`, `take(self, kind, group_id, person, target)`, `due_report(self)`, `reported(self, at)`
-  - 类 `Exempter`：`applies(self, kind, group_id)`, `release(self, kind, target)`, `authorize_send(self, draft)`, `report(self)`, `command(self, action, number, actor, **identity)`
+  - 类 `Exempter`：`applies(self, kind, group_id)`, `release(self, kind, target)`, `confirm(self, kind, item)`, `authorize_send(self, draft)`, `report(self)`, `command(self, action, number, actor, **identity)`
   - 函数 `parse_command(text)`
+  - 函数 `confirm_exempt(exempter, kind, item)`
   - 函数 `exemption_lines(profile)`
 - `src/open_ai_coworker/approval_types.py` — 能用哪些飞书审批：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
   - 类 `ApprovalType`：`create(cls, name, code, groups, checks, nodes, table)`, `from_dict(cls, data)`, `to_dict(self)`

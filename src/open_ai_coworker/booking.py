@@ -17,7 +17,7 @@ from typing import Callable
 from .coworker import CoworkerStore
 from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, one_author_note
 from .exemption_rules import MEETING as EXEMPT_MEETING
-from .exemptions import Exempter
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuAdapter, FeishuError
 from .inbox import Inbox
 from .meetings import (
@@ -695,6 +695,7 @@ class Booking:
             try:
                 self._recheck(item)
                 self._authorize(item["group_id"])
+                confirm_exempt(self._exempter, EXEMPT_MEETING, item)
             except (FeishuError, OSError) as exc:
                 print(f"[meeting] 会议 {item['number']} 办之前没能核对：{exc}", file=sys.stderr)
                 return self.meetings.finish(item_id, FAILED, "办之前没能从飞书核对")

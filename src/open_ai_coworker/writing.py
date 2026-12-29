@@ -40,7 +40,7 @@ from .document_writer import (
 from .documents import MAX_NAME_CHARS, Document, writable
 from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, recent_messages
 from .exemption_rules import WRITE as EXEMPT_WRITE
-from .exemptions import Exempter
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuError
 from .im import strip_mentions
 from .inbox import Inbox
@@ -311,6 +311,7 @@ class Writing:
                 return None
             try:
                 fresh = self._recheck(change)
+                confirm_exempt(self._exempter, EXEMPT_WRITE, change)
             except NothingToChange as exc:
                 return self.changes.finish(change_id, FAILED, str(exc))
             except (FeishuError, OSError, ValueError) as exc:

@@ -22,7 +22,7 @@ from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, one_a
 from .drafts import EXEMPT, SENDABLE, DraftQueue
 from .exemption_rules import REMINDER
 from .exemption_rules import TODO as EXEMPT_TODO
-from .exemptions import Exempter
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuAdapter, FeishuError
 from .im import readable_mentions, remove_mention, strip_mentions
 from .inbox import Inbox
@@ -415,6 +415,7 @@ class Tasking:
                 if todo["assignee_open_id"] not in self._adapter.chat_members(todo["group_id"]):
                     raise ValueError("负责人已经不在群里")
                 self._authorize(todo["group_id"])
+                confirm_exempt(self._exempter, EXEMPT_TODO, todo)
             except (FeishuError, OSError) as exc:
                 print(f"[todo] 任务 {todo['number']} 建之前没能核对：{exc}", file=sys.stderr)
                 return self.todos.not_created(todo_id, FAILED, "建之前没能核对群成员")

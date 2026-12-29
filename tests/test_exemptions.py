@@ -19,7 +19,7 @@ from open_ai_coworker.approvals import _profile_lines  # noqa: E402
 from open_ai_coworker.cli import _exempter, _tasking  # noqa: E402
 from open_ai_coworker.drafts import EXEMPT  # noqa: E402
 from open_ai_coworker.exemption_rules import GROUP_DAILY, KINDS, NAMES, PERSON_DAILY, objection, parse_kinds  # noqa: E402
-from open_ai_coworker.exemptions import parse_command  # noqa: E402
+from open_ai_coworker.exemptions import Exempter, parse_command  # noqa: E402
 from open_ai_coworker.inbox import Inbox  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_exemption  # noqa: E402
@@ -284,6 +284,33 @@ class EndToEndTest(test_booking.EndToEndTest):
             self.ask(post, test_tasking.ASK, message_id="om_3")
         self.assertEqual(len(self.feishu.creates), 2)
         self.assertIn("exempt.pause", self.log())
+
+    def test_stopped_after_release_but_before_doing(self):
+        """放行之后、动手之前被关掉的，不再办。"""
+        release = Exempter.release
+
+        def release_then_stop(exempter, kind, target):
+            result = release(exempter, kind, target)
+            self.assertTrue(result.released, result.reason)
+            exempter.store.set_paused(["g1"], True, "王经理")
+            return result
+
+        asks = {
+            "todo": (test_tasking.plan(), test_tasking.ASK),
+            "meeting": (test_booking.plan(), test_booking.ASK),
+            "write": ('{"操作": "追加", "内容": "定了三件事"}', "@_user_1 写入「周会纪要」：定了三件事"),
+        }
+        with self.model(*[answer for answer, _ in asks.values()]), \
+                mock.patch.object(Exempter, "release", release_then_stop), \
+                self.running_server("--auto-draft") as post:
+            for n, (kind, (_, said)) in enumerate(asks.items()):
+                with self.subTest(kind):
+                    self.store.exemptions.set_paused(["g1"], False, "王经理")
+                    self.ask(post, said, message_id=f"om_{n}")
+                    self.assertIn("免审刚被关闭", self.private("ou_a")[-1])
+        self.assertEqual((self.feishu.creates, self.drive.writes), ([], []))
+        self.assertEqual([items[0]["status"] for items in (
+            self.todos(), self.items(), self.store.changes.list())], ["failed"] * 3)
 
     def test_others_cannot_stop_or_resume(self):
         self.store.exemptions.set_paused(["g1"], True, "王经理")
