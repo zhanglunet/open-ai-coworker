@@ -103,6 +103,13 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(clean("进展 🎉\n第一\x00步\u200b"), "进展 第一步")
         self.assertNotIn('<at user_id="all">', clean('<at user_id="all">所有人</at> 看'))
 
+    def test_rare_characters_kept(self):
+        for name in ("𠮷田", "\U00031350山", "\U0002ebf0"):  # 人名里的生僻字，含较新收的
+            self.assertEqual(clean(f"负责人：{name}🎉"), f"负责人：{name}")
+        self.assertEqual(clean("葛\U000e0100城"), "葛城")
+        with self.assertRaisesRegex(TooMuch, "U\\+E000"):  # 认不出的不悄悄删掉
+            clean("负责人：\ue000田")
+
     def test_numbers_not_in_the_messages(self):
         content = slides_content(deck(), 0)
         self.assertEqual(unsaid_numbers(SLIDES, content, ["完成了百分之六十"]), ["60"])

@@ -41,15 +41,25 @@ class TooMuch(ValueError):
     """内容放不下。说明可以直接告诉提出人。"""
 
 
+def _drawn(char: str) -> str:
+    """一个字画成什么：空白统一成空格，看不见的和表情符号去掉，其余照留。认不出的报错，不悄悄删掉。"""
+    code, category = ord(char), unicodedata.category(char)
+    if char.isspace():
+        return " "
+    if (category in ("Cc", "Cf", "Cs") or 0x1F000 <= code <= 0x1FBFF  # 表情和图形符号
+            or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF):  # 只选字形，前面的字还在
+        return ""
+    # 第二、三平面都是汉字，如“𠮷”；新收的字 Python 自带的字符表可能还没有
+    if category in ("Co", "Cn") and not 0x20000 <= code <= 0x3FFFF:
+        raise TooMuch(f"内容里有认不出的字（编号 U+{code:04X}），请换个写法")
+    return char
+
+
 def clean(value: object) -> str:
     """一行可以画出来的字：去掉 @、换行、控制字符和表情符号（字体里没有，会变成方框）。"""
     if not isinstance(value, str):
         raise ModelError("模型没有按要求的格式输出")
-    text = "".join(" " if char.isspace() else char for char in strip_mentions(value)
-                   if char.isspace() or not (
-                       unicodedata.category(char) in ("Cc", "Cf", "Cs", "Co", "Cn") or ord(char) >= 0x1F000
-                       or 0xFE00 <= ord(char) <= 0xFE0F))
-    return " ".join(text.split())
+    return " ".join("".join(map(_drawn, strip_mentions(value))).split())
 
 
 def _text(value: object, most: int, what: str, empty: bool = False) -> str:
