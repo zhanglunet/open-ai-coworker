@@ -109,7 +109,8 @@ python3 -m open_ai_coworker onboard approve-department --actor 部门负责人
 # 3. 团队记忆：被纠正的规则沉淀下来，全组受益
 python3 -m open_ai_coworker memory add --kind rule \
   --content "周报周四 17 点前交" --source 王经理纠正
-# 来自某个群的记忆用 --group 标注来源；只在该群使用，不会出现在其他群的列表里
+# 来自某个群的记忆用 --group 标注来源；默认只在该群使用，不会出现在其他群的列表里
+# 几个群要互通记忆，用 handover --share-memory 群ID,群ID 指定，见 docs/MODEL-DESIGN.md「指定的群互通记忆」
 # 有外部人员的群，建档案时用 --external-groups 标出，见 docs/FEISHU.md 第 3 节
 python3 -m open_ai_coworker memory list --group oc_group1
 python3 -m open_ai_coworker memory list

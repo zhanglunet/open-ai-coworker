@@ -323,7 +323,7 @@ class MemoryStore:
     def list_for_group(
         self, group_id: str, policy: PermissionPolicy, kind: str | None = None
     ) -> list[dict]:
-        """能在 group_id 使用的有效记忆（按敏感群和外部群的隔离规则过滤）。
+        """能在 group_id 使用的有效记忆（按来源群、互通设置以及敏感群和外部群的隔离规则过滤）。
 
         给某个群起草/回复时须用本方法取记忆，不要直接用 list()。
         """

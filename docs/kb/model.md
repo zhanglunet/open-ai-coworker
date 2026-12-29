@@ -227,6 +227,7 @@
   - 函数 `may_ask(profile, document, person)`
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_files(profile, draft)`
+  - 函数 `check_draft_memories(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
@@ -258,7 +259,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns, memory_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
