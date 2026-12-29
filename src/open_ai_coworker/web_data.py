@@ -29,7 +29,7 @@ from .approvals import (
 )
 from .approvals import PENDING as REQUEST_PENDING
 from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, JobQueue
-from .drafts import AUTO_REPLY, PENDING, RECALLED, REJECTED, SENDABLE, SENT
+from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED, REJECTED, SENDABLE, SENT
 from .im import readable_mentions
 from .timings import duration
 from .usage import DAY, PRECHECK, PRIVATE, PURPOSE_NAMES, Call, Limit, UsageLog
@@ -388,7 +388,8 @@ class View:
         by, status = draft["decided_by"], draft["status"]
         if draft["decided_at"]:
             activity.steps.append((timestamp(draft["decided_at"]), (
-                "按档案授权直接回复，没有人逐条看过" if by == AUTO_REPLY else RECALLED_REASON if by == RECALLED
+                "按档案授权直接回复，没有人逐条看过" if by == AUTO_REPLY
+                else "免审，由程序放行，没有人逐条看过" if by == EXEMPT else RECALLED_REASON if by == RECALLED
                 else f"{scrub(by)} {'拒绝' if status == REJECTED else '批准'}")))
         if draft["sent_at"]:
             to = "私聊发给提问人" if draft.get("private_to") or draft.get("answer_to") else "发到群里"
@@ -427,7 +428,8 @@ class View:
             by = "申请人" if kind == FILING else scrub(item.get("decided_by") or "")
             verb = (("没有提交" if item["status"] == filings.REJECTED else "确认") if kind == FILING
                     else "拒绝" if item["status"] == "rejected" else "批准")
-            activity.steps.append((timestamp(item["decided_at"]), f"{by} {verb}".strip()))
+            activity.steps.append((timestamp(item["decided_at"]), "免审，由程序放行，没有人逐条看过" if by == EXEMPT
+                                   else f"{by} {verb}".strip()))
         if at := timestamp(item.get("finished_at") or item.get("closed_at")):
             activity.steps.append((at, activity.status))
 

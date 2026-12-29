@@ -16,6 +16,8 @@ from typing import Callable
 
 from .coworker import CoworkerStore
 from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, one_author_note
+from .exemption_rules import MEETING as EXEMPT_MEETING
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuAdapter, FeishuError
 from .inbox import Inbox
 from .meetings import (
@@ -56,6 +58,7 @@ from .tasking import (
     _single_line,
     ask_model,
     group_messages,
+    own_words_first,
     read_object,
 )
 from .usage import MEETING, UsageLog
@@ -286,7 +289,7 @@ def outcome_text(item: dict) -> str:
 
 class Booking:
     """deliver(提议) 把审批卡片发给直属上级并返回姓名；notify(open_id, text) 私聊发固定文案；
-    is_supervisor(open_id) 判断是不是现在的直属上级。"""
+    is_supervisor(open_id) 判断是不是现在的直属上级；exempter 给定时，免审的不送审，直接办。"""
 
     def __init__(
         self,
@@ -302,8 +305,10 @@ class Booking:
         is_supervisor: Callable[[str], bool],
         bot_id: Callable[[], str] = str,
         clock: Callable[[], float] = time.time,
+        exempter: Exempter | None = None,
     ):
         self.meetings = meetings
+        self._exempter = exempter
         self._coworker = coworker
         self._adapter = adapter
         self._inbox = inbox
@@ -399,6 +404,9 @@ class Booking:
                 *(f"{n}. {span_text(*option)}" for n, option in enumerate(item["options"], 1)), *item["notes"],
                 f"请在群里 @我 说「会议 {item['number']} 选 1」，选定后送审。"]))
         elif item["status"] == PENDING and not delivered(item["id"]):
+            if self._exempter is not None and self._exempter.release(EXEMPT_MEETING, item["id"]).released:
+                self.finish_approved(item["id"])
+                return
             names = self._deliver(item)
             print(f"[meeting] 会议 {item['number']} [{item['id']}] 审批卡片已发给 {names}")
             what = {CREATE: "才会发出邀请", MOVE: "才会改期", CANCEL: "才会取消"}[item["action"]]
@@ -498,6 +506,13 @@ class Booking:
         group_id = job["group_id"]
         messages = group_messages(
             self._inbox, job, members, self._bot_id(), "主题、参会人、哪天几点、开多久")
+        exempt = self._exempter is not None and self._exempter.applies(EXEMPT_MEETING, group_id)
+        return self._add(group_id, own_words_first(messages, job, exempt, lambda usable: self._plan(
+            job, onboarding, usable, members, outsiders)))
+
+    def _plan(
+        self, job: dict, onboarding: Onboarding, messages: list[dict], members: dict[str, str], outsiders: set[str],
+    ) -> dict:
         numbers = {m["message_id"]: n for n, m in enumerate(messages, 1)}
         plan = parse_plan(self._ask(job, onboarding, _CREATE_INSTRUCTIONS, {
             "群消息": [{"编号": n, "时间": format_time(m["time"]), "发言人": m["speaker"],
@@ -540,7 +555,7 @@ class Booking:
         else:
             options, note = self._options(attendees, times["range"], times["seconds"])
             content.update(options=options, notes=[*notes, *([note] if note else [])])
-        return self._add(group_id, content)
+        return content
 
     def _check_time(
         self, attendees: list[dict], start: float, seconds: float, own: tuple[float, float] | None = None,
@@ -680,6 +695,7 @@ class Booking:
             try:
                 self._recheck(item)
                 self._authorize(item["group_id"])
+                confirm_exempt(self._exempter, EXEMPT_MEETING, item)
             except (FeishuError, OSError) as exc:
                 print(f"[meeting] 会议 {item['number']} 办之前没能核对：{exc}", file=sys.stderr)
                 return self.meetings.finish(item_id, FAILED, "办之前没能从飞书核对")
@@ -805,14 +821,17 @@ class Booking:
                 return self.meetings.finish(item["id"], FAILED, "会议在飞书里已经没有了")
         return self.meetings.finish(item["id"], UNKNOWN, "飞书没有回应结果")
 
-    def finish_approved(self, item_id: str, approver_open_id: str) -> None:
-        """办，并把结果私聊告诉提出人和批准人。"""
+    def finish_approved(self, item_id: str, approver_open_id: str = "") -> None:
+        """办，并把结果私聊告诉提出人和批准人。免审的没有批准人，说不准成没成时才告诉直属上级。"""
         item = self.execute(item_id)
         if item is None:
             return
         print(f"[meeting] 会议 {item['number']} [{item_id}] {item['action']} {item['status']}")
         for open_id in dict.fromkeys((item["requester_open_id"], approver_open_id)):
-            self._notify(open_id, outcome_text(item))
+            if open_id:
+                self._notify(open_id, outcome_text(item))
+        if not approver_open_id and item["status"] == UNKNOWN:
+            self._alert(outcome_text(item))
 
     def report_rejected(self, item_id: str, approver_open_id: str) -> None:
         item = self.meetings.get(item_id)

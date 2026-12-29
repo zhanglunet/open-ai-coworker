@@ -8,6 +8,7 @@ from datetime import datetime
 from html import escape
 from urllib.parse import urlencode
 
+from .exemption_rules import kinds_text
 from .usage import CALLS, DAY, PURPOSE_NAMES, PRICES_ENV
 from .web_data import KINDS, ONBOARDING_NAMES, R_FAILED, R_REFUSED, R_WAITING, RESULTS, Activity, View
 
@@ -292,6 +293,7 @@ def access(view: View, params: dict[str, str]) -> Html:
     columns = (("发给模型", profile.model_groups), ("直接回复", profile.auto_reply_groups),
                ("巡检", profile.patrol_groups), ("读文件", profile.file_groups),
                ("建任务", profile.task_groups), ("约会议", profile.meeting_groups))
+    paused = view.store.exemptions.paused()
     rows = []
     for group in profile.group_allowlist:
         marks = [text for groups, text in ((profile.sensitive_groups, "敏感"),
@@ -304,7 +306,7 @@ def access(view: View, params: dict[str, str]) -> Html:
     documents = [[d.name, view.groups(d.groups) or "—",
                   "、".join(d.askers) if d.askers else "群里所有人",
                   f"只给本人的行（{d.own_column}）" if d.own_column else "全部",
-                  f"{view.groups(d.write_groups)}，每次先批准" if d.write_groups else "不能"]
+                  f"{view.groups(d.write_groups)}，每次先批准（免审的除外）" if d.write_groups else "不能"]
                  for d in profile.documents]
     direct = len(profile.auto_reply_groups)
     return join(
@@ -316,6 +318,9 @@ def access(view: View, params: dict[str, str]) -> Html:
                                                  [tag("th", name, scope="col") for name, _ in columns])),
                        tag("tbody", rows)), class_="scroll grid"),
         tag("p", "没有开「直接回复」的群，每条回复都先批准。", class_="sub"),
+        [tag("p", f"免逐条审批：{view.group(g)}的{kinds_text(kinds)}"
+             + ("（直属上级已暂停）" if g in paused else "，由程序核对后直接办，有每日上限"), class_="sub")
+         for g, kinds in profile.exemptions.items()],
         [tag("p", f"互通团队记忆：{view.groups(circle)}", class_="sub") for circle in profile.memory_circles],
         tag("h2", "登记的资料"),
         _table(["名称", "供哪些群", "谁能问", "能看多少", "能否写"], documents, "没有登记资料。"),

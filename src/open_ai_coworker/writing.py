@@ -39,13 +39,15 @@ from .document_writer import (
 )
 from .documents import MAX_NAME_CHARS, Document, writable
 from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, recent_messages
+from .exemption_rules import WRITE as EXEMPT_WRITE
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuError
 from .im import strip_mentions
 from .inbox import Inbox
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import authorize_model_use, authorize_write
-from .usage import WRITE, UsageLog
+from .usage import WRITE, QuotaExceeded, UsageLog
 
 ACTION_NAMES = {ADD_RECORD: "新增一行", UPDATE_RECORD: "更新一行", APPEND: "在末尾追加一段内容"}
 
@@ -149,7 +151,8 @@ def refusal(name: str) -> str:
 
 
 class Writing:
-    """deliver(change) 把审批卡片发给直属上级并返回姓名；notify(open_id, text) 私聊发固定文案。"""
+    """deliver(change) 把审批卡片发给直属上级并返回姓名；notify(open_id, text) 私聊发固定文案。
+    exempter 给定时，免审的不送审，直接写。"""
 
     def __init__(
         self,
@@ -162,7 +165,9 @@ class Writing:
         deliver: Callable[[dict], str],
         notify: Callable[[str, str], object],
         bot_id: Callable[[], str] = str,
+        exempter: Exempter | None = None,
     ):
+        self._exempter = exempter
         self.changes = changes
         self._coworker = coworker
         self._writer = writer
@@ -198,6 +203,9 @@ class Writing:
             change = self._draft(job)
         if change["status"] == PENDING and not delivered(change["id"]):
             check()
+            if self._exempter is not None and self._exempter.release(EXEMPT_WRITE, change["id"]).released:
+                self.finish_approved(change["id"])
+                return self.changes.get(change["id"])
             self._submit(change)
         return change
 
@@ -227,9 +235,37 @@ class Writing:
             target = self._writer.load(document, check)
         except (FeishuError, OSError) as exc:
             raise ValueError(f"没有读到这份资料：{reason(exc)}") from exc
-        is_table = target.table is not None
         recent = recent_messages(self._inbox, group_id, job["message_id"], self._bot_id())
-        material, ids = _material(document, target, recent, request)
+
+        def plan(usable: list[dict]) -> dict:
+            return self._plan(job, onboarding, client, document, target, usable, check)
+
+        content, own = None, {}
+        # 开了免审的群先不给近期群消息，只凭提出人的话整理；不够再给，那样整理出来的仍要批准
+        if self._exempter is not None and self._exempter.applies(EXEMPT_WRITE, group_id):
+            try:
+                content, own = plan([]), {"own_words": True}
+            except QuotaExceeded:
+                raise
+            except (ValueError, ModelError):
+                if not recent:
+                    raise
+        if content is None:
+            content = plan(recent)
+        with self._coworker.locked():  # 整理期间可能被停用或收回授权
+            self._authorize(self._coworker.load(), group_id, document.url)
+            return self.changes.add({
+                "message_id": job["message_id"], "group_id": group_id,
+                "requester_open_id": job["requester"], "requester": job["requester_name"],
+                "request": request, "document": document.name, "url": document.url, **own,
+            }, content)
+
+    def _plan(
+        self, job: dict, onboarding: Onboarding, client: ModelClient, document: Document, target: Target,
+        recent: list[dict], check: Callable[[], None],
+    ) -> dict:
+        profile, is_table = onboarding.profile, target.table is not None
+        material, ids = _material(document, target, recent, job["question"])
         messages = [
             {"role": "system", "content": _INSTRUCTIONS.format(
                 name=profile.name, department=profile.department, document=document.name,
@@ -237,20 +273,13 @@ class Writing:
                 shape=_TABLE_SHAPE if is_table else _DOCUMENT_SHAPE)},
             {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
         ]
-        with self._usage().call(group_id, client, WRITE, job["message_id"]) as call:
+        with self._usage().call(job["group_id"], client, WRITE, job["message_id"]) as call:
             completion = call.done(client.complete(messages, before_send=check))
         plan = parse_plan(completion.text, ids, is_table)
         try:
-            content = self._writer.build(document, check=check, **plan)
+            return self._writer.build(document, check=check, **plan)
         except (FeishuError, OSError) as exc:
             raise ValueError(f"没有读到这份资料：{reason(exc)}") from exc
-        with self._coworker.locked():  # 整理期间可能被停用或收回授权
-            self._authorize(self._coworker.load(), group_id, document.url)
-            return self.changes.add({
-                "message_id": job["message_id"], "group_id": group_id,
-                "requester_open_id": job["requester"], "requester": job["requester_name"],
-                "request": request, "document": document.name, "url": document.url,
-            }, content)
 
     def report_failure(self, job: dict, error: Exception | None) -> None:
         """没能送审时告诉提出人。只有自己写的原因才原样说，其余的可能带内部细节。
@@ -282,6 +311,7 @@ class Writing:
                 return None
             try:
                 fresh = self._recheck(change)
+                confirm_exempt(self._exempter, EXEMPT_WRITE, change)
             except NothingToChange as exc:
                 return self.changes.finish(change_id, FAILED, str(exc))
             except (FeishuError, OSError, ValueError) as exc:
@@ -316,14 +346,14 @@ class Writing:
         check()
         return fresh
 
-    def finish_approved(self, change_id: str, approver_open_id: str) -> None:
-        """执行并把结果私聊告诉提出人和批准人。"""
+    def finish_approved(self, change_id: str, approver_open_id: str = "") -> None:
+        """执行并把结果私聊告诉提出人和批准人。免审的没有批准人，说不准写没写成时才告诉直属上级。"""
         change = self.execute(change_id)
         if change is None:
             return
         print(f"[write] 提议 [{change_id}] {self.changes.get(change_id)['status']}")
         if change["status"] == PENDING:  # 已按最新内容另建一条
-            prefix = "批准前后有人改过原内容，这次没有写入。按最新内容重新整理的，"
+            prefix = ("批准前后" if approver_open_id else "写入之前") + "有人改过原内容，这次没有写入。按最新内容重新整理的，"
             try:
                 self._submit(change, prefix)
             except (FeishuError, OSError, ValueError) as exc:
@@ -332,6 +362,8 @@ class Writing:
                 self._tell(change, approver_open_id, prefix + "审批卡片没能发出，请联系管理员。")
             return
         self._tell(change, approver_open_id, outcome_text(change))
+        if not approver_open_id and change["status"] == UNKNOWN:
+            self._exempter.alert(outcome_text(change))
 
     def _tell(self, change: dict, approver_open_id: str, text: str) -> None:
         for open_id in dict.fromkeys((change["requester_open_id"], approver_open_id)):

@@ -6,6 +6,7 @@
 写操作默认需要人工审批，除非档案 scopes 含 "write:auto"。
 被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批；
 私聊提问按人授权（private_chat_users），内容按提问人所在的群限定。
+任务、会议、写资料和定时消息另按群、按种类免审（exemptions），见 authorize_exemption。
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 
 from .approval_types import by_code, types_for
 from .documents import Document, for_group, writable
+from .exemption_rules import MEETING, NAMES, SCHEDULE, WRITE
 from .mailboxes import Mailbox
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
@@ -176,7 +178,7 @@ def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
 def authorize_write(onboarding: Onboarding, group_id: str, url: str) -> Decision:
     """能否为该群提出、批准或执行对这份资料的写入。只看档案；每次写入另须逐条批准。
 
-    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准，只有 exemptions 可以。
     """
     for scope in (READ_GROUP_SCOPE, DRAFT_REPLY_SCOPE):
         decision = authorize_group_action(onboarding, group_id, scope)
@@ -193,7 +195,7 @@ def authorize_write(onboarding: Onboarding, group_id: str, url: str) -> Decision
 def authorize_todo(onboarding: Onboarding, group_id: str) -> Decision:
     """能否为该群提出、批准、建立或跟进飞书任务。只看档案；每个任务、每条提醒另须逐条批准。
 
-    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准，只有 exemptions 可以。
     """
     return _authorize_request(onboarding, group_id, onboarding.profile.task_groups, "建任务")
 
@@ -201,7 +203,7 @@ def authorize_todo(onboarding: Onboarding, group_id: str) -> Decision:
 def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
     """能否为该群查忙闲，提出、批准或执行约会议、改期和取消。只看档案；写日历另须逐条批准。
 
-    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准。
+    scopes 里的 write:auto 和 auto_reply_groups 都不能免去逐条批准，只有 exemptions 可以。
     """
     # 有外部人员的群也可以：提出人须是本公司的人，由 booking 向飞书核对
     return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
@@ -276,6 +278,29 @@ def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:
     if draft["created_by"] != profile.name or draft.get("allow_mentions"):
         return Decision(False, "人工录入或会 @ 人的草稿须逐条审批")
     return Decision(True, "档案已授权在该群直接回复")
+
+
+def authorize_exemption(onboarding: Onboarding, group_id: str, kind: str, item: dict | None = None) -> Decision:
+    """档案是否让该群的这种操作免逐条审批。操作本身须仍有授权。
+
+    item 是提议或草稿，给定时另核对它本身的授权。暂停、内容和每日上限见 exemptions。
+    """
+    profile = onboarding.profile
+    if group_id in profile.sensitive_groups or group_id in profile.external_groups:
+        return Decision(False, "敏感群和有外部人员的群不能免逐条审批")
+    if kind not in profile.exemptions.get(group_id, ()):
+        return Decision(False, f"档案没有授权该群的{NAMES[kind]}免逐条审批")
+    if kind == MEETING:
+        return authorize_meeting(onboarding, group_id)
+    if kind == WRITE:
+        return (authorize_write(onboarding, group_id, item["url"]) if item is not None
+                else authorize_group_action(onboarding, group_id, DRAFT_REPLY_SCOPE))
+    if kind == SCHEDULE:
+        if item is not None and item["created_by"] != profile.name:
+            return Decision(False, "人工录入的草稿须逐条审批")
+        return (authorize_draft(onboarding, item) if item is not None
+                else authorize_group_action(onboarding, group_id, DRAFT_REPLY_SCOPE))
+    return authorize_todo(onboarding, group_id)
 
 
 def private_chat_groups(profile: CoworkerProfile) -> list[str]:

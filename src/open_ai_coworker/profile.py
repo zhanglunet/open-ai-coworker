@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from .approval_types import ApprovalType, check_types
 from .documents import Document, check_documents
+from .exemption_rules import KINDS, MEETING, NAMES, REMINDER, TODO, WRITE
 from .mailboxes import Mailbox, check_mailboxes
 
 
@@ -37,6 +38,20 @@ def _clean_circles(values) -> list[list[str]]:
         if all(set(circle) != set(other) for other in circles):
             circles.append(circle)
     return circles
+
+
+def _clean_exemptions(values) -> dict[str, list[str]]:
+    """群 -> 免审的种类，按固定顺序；没有种类的群不留。"""
+    if not isinstance(values, dict):
+        raise ValueError("exemptions 必须是对象")
+    cleaned = {}
+    for group, kinds in values.items():
+        kinds = _clean_list(kinds, "exemptions")
+        if unknown := [kind for kind in kinds if kind not in KINDS]:
+            raise ValueError(f"不能免审的种类: {unknown}")
+        if kinds:
+            cleaned[group] = [kind for kind in KINDS if kind in kinds]
+    return cleaned
 
 
 def _clean_host(value: str) -> str:
@@ -88,6 +103,8 @@ class CoworkerProfile:
         没写进来的群，记忆仍只在来源群使用。群须已在 model_groups 里，不能是敏感群或有外部人员的群。
     mailboxes: 可以读的邮箱，各写明谁能问（见 mailboxes）。只在私聊里办，结果只给提出的人；只读，不能发信。
         启用飞书认证时与审批人一起固定人员 ID。
+    exemptions: 免逐条审批的群和种类（见 exemption_rules）。各种操作须已另外授权给该群；敏感群和有外部人员的群
+        不能开。有每日上限，直属上级可以随时暂停（见 exemptions）。
     """
 
     name: str
@@ -117,6 +134,7 @@ class CoworkerProfile:
     approval_types: list[ApprovalType] = field(default_factory=list)
     memory_circles: list[list[str]] = field(default_factory=list)
     mailboxes: list[Mailbox] = field(default_factory=list)
+    exemptions: dict[str, list[str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -222,6 +240,21 @@ class CoworkerProfile:
             # 写进资料的内容，能看资料的人都会看到，等于带出了敏感群
             if sensitive := [g for g in doc.write_groups if g in self.sensitive_groups]:
                 raise ValueError(f"敏感群不能写资料「{doc.name}」: {sensitive}")
+        self._check_exemptions()
+
+    def _check_exemptions(self) -> None:
+        self.exemptions = _clean_exemptions(self.exemptions)
+        writable = [g for doc in self.documents for g in doc.write_groups]
+        for group, kinds in self.exemptions.items():
+            if group in self.sensitive_groups or group in self.external_groups:
+                raise ValueError(f"敏感群和有外部人员的群不能免逐条审批: {group}")
+            if group not in self.model_groups:
+                raise ValueError(f"免逐条审批的群须先允许发给模型: {group}")
+            for kind, granted in ((TODO, self.task_groups), (REMINDER, self.task_groups),
+                                  (MEETING, self.meeting_groups), (WRITE, writable)):
+                if kind in kinds and group not in granted:
+                    raise ValueError(f"群 {group} 没有授权相应的功能，不能给「{NAMES[kind]}」免审；"
+                                     "收回功能时要一并收回免审")
 
     @property
     def sensitive_model_groups(self) -> list[str]:
@@ -262,6 +295,7 @@ class CoworkerProfile:
             **({"approval_types": [t.to_dict() for t in self.approval_types]} if self.approval_types else {}),
             **({"memory_circles": [list(c) for c in self.memory_circles]} if self.memory_circles else {}),
             **({"mailboxes": [m.to_dict() for m in self.mailboxes]} if self.mailboxes else {}),
+            **({"exemptions": {g: list(k) for g, k in self.exemptions.items()}} if self.exemptions else {}),
         }
 
     @classmethod
@@ -298,4 +332,5 @@ class CoworkerProfile:
             approval_types=[ApprovalType.from_dict(item) for item in data.get("approval_types", [])],
             memory_circles=data.get("memory_circles", []),
             mailboxes=[Mailbox.from_dict(item) for item in data.get("mailboxes", [])],
+            exemptions=data.get("exemptions", {}),
         )

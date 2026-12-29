@@ -21,6 +21,7 @@ from .abilities import Service, abilities, render, sources as reference_sources
 from .approval_types import types_for
 from .document_reader import DocumentReader, Reading, summarize
 from .documents import choose, for_group, writable
+from .exemption_rules import kinds_text
 from .file_reader import FileReader, FileReading, summarize_files
 from .im import readable_mentions, remove_mention
 from .inbox import Inbox
@@ -171,6 +172,10 @@ _MEETING_RULE = """
 - 你在这里只回答问题，不能查忙闲、约会议、改期或取消，也看不到日历。有人想做这些时，请他重新 @ 你，按这几种格式发：\
 「查忙闲：谁，哪段时间」「约会议：主题，参会人，哪天几点，开多久」「会议 3 改到周四下午三点」「会议 3 取消」「会议列表」。\
 约会议、改期和取消由直属上级批准才会办。"""
+
+_EXEMPT_RULE = """
+- 这个群的{kinds}开了免审：符合条件的由程序核对后直接办，不用等人批准；不符合条件或当天次数满了的，仍要直属上级批准。\
+能不能免由程序判断，不要替它保证。"""
 
 _FILING_RULE = """
 - 你在这里只回答问题，不能查审批、代拟审批单，更不能同意或拒绝审批，也看不到任何审批单。有人想查进度或提审批时，\
@@ -491,6 +496,8 @@ def generate_reply(
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
+            + (_EXEMPT_RULE.format(kinds=kinds_text(profile.exemptions[group_id]))
+               if not scheduled and group_id in profile.exemptions else "")
             + (_FILING_RULE.format(names="、".join(f"「{t.name}」" for t in filing_types)) if filing_types else ""),
             external=_EXTERNAL_RULE if is_external else "",
             requirements=REQUIREMENTS_RULE.format(

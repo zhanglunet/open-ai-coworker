@@ -19,7 +19,10 @@ from typing import Callable
 
 from .coworker import CoworkerStore
 from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, one_author_note, sent_at
-from .drafts import DraftQueue
+from .drafts import EXEMPT, SENDABLE, DraftQueue
+from .exemption_rules import REMINDER
+from .exemption_rules import TODO as EXEMPT_TODO
+from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuAdapter, FeishuError
 from .im import readable_mentions, remove_mention, strip_mentions
 from .inbox import Inbox
@@ -45,7 +48,7 @@ from .todos import (
     parse_due,
     to_feishu_due,
 )
-from .usage import TODO, UsageLog
+from .usage import TODO, QuotaExceeded, UsageLog
 
 MAX_TITLE_CHARS = 100
 MAX_SOURCES = 3
@@ -54,6 +57,7 @@ MAX_MESSAGES = 30
 MAX_MESSAGE_CHARS = 1000
 LOOKBACK_SECONDS = 24 * 3600
 REPLY_LOOKBACK_SECONDS = 7 * 86400  # 明确回复的那条可以更早
+RESEND_SECONDS = 50 * 60  # 飞书按编号去重只管 1 小时，过了就不自动重发
 
 TICK_SECONDS = 60
 SYNC_SECONDS = 3600
@@ -207,6 +211,25 @@ def ask_model(
         ], before_send=check)).text
 
 
+def own_words_first(messages: list[dict], job: dict, exempt: bool, plan: Callable[[list[dict]], dict]) -> dict:
+    """plan(可以参考的群消息) 整理出一份提议。
+
+    开了免审的群，先只给提出人自己的话和他回复的那条消息：这样整理出来的，群里别的消息左右不了，记为
+    own_words，可以免审（见 exemption_rules）。不够再给近期群消息，那样整理出来的仍要批准。
+    """
+    if not exempt:
+        return plan(messages)
+    pointed = [m for m in messages if m["message_id"] == job.get("reply_to")]
+    try:
+        return {**plan(pointed), "own_words": True}
+    except QuotaExceeded:
+        raise
+    except (ValueError, ModelError):
+        if len(pointed) == len(messages):
+            raise
+    return plan(messages)
+
+
 def surely_not_created(exc: Exception) -> bool:
     """飞书明确拒绝了的才算没建。超时、断网、飞书内部错误都可能其实建成了。"""
     code = exc.code if isinstance(exc, FeishuError) else None
@@ -220,7 +243,8 @@ def _why_not_created(exc: Exception) -> str:
 
 class Tasking:
     """deliver(todo) 把审批卡片发给直属上级并返回姓名；deliver_reminder(草稿 ID) 把提醒送审，
-    reminder_submitted(草稿 ID) 表示已经送过；notify(open_id, text) 私聊发固定文案。"""
+    reminder_submitted(草稿 ID) 表示已经送过；notify(open_id, text) 私聊发固定文案。
+    exempter 给定时，免审的任务和提醒不送审，直接办；send_reminder(草稿 ID) 发出已放行的提醒。"""
 
     def __init__(
         self,
@@ -239,8 +263,12 @@ class Tasking:
         bot_id: Callable[[], str] = str,
         groups: tuple[str, ...] | list[str] = (),
         clock: Callable[[], float] = time.time,
+        exempter: Exempter | None = None,
+        send_reminder: Callable[[str], object] | None = None,
     ):
         self.todos = todos
+        self._exempter = exempter
+        self._send_reminder = send_reminder
         self._coworker = coworker
         self._drafts = drafts
         self._adapter = adapter
@@ -277,6 +305,9 @@ class Tasking:
         todo = self.todos.find_message(job["message_id"]) or self._draft(job)
         if todo["status"] == PENDING and not delivered(todo["id"]):
             check()
+            if self._exempter is not None and self._exempter.release(EXEMPT_TODO, todo["id"]).released:
+                self.finish_approved(todo["id"])
+                return self.todos.get(todo["id"])
             names = self._deliver(todo)
             print(f"[todo] 任务 {todo['number']} [{todo['id']}] 审批卡片已发给 {names}")
             self._notify(todo["requester_open_id"],
@@ -289,13 +320,23 @@ class Tasking:
         if len(request) > MAX_QUESTION_CHARS:
             raise ValueError(f"要求超过 {MAX_QUESTION_CHARS} 字")
         onboarding, client = self._authorize(group_id), self._client()
-        profile = onboarding.profile
         try:
             members = self._adapter.chat_members(group_id)
         except (FeishuError, OSError) as exc:
             raise ValueError("没能读到群成员名单，请稍后再试") from exc
         messages = group_messages(
             self._inbox, job, members, self._bot_id(), "做什么、谁负责、哪天之前办完")
+        exempt = self._exempter is not None and self._exempter.applies(EXEMPT_TODO, group_id)
+        content = own_words_first(messages, job, exempt, lambda usable: self._plan(
+            job, onboarding, client, usable, members))
+        with self._coworker.locked():  # 整理期间可能被停用或收回授权
+            self._authorize(group_id)
+            return self.todos.add(content)
+
+    def _plan(
+        self, job: dict, onboarding: Onboarding, client: ModelClient, messages: list[dict], members: dict[str, str],
+    ) -> dict:
+        profile = onboarding.profile
         numbers = {m["message_id"]: n for n, m in enumerate(messages, 1)}
         material = {
             "群消息": [{"编号": n, "时间": format_time(m["time"]), "发言人": m["speaker"],
@@ -303,18 +344,14 @@ class Tasking:
                     for n, m in enumerate(messages, 1)],
             "提出人": members.get(job["requester"]) or "（不在群成员名单里）",
             **({"所回复的消息": numbers[job["reply_to"]]} if job.get("reply_to") in numbers else {}),
-            "要求": request,
+            "要求": job["question"],
         }
-
         answer = ask_model(
-            self._coworker, onboarding, group_id, client, self._usage(),
+            self._coworker, onboarding, job["group_id"], client, self._usage(),
             _INSTRUCTIONS.format(
                 name=profile.name, department=profile.department, speakers=SPEAKER_RULE,
                 sources=MAX_SOURCES, asked_at=format_time(job["asked_at"])), material, TODO, job["message_id"])
-        content = self._content(job, parse_plan(answer, len(messages)), messages, members, profile.name)
-        with self._coworker.locked():  # 整理期间可能被停用或收回授权
-            self._authorize(group_id)
-            return self.todos.add(content)
+        return self._content(job, parse_plan(answer, len(messages)), messages, members, profile.name)
 
     def _content(
         self, job: dict, plan: dict, messages: list[dict], members: dict[str, str], name: str,
@@ -378,6 +415,7 @@ class Tasking:
                 if todo["assignee_open_id"] not in self._adapter.chat_members(todo["group_id"]):
                     raise ValueError("负责人已经不在群里")
                 self._authorize(todo["group_id"])
+                confirm_exempt(self._exempter, EXEMPT_TODO, todo)
             except (FeishuError, OSError) as exc:
                 print(f"[todo] 任务 {todo['number']} 建之前没能核对：{exc}", file=sys.stderr)
                 return self.todos.not_created(todo_id, FAILED, "建之前没能核对群成员")
@@ -398,14 +436,17 @@ class Tasking:
                     unsure = True
             return self.todos.not_created(todo_id, UNKNOWN, "飞书没有回应结果")
 
-    def finish_approved(self, todo_id: str, approver_open_id: str) -> None:
-        """建任务，并把结果私聊告诉提出人和批准人。"""
+    def finish_approved(self, todo_id: str, approver_open_id: str = "") -> None:
+        """建任务，并把结果私聊告诉提出人和批准人。免审的没有批准人，说不准成没成时才告诉直属上级。"""
         todo = self.execute(todo_id)
         if todo is None:
             return
         print(f"[todo] 任务 {todo['number']} [{todo_id}] {todo['status']}")
         for open_id in dict.fromkeys((todo["requester_open_id"], approver_open_id)):
-            self._notify(open_id, outcome_text(todo))
+            if open_id:
+                self._notify(open_id, outcome_text(todo))
+        if not approver_open_id and todo["status"] == UNKNOWN:
+            self._alert(outcome_text(todo))
 
     def report_rejected(self, todo_id: str, approver_open_id: str) -> None:
         todo = self.todos.get(todo_id)
@@ -543,7 +584,9 @@ class Tasking:
                 reminder_text(todo, key), todo["group_id"], onboarding.profile.name, allow_mentions=True,
                 run_id=f"todo-{todo['id']}-{key}",
                 todo={"id": todo["id"], "key": key, "note": f"任务 {todo['number']}「{todo['title']}」"})
-        if draft["status"] == PENDING and not self._reminder_submitted(draft["id"]):
+        if self._released(draft):
+            self._send_exempt(draft)
+        elif draft["status"] == PENDING and not self._reminder_submitted(draft["id"]):
             try:
                 names = self._deliver_reminder(draft["id"])
                 print(f"[todo] 任务 {todo['number']} 的提醒 [{draft['id']}] 审批卡片已发给 {names}")
@@ -551,6 +594,26 @@ class Tasking:
                 print(f"[todo] 任务 {todo['number']} 的提醒 [{draft['id']}] 审批卡片未发出，"
                       f"可运行 feishu request-approval 重发：{exc}", file=sys.stderr)
         self.todos.mark_reminded(todo["id"], key)
+
+    def _released(self, draft: dict) -> bool:
+        """这条提醒是否免审、现在就发。放行之后、发出之前中断过的接着发，隔太久的不发，免得重复。"""
+        if self._exempter is None or self._send_reminder is None:
+            return False
+        if draft["status"] == SENDABLE and draft["decided_by"] == EXEMPT:
+            return time.time() - datetime.fromisoformat(draft["decided_at"]).timestamp() < RESEND_SECONDS
+        return (draft["status"] == PENDING and not self._reminder_submitted(draft["id"])
+                and self._exempter.release(REMINDER, draft["id"]).released)
+
+    def _send_exempt(self, draft: dict) -> None:
+        note = draft["todo"]["note"]
+        try:
+            self._send_reminder(draft["id"])
+            print(f"[todo] {note} 的提醒 [{draft['id']}] 免审，已发出")
+        except (FeishuError, OSError) as exc:
+            print(f"[todo] {note} 的提醒 [{draft['id']}] 没有确认发出：{exc}", file=sys.stderr)
+            self._alert(f"{note}的提醒没能确认发出，请到群里看一下，没有的话请自行提醒。")
+        except ValueError as exc:  # 刚好办完、改期或叫停了
+            print(f"[todo] {note} 的提醒 [{draft['id']}] 没有发送：{exc}", file=sys.stderr)
 
     def check_reminder(self, draft: dict) -> Decision:
         """发送提醒前再核对一次：等批准的时候可能已经办完、改期或叫停了。"""

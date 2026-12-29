@@ -27,6 +27,7 @@
   - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
   - 函数 `authorize_auto_reply(onboarding, draft)`
+  - 函数 `authorize_exemption(onboarding, group_id, kind, item)`
   - 函数 `private_chat_groups(profile)`
   - 函数 `authorize_private_chat(onboarding, person)`
   - 函数 `readable_mailboxes(onboarding, person)`

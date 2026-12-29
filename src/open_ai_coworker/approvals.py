@@ -25,6 +25,7 @@ from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import RECALLED, DraftQueue
+from .exemptions import exemption_lines
 from .filings import FIXED_KEYS as FILING_KEYS
 from .filings import PENDING as FILING_PENDING
 from .filings import FilingStore
@@ -495,6 +496,7 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
             "把文件里的文字和图片原图发给上述模型服务。文件原文不留在本机，回答只发在本群："
             f"{joined(profile.file_groups)}")
+    lines += exemption_lines(profile)
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
     return lines
