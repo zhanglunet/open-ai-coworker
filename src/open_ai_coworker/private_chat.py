@@ -223,7 +223,7 @@ class PrivateChat:
             draft for draft in self._drafts.list(SENT)
             if draft.get("private_to") == job["private_to"] and draft["group_id"] == job["group_id"]
             and set(draft["source_groups"]) <= set(groups)
-            and asked_at(draft) >= start
+            and start <= asked_at(draft) <= job["asked_at"]  # 也不带更晚问的：可能属于新对话
             and job["asked_at"] - datetime.fromisoformat(
                 draft["created_at"]).timestamp() < EARLIER_SECONDS
         ]

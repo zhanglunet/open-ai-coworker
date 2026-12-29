@@ -252,7 +252,7 @@ class EndToEndTest(AutoDraftEndToEnd):
         self.assertEqual([item["问"] for item in self.prompt()[1]["之前的问答"]], ["什么时候完成？"])
         # 说「新对话」之前问的、之后才轮到处理的，仍接着原来的
         self.ask(self.private("那谁来做？", message_id="om_p4", age=25))
-        self.assertEqual(self.prompt()[1]["之前的问答"][0]["问"], "谁负责官网？")
+        self.assertEqual([item["问"] for item in self.prompt()[1]["之前的问答"]], ["谁负责官网？"])
         self.ask(self.private("新对话：官网呢？", message_id="om_p5"))
         self.assertEqual(self.prompt()[1]["要回复的问题"], "官网呢？")
         self.assertNotIn("之前的问答", self.prompt()[1])

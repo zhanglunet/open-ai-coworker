@@ -135,7 +135,8 @@ SPEAKER_RULE = """\
 
 _TOPIC_RULE = """
 - 这个问题是在群里的一个话题中问的。材料里的「本话题消息」是这个话题里的消息，每一项的读法和「近期消息」相同，\
-「成员N」的编号也通用。问题里的「这个」「上面」「刚才」指的是本话题的内容，先按本话题回答。
+「成员N」的编号也通用。问题里的「这个」「上面」「刚才」指的是本话题的内容，先按本话题回答。\
+没有「本话题消息」这一项，就是话题里还没看到别的消息，不要拿「近期消息」去猜「这个」指什么。
 - 「近期消息」是同一个群里这个话题以外的消息，可能在说别的事。本话题里没有答案、它又确实相关时才用，并说明是话题以外说的。
 - 有「话题说明」的，本话题没有看全，据此回答时要讲明；尤其不能据此断定「没有人说过」。"""
 
@@ -555,7 +556,7 @@ def generate_reply(
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
-            learned=(_TOPIC_RULE if topic or topic_note else "") + (_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
+            learned=(_TOPIC_RULE if thread_id else "") + (_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
