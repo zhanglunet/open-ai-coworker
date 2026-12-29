@@ -472,6 +472,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：下面每一组里的群互通团队记忆，包括以前已经记下的：在其中一个群里提问，回答可能用到同组其他群的记忆，"
             "提问人不在那些群里也能问到。群聊消息和自动整理的团队情况不互通：")
         lines += [f"互通记忆的一组群：{joined(circle)}" for circle in profile.memory_circles]
+    if profile.mailboxes:
+        lines.append(
+            f"注意：下面这些邮箱，写明的人可以私聊请它查邮件、概括和拟回信。邮件正文、主题和来信人姓名会发给模型服务 {profile.model_host}，"
+            "结果由 AI 直接私聊给提出的人，发出前没有人检查。它只读，不能发信；来信可能含客户信息，请确认可以这样用：")
+        lines += [f"「{m.name}」{m.address} 能问的人：{joined(list(m.readers))}" for m in profile.mailboxes]
     if profile.file_groups:
         lines.append(
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"

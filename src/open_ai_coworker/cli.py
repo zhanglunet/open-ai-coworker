@@ -78,6 +78,10 @@ from .im import strip_mentions
 from .inbox import Inbox
 from .learning import ACTIVE as LEARNED_ACTIVE
 from .learning import Learner, LearnedStore, basis
+from .mailboxes import Mailbox
+from .mailing import Mailing
+from .mailing import describe as describe_mailboxes
+from .mailing import parse_request as parse_mail_request
 from .meetings import ACTION_NAMES, MeetingStore, parse_moment, span_text
 from .meetings import CHOOSING as MEETING_CHOOSING
 from .meetings import OPEN as MEETING_OPEN
@@ -167,6 +171,10 @@ def _documents(values: list[list[str]] | None) -> list[Document] | None:
     """命令行的「名称 链接 群ID」；没填返回 None。"""
     return None if values is None else [
         Document.create(name, url, _split(groups)) for name, url, groups in values]
+
+
+def _mailboxes(args: argparse.Namespace) -> list[Mailbox]:
+    return [Mailbox.create(name, address, _split(readers)) for name, address, readers in args.mailbox or []]
 
 
 def _approval_edits(args: argparse.Namespace) -> ApprovalEdits | None:
@@ -328,6 +336,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             meeting_groups=_split(args.meeting_groups),
             approval_types=approvals.apply([]) if approvals else [],
             memory_circles=_circles(args) or [],
+            mailboxes=_mailboxes(args),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -354,7 +363,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"file_groups={','.join(profile.file_groups) or '-'} "
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
                        f"approval_types={','.join(t.name for t in profile.approval_types) or '-'} "
-                       f"memory_circles={_describe_circles(profile) or '-'}")
+                       f"memory_circles={_describe_circles(profile) or '-'} "
+                       f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'}")
     print(f"已建档案：{profile.name}（{profile.department}，直属上级 {profile.supervisor}），状态 draft")
     if profile.model_groups:
         print(f"注意：入职后可把群 {'、'.join(profile.model_groups)} 的消息发给模型服务 "
@@ -373,6 +383,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
     if checked := [t.name for t in profile.approval_types if t.checks]:
         print(f"注意：入职后会把「{'」「'.join(checked)}」审批单的内容和附件发给模型预审，意见私聊给审批人")
+    if profile.mailboxes:
+        print(f"注意：入职后可以读这些邮箱，并把邮件内容发给模型：{describe_mailboxes(profile.mailboxes)}")
     if previous and store.requirements.text():
         print("原有的工作要求继续有效，用 requirements show 查看；要改由直属上级修改")
     unmarked = [g for g in (previous.profile.external_groups if previous else [])
@@ -414,8 +426,9 @@ def _request_onboarding(store: Store, actor: str) -> int:
 
 
 def cmd_handover(store: Store, args: argparse.Namespace) -> int:
-    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群、互通记忆的群和可以用的飞书审批。"""
+    """换上级、部门或审批人，规则见 docs/AUTH-DESIGN.md「交接」；也用来改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务的群、可以读文件的群、互通记忆的群、可以用的飞书审批和可以读的邮箱。"""
     try:
+        mailboxes = _mailboxes(args)
         added, grants, approvals = _documents(args.add_document), _write_grants(args), _approval_edits(args)
         asker_limits, own_rows = _limits(args)
     except ValueError as exc:
@@ -437,6 +450,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
         "approvals": approvals,
         "memory_circles": _circles(args),
+        "add_mailboxes": mailboxes or None, "remove_mailboxes": args.remove_mailbox,
     }
     if args.resend:
         if args.allow_same_approver or any(value is not None for value in changes.values()):
@@ -471,6 +485,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
         ("互通记忆的群", *map(_describe_circles, (old, new))),
         ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
+        ("可以读的邮箱", *(describe_mailboxes(p.mailboxes) for p in (old, new))),
     ):
         print(f"{label}：{before or '（无）'}"
               + (f" -> {after or '（无）'}" if after != before else "（不变）"))
@@ -1138,6 +1153,29 @@ def cmd_meeting(store: Store, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mail(store: Store, args: argparse.Namespace) -> int:
+    """查看登记的邮箱，核对读不读得到。不显示邮件内容；查邮件只能由档案点名的人私聊提出。"""
+    try:
+        mailboxes = store.load_onboarding().profile.mailboxes
+        if args.mail_action == "list":
+            print(describe_mailboxes(mailboxes) or "（没有登记邮箱，用 handover --mailbox 登记）")
+            return 0
+        mailbox = next((m for m in mailboxes if m.name == args.name), None)
+        if mailbox is None:
+            raise ValueError(f"没有登记过邮箱「{args.name}」")
+        adapter = FeishuAdapter.from_env()
+        ids = adapter.mail_ids(mailbox.address, 5)
+        print(f"能列出收件箱里的邮件（看了最近 {len(ids)} 封）")
+        if ids:
+            message = adapter.mail(mailbox.address, ids[0], "plain_text_full")
+            for label, key in (("主题", "subject"), ("来信地址", "head_from"), ("正文", "body_plain_text")):
+                print(f"  {label}：{'读得到' if message.get(key) else '没有读到，请检查对应的权限，或换一封信再试'}")
+    except (FeishuError, OSError, ValueError) as exc:
+        print(f"邮箱操作失败：{exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_approval(store: Store, args: argparse.Namespace) -> int:
     """飞书审批：查看登记、核对表单、订阅事件。代拟只能在群里提，提交只能由申请人在卡片上确认。"""
     try:
@@ -1507,6 +1545,22 @@ def _prechecking(store: Store, adapter: FeishuAdapter, notify) -> Prechecking:
         lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text))
 
 
+def _mailing(store: Store, adapter: FeishuAdapter) -> Mailing:
+    def notify(open_id: str, text: str, key: str) -> bool:
+        try:
+            adapter.send_private_text(open_id, text, key)
+            return True
+        except (FeishuError, OSError, ValueError) as exc:
+            print(f"[mail] 私聊没有送达：{exc}", file=sys.stderr)
+            return False
+
+    return Mailing(
+        store.coworker, store.people, adapter, store.audit,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
+        lambda open_id, title, lines: adapter.send_private_card(open_id, notice_card(title, lines)), notify)
+
+
 def _alert(store: Store, notify, text: str) -> bool:
     """私聊通知直属上级，返回是否送达。"""
     try:
@@ -1521,11 +1575,11 @@ def _auto_drafter(
     questions: bool, schedule: bool, only: list[str], private: PrivateChat | None = None,
     bot_id: Callable[[], str] = str, writing: Writing | None = None, tasking: Tasking | None = None,
     booking: Booking | None = None, applying: Applying | None = None,
-    prechecking: Prechecking | None = None,
+    prechecking: Prechecking | None = None, mailing: Mailing | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
-    if not profile.model_groups and not any(t.checks for t in profile.approval_types):
+    if not (profile.model_groups or profile.mailboxes or any(t.checks for t in profile.approval_types)):
         raise ValueError("档案未授权把任何群的消息发给模型，见 docs/MODEL-DESIGN.md")
     if ModelClient.from_env(profile.model_name).host != profile.model_host:
         raise ValueError("配置的模型服务与档案授权的不一致")
@@ -1600,7 +1654,7 @@ def _auto_drafter(
         lambda job, text: adapter.send_text(
             job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
-        applying, prechecking,
+        applying, prechecking, mailing,
     )
 
 
@@ -1794,7 +1848,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             return
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
-            if (not about_todo(message, taught, queued) and not about_meeting(message, queued)
+            if (not mail_in_group(message, taught, is_new) and not about_todo(message, taught, queued) and not about_meeting(message, queued)
                     and not about_approval(message, queued)
                     and not ask_to_write(message, taught, is_new, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
@@ -1872,6 +1926,27 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def ask_mail(message, queued: list) -> bool:
+        """档案点名的人私聊查邮件、拟回信，排队办理。其他人当普通私聊。"""
+        if drafter is None or not args.auto_draft or only or mailing.asker(message.sender_id) is None:
+            return False
+        text = private_question(message)
+        if parse_mail_request(text) is None:
+            return False
+        if drafter.queue.add(message, text, mail=True):
+            print(f"[mail] 收到邮件要求 {message.message_id}")
+            queued.append(message)
+            drafter.wake()
+        return True
+
+    def mail_in_group(message, told: list, is_new: bool) -> bool:
+        """在群里 @ 它查邮件：邮件不带到群里，私聊请本人改在私聊里说。"""
+        if parse_mail_request(question_for(message, bot_id)) is None or mailing.asker(message.sender_id) is None:
+            return False
+        if is_new:
+            told.append((message.sender_id, None, "邮件只在私聊里办，不带到群里。请在这里直接回我刚才那句话。"))
+        return True
+
     def answer_requirements(asked: list) -> None:
         for person, text in asked:
             if not text:
@@ -1915,6 +1990,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     booking = _booking(store, adapter, inbox, notify, lambda: bot_id)
     applying = _applying(store, adapter, inbox, notify, lambda: bot_id)
     prechecking = _prechecking(store, adapter, notify)
+    mailing = _mailing(store, adapter)
     if args.teach:
         try:
             bot_id = adapter.bot_open_id()
@@ -1930,7 +2006,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                     lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
-                lambda: bot_id, writing, tasking, booking, applying, prechecking)
+                lambda: bot_id, writing, tasking, booking, applying, prechecking, mailing)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -2059,7 +2135,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
-                return ask_privately(message, queued)
+                return ask_mail(message, queued) or ask_privately(message, queued)
             pending.append((message.sender_id, check))
             print("[people] 收到一个绑定请求，待核对（people list）")
             return True
@@ -2222,6 +2298,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     if args.auto_draft and (checked := [t.name for t in profile.approval_types if t.checks]):
         print(f"会预审的飞书审批：{'、'.join(checked)}（内容发给 {profile.model_host}，意见只私聊给审批人）"
               + ("；注意：用了 --groups 缩小范围，这次不预审" if only else ""))
+    if args.auto_draft and profile.mailboxes:
+        print(f"可以读的邮箱：{describe_mailboxes(profile.mailboxes)}（只在私聊里办，只读不发信）"
+              + ("；注意：用了 --groups 缩小范围，这次不处理" if only else ""))
     if args.auto_draft and profile.file_groups:
         sees = ModelClient.from_env(profile.model_name).images
         print(f"可以读文件和图片的群：{'、'.join(profile.file_groups)}（只读提问所指的；"
@@ -2343,6 +2422,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="只预审这些审批节点，逗号分隔；不写则每个节点都预审")
     p_init.add_argument("--precheck-table", action="append", nargs=2, metavar=("名称", "表格链接"),
                         help="审批人点按钮后，把预审结论登记到这张多维表格")
+    p_init.add_argument("--mailbox", action="append", nargs=3, metavar=("名称", "邮箱地址", "姓名"),
+                        help="登记一个可以读的邮箱：名称、邮箱地址、能私聊问它的人的姓名（逗号分隔）；建议用公共邮箱；"
+                             "邮件内容会发给模型；只读，不能发信；可写多次")
     p_init.add_argument("--file-groups", default="",
                         help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）")
@@ -2364,7 +2446,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2413,6 +2495,11 @@ def build_parser() -> argparse.ArgumentParser:
                             help="撤回一种审批，不再查、代拟和预审；可写多次")
     p_handover.add_argument("--remove-precheck", action="append", metavar="名称",
                             help="不再预审这种审批，查进度和代拟不变；可写多次")
+    p_handover.add_argument("--mailbox", action="append", nargs=3, metavar=("名称", "邮箱地址", "姓名"),
+                            help="登记一个可以读的邮箱：名称、邮箱地址、能私聊问它的人的姓名（逗号分隔）；建议用公共邮箱；"
+                                 "邮件内容会发给模型；同名的整条替换；只读，不能发信；可写多次")
+    p_handover.add_argument("--remove-mailbox", action="append", metavar="名称",
+                            help="撤回一个邮箱，立即不再读取；可写多次")
     p_handover.add_argument("--file-groups", default=None,
                             help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔，整份替换；"
                                  "填空字符串则全部收回")
@@ -2576,6 +2663,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_meeting_request.add_argument("number", type=int, help="会议号")
     p_meeting_request.add_argument("--by", default="admin", help="操作人（记审计）")
     p_meeting.set_defaults(func=cmd_meeting)
+
+    p_mail = sub.add_parser("mail", help="登记的邮箱（见 docs/MODEL-DESIGN.md）")
+    mail_sub = p_mail.add_subparsers(dest="mail_action", required=True)
+    mail_sub.add_parser("list", help="登记了哪些邮箱，谁能问")
+    p_mail_check = mail_sub.add_parser("check", help="核对读不读得到这个邮箱，不显示邮件内容")
+    p_mail_check.add_argument("name", help="登记的名称")
+    p_mail.set_defaults(func=cmd_mail)
 
     p_approval = sub.add_parser("approval", help="飞书审批的登记、代拟和预审（见 docs/MODEL-DESIGN.md）")
     approval_sub = p_approval.add_subparsers(dest="approval_action", required=True)

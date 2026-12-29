@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from .approval_types import ApprovalType, check_types
 from .documents import Document, check_documents
+from .mailboxes import Mailbox, check_mailboxes
 
 
 def _clean_list(values, field_name: str) -> list[str]:
@@ -85,6 +86,8 @@ class CoworkerProfile:
         task_groups 一样；写了预审清单的，审批单到了审批人手里就把内容发给模型预审，意见只私聊给审批人。
     memory_circles: 互通团队记忆的几组群，每组至少两个。同一组里的群可以互相使用记忆，不同组之间不传递；
         没写进来的群，记忆仍只在来源群使用。群须已在 model_groups 里，不能是敏感群或有外部人员的群。
+    mailboxes: 可以读的邮箱，各写明谁能问（见 mailboxes）。只在私聊里办，结果只给提出的人；只读，不能发信。
+        启用飞书认证时与审批人一起固定人员 ID。
     """
 
     name: str
@@ -113,6 +116,7 @@ class CoworkerProfile:
     meeting_groups: list[str] = field(default_factory=list)
     approval_types: list[ApprovalType] = field(default_factory=list)
     memory_circles: list[list[str]] = field(default_factory=list)
+    mailboxes: list[Mailbox] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -206,6 +210,9 @@ class CoworkerProfile:
             if guarded := [g for g in item.groups
                            if g in self.sensitive_groups or g in self.external_groups]:
                 raise ValueError(f"敏感群和有外部人员的群不能使用审批「{item.name}」: {guarded}")
+        check_mailboxes(self.mailboxes)
+        if self.mailboxes and not self.model_host:
+            raise ValueError("读邮箱须写明模型主机名和模型名")
         check_documents(self.documents)
         for doc in self.documents:
             if unknown := [g for g in doc.groups if g not in self.model_groups]:
@@ -254,6 +261,7 @@ class CoworkerProfile:
             **({"meeting_groups": list(self.meeting_groups)} if self.meeting_groups else {}),
             **({"approval_types": [t.to_dict() for t in self.approval_types]} if self.approval_types else {}),
             **({"memory_circles": [list(c) for c in self.memory_circles]} if self.memory_circles else {}),
+            **({"mailboxes": [m.to_dict() for m in self.mailboxes]} if self.mailboxes else {}),
         }
 
     @classmethod
@@ -289,4 +297,5 @@ class CoworkerProfile:
             meeting_groups=data.get("meeting_groups", []),
             approval_types=[ApprovalType.from_dict(item) for item in data.get("approval_types", [])],
             memory_circles=data.get("memory_circles", []),
+            mailboxes=[Mailbox.from_dict(item) for item in data.get("mailboxes", [])],
         )
