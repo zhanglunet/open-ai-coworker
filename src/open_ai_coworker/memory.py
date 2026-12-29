@@ -111,6 +111,10 @@ class AliasResolver:
             return None
         return urn
 
+    def names(self, entity: str) -> set[str]:
+        """某一类的全部写法，已换成小写。"""
+        return {alias for alias, urn in self._aliases.items() if f":{entity}:" in urn}
+
     def current(self, urn: str | None, entity: str) -> str | None:
         """编号现在代表谁：注册表里合并过的旧编号换成新编号，其他原样返回。
 
@@ -398,6 +402,11 @@ class MemoryStore:
         if policy is not None:
             entries, withheld = self.split_for_group(entries, for_group, policy)
         return {"entries": entries, "withheld_count": withheld}
+
+    def person_names(self) -> set[str]:
+        """别名表和条目里提到的人的各种写法，供导出时识别人名。"""
+        refs = {entry["about_person_ref"] for entry in self.list(include_superseded=True)} - {None}
+        return refs | self._resolver().names("Person")
 
     def history(self, entry_id: str) -> list[dict]:
         """纠正链：从最旧到最新，含全部版本，什么都不删。

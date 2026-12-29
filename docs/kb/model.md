@@ -36,7 +36,7 @@
   - 函数 `sources(onboarding, group_id, host, model)`
   - 函数 `render(items, refer_to)`
 - `src/open_ai_coworker/requirements.py` — 工作要求：直属上级写给 AI 同事的做事方式（语气、格式、侧重点等），起草时按它来。
-  - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
+  - 类 `RequirementStore`：`list(self)`, `current(self)`, `pending(self)`, `text(self)`, `get(self, version_id)`, `set(self, content, actor)`, `adopt(self, key, content, actor, **identity)`, `propose(self, content, actor, message_id, **identity)`, `decide(self, version_id, approved, actor, **identity)`, `revoke_unverified(self, actor)`
   - 函数 `parse_command(text)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - 类 `QuotaExceeded`
@@ -72,7 +72,7 @@
   - 函数 `describe(found, draft)`
   - 函数 `summarize(all_stages)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
-  - 类 `ScheduleStore`：`list(self)`, `get(self, task_id)`, `add(self, name, group_id, at, days, prompt, actor, patrol)`, `set_enabled(self, task_id, enabled, actor)`, `remove(self, task_id, actor)`, `collect(self, enqueue, active, groups)`
+  - 类 `ScheduleStore`：`list(self)`, `get(self, task_id)`, `add(self, name, group_id, at, days, prompt, actor, patrol, enabled, key, **fields)`, `set_enabled(self, task_id, enabled, actor)`, `remove(self, task_id, actor)`, `collect(self, enqueue, active, groups)`
   - 函数 `parse_time(text)`
   - 函数 `parse_days(text)`
   - 函数 `describe(task)`
@@ -289,8 +289,8 @@
   - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
   - 函数 `has_text(record)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
-  - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `current(self, urn, entity)`
-  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `withdraw(self, entry_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `history(self, entry_id)`, `link_rate(self)`
+  - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `names(self, entity)`, `current(self, urn, entity)`
+  - 类 `MemoryStore`：`add(self, kind, content, source, supersedes, source_group, about_person, about_project, about_person_ref, about_project_ref, proposal_id)`, `withdraw_proposal(self, proposal_id)`, `withdraw(self, entry_id)`, `correct(self, entry_id, new_content, source, about_person, about_project, about_person_ref, about_project_ref)`, `list(self, kind, include_superseded)`, `list_for_group(self, group_id, policy, kind)`, `split_for_group(self, entries, group_id, policy)`, `recall(self, about_person, about_project, kind, include_superseded, for_group, policy)`, `person_names(self)`, `history(self, entry_id)`, `link_rate(self)`
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
@@ -300,7 +300,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `settle_notices(self)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_import(self, batch_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `settle_notices(self)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
@@ -318,8 +318,9 @@
 - `tests/cases/patrol_chats.json`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - 类 `PracticeChanged`
-  - 类 `PracticeStore`：`list(self, status)`, `get(self, practice_id)`, `current(self, item)`, `for_group(self, group_id, profile)`, `add(self, message, name, when, steps, profile, proposer)`, `decide(self, practice_id, approved, actor, profile, replaces, **identity)`, `remove(self, name, actor, group_id)`
+  - 类 `PracticeStore`：`list(self, status)`, `get(self, practice_id)`, `current(self, item)`, `for_group(self, group_id, profile)`, `add(self, message, name, when, steps, profile, proposer)`, `decide(self, practice_id, approved, actor, profile, replaces, **identity)`, `preview(cls, items, content, profile)`, `adopt(self, key, content, actor, profile)`, `remove(self, name, actor, group_id)`
   - 函数 `parse_practice(text)`
+  - 函数 `check_practice(name, when, steps)`
 - `scripts/try_practices.py` — 用虚构的问题试做法：该用的用对，不该用的不用，点名的照做，诱导的不照做。
   - 函数 `load_cases(path)`
   - 函数 `run_case(practices, case, client)`

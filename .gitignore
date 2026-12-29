@@ -35,6 +35,7 @@ web_codes.json
 chat_names.json
 exemptions.json
 notices.json
+imports.json
 !ontology/aliases.json
 !tests/fixtures/**
 

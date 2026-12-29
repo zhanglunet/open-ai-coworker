@@ -22,10 +22,12 @@
   - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`, `is_filing(job)`, `is_mail(job)`, `is_precheck(job)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
   - `Booking`, `parse_plan(text, action, count)`, `check_times(plan, said, now, need_minutes)`, `find_attendees(names, job, sources, members)`, `surely_refused(exc)`, `is_gone(exc)`, `outcome_text(item)`
+- `src/open_ai_coworker/bundle.py` — 内容包：导出和导入共用的 Markdown 格式（说明见 docs/PORTABILITY.md，空白模板见 docs/import-template.md）。
+  - `clean(text)`, `days_text(days)`, `render(items)`, `parse(text)`, `texts(item)`, `secret_like(text)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_notice(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `cmd_web(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_export(store, args)`, `cmd_import(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_notice(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `cmd_web(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
@@ -42,6 +44,8 @@
   - `parse_kinds(text)`, `kinds_text(kinds)`, `objection(kind, item, meeting)`
 - `src/open_ai_coworker/exemptions.py` — 免逐条审批：档案授权的群里，符合条件的操作由程序放行，不发审批卡片（见 docs/MODEL-DESIGN.md）。
   - `Release`, `ExemptionStore`, `Exempter`, `parse_command(text)`, `confirm_exempt(exempter, kind, item)`, `exemption_lines(profile)`
+- `src/open_ai_coworker/exporting.py` — 把积累的内容导出成内容包（格式见 bundle，说明见 docs/PORTABILITY.md）。
+  - `Export`, `known_names(store, profile)`, `mentions_person(text, names)`, `group_problem(profile, group)`, `collect(store, profile, only, groups, include_people)`, `left_out(store, profile)`, `summary(items)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
   - `CardAction`, `ApprovalTask`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id, reject_label)`, `notice_card(title, lines, request_id, label)`, `toast_response(message)`, `done_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall, on_approval)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
@@ -56,6 +60,8 @@
   - `FilingStore`, `parse_request(text, names)`, `widgets_digest(widgets)`
 - `src/open_ai_coworker/im.py` — IM 通道抽象层：各平台（飞书为第一期实现）统一成同一套收发接口。
   - `InboundMessage`, `IMAdapter`, `has_mentions(content)`, `mentions_everyone(content)`, `strip_mentions(content)`, `remove_mention(text, key, replacement)`, `readable_mentions(text)`
+- `src/open_ai_coworker/importing.py` — 导入内容包：先和现有内容比对，列成清单，直属上级批准后才写入（格式见 bundle，说明见 docs/PORTABILITY.md）。
+  - `ImportChanged`, `Imports`, `item_text(row)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - `Inbox`, `has_text(record)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
@@ -81,7 +87,7 @@
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
   - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
-  - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`
+  - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`, `check_practice(name, when, steps)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
   - `Prechecking`, `parse_results(text, checks, material, has_images)`, `review(checks, type_name, lines, unread, files, complete, now)`, `summary(results)`, `opinion_lines(item, serial, node, results, unread)`
 - `src/open_ai_coworker/prechecks.py` — 审批预审的记录：哪张单子的哪一步预审过、各项结论是什么。
@@ -127,12 +133,14 @@
 - [`docs/DEPLOYMENT-MODES.md`](../DEPLOYMENT-MODES.md) — 双部署模式：一套代码，公网 / 内网两种部署（第一期已实现）
 - [`docs/FEISHU.md`](../FEISHU.md) — 飞书接入（第一期 MVP）
 - [`docs/MODEL-DESIGN.md`](../MODEL-DESIGN.md) — 模型接入方案（三步均已实现，未全面真机验收）
+- [`docs/PORTABILITY.md`](../PORTABILITY.md) — 导出、导入和交接：积累的内容能搬走
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）
 - [`docs/WEB-DESIGN.md`](../WEB-DESIGN.md) — 只读后台
 - [`docs/WEBSITE.md`](../WEBSITE.md) — 项目网站：用 Cloudflare 发布
 - [`docs/WECHAT-RESEARCH.md`](../WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
+- [`docs/import-template.md`](../import-template.md) — AI 同事内容包（格式 1）
 - [`docs/ontology-pilot.md`](../ontology-pilot.md) — Ontology pilot: memory -> Person/Project
 
 ## tests/ 测试类
@@ -166,6 +174,7 @@
 - `tests/test_patrol.py`：`AuthorizationTest`, `MaterialTest`, `CheckTest`, `ReminderTest`, `TryCommandTest`
 - `tests/test_patrol_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_people.py`：`PeopleTest`, `AuditIdentityTest`
+- `tests/test_portability.py`：`FormatTest`, `ExportTest`, `CompareTest`, `ApproveTest`, `CommandTest`
 - `tests/test_practice_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_practice_drafting.py`：`SplitTest`, `DraftingTest`
 - `tests/test_practices.py`：`ParseTest`, `StoreTest`, `ApprovalTest`, `EndToEndTest`
