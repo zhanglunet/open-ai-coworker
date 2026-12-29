@@ -41,6 +41,7 @@
   - 函数 `cmd_people(store, args)`
   - 函数 `cmd_feishu(store, args)`
   - 函数 `cmd_web(store, args)`
+  - 函数 `cmd_search(store, args)`
   - 函数 `build_parser()`
   - 函数 `main(argv)`
 

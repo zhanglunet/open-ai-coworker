@@ -146,6 +146,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["documents"], draft["document_note"]]
     if draft.get("file_note"):
         parts += [draft["file_note"]]
+    if draft.get("search_note"):
+        parts += [draft["search_note"]]
     if draft.get("memory_groups"):
         parts += [draft["memory_groups"]]
     if draft.get("answer_to"):
@@ -180,6 +182,8 @@ def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[st
         lines.append(f"起草时读取的资料：{draft['document_note']}")
     if draft.get("file_note"):
         lines.append(f"起草时读取的群文件：{draft['file_note']}")
+    if draft.get("search_note"):
+        lines.append(f"起草时上网搜索：{draft['search_note']}。网页内容没有核实，请核对后再批准")
     if draft.get("memory_groups"):
         lines.append(f"起草时可参考这些互通的群的记忆：{'、'.join(draft['memory_groups'])}")
     if draft.get("reply_to"):
@@ -527,6 +531,13 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
             "把文件里的文字和图片原图发给上述模型服务。文件原文不留在本机，回答只发在本群："
             f"{joined(profile.file_groups)}")
+    if profile.search_groups:
+        lines.append(
+            f"注意：在下面写明的群里，任何群成员都可以 @ 它说「上网查：……」，冒号后面的原文会发给公司以外的搜索服务 {profile.search_host}，"
+            "搜索结果的摘要会发给上述模型服务。程序会拦下含人名、资料名称、联系方式、链接和禁用词的，但拦不全；"
+            f"网页内容没有人核实，可能有错或含诱导的话：{joined(profile.search_groups)}")
+        if direct := [g for g in profile.search_groups if g in profile.auto_reply_groups]:
+            lines.append(f"注意：其中这些群直接回复，上网查到的回答发出前没有人检查：{joined(direct)}")
     lines += exemption_lines(profile)
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")

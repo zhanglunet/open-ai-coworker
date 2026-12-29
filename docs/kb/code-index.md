@@ -27,7 +27,7 @@
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_export(store, args)`, `cmd_import(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_notice(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `cmd_web(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_export(store, args)`, `cmd_import(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_notice(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `cmd_web(store, args)`, `cmd_search(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
@@ -85,7 +85,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_search(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_search(onboarding, group_id, host)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`, `check_practice(name, when, steps)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
@@ -104,6 +104,10 @@
   - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - `ScheduleStore`, `parse_time(text)`, `parse_days(text)`, `describe(task)`, `due_times(task, after, until)`, `next_time(task, now)`, `run_id(task, due)`
+- `src/open_ai_coworker/search_answer.py` — 根据搜索结果回答「上网查：……」（方案见 docs/MODEL-DESIGN.md）。
+  - `SearchReply`, `compose(text, query, pages)`, `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
+- `src/open_ai_coworker/search_service.py` — 上网搜索：认出「上网查：……」、检查搜索词能不能发出去、调用博查搜索（方案见 docs/MODEL-DESIGN.md）。
+  - `SearchError`, `QueryRefused`, `_Busy`, `Page`, `SearchClient`, `parse_request(text)`, `blocked_words(env)`, `check_query(query, private)`, `safe_url(value)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - `make_private_dir(path)`, `private_opener(path, flags)`, `tighten(directory, names)`, `file_lock(path, suffix)`, `write_json(path, data)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
@@ -188,6 +192,7 @@
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
+- `tests/test_search.py`：`ParseTest`, `QueryTest`, `UrlTest`, `ClientTest`, `ProfileTest`, `UsageTest`, `ComposeTest`, `AnswerTest`, `EndToEndTest`
 - `tests/test_shared_memory.py`：`RuleTest`, `FlowTest`
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`

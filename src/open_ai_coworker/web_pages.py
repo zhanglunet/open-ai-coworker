@@ -292,7 +292,8 @@ def access(view: View, params: dict[str, str]) -> Html:
     active = view.onboarding.is_active
     columns = (("发给模型", profile.model_groups), ("直接回复", profile.auto_reply_groups),
                ("巡检", profile.patrol_groups), ("读文件", profile.file_groups),
-               ("建任务", profile.task_groups), ("约会议", profile.meeting_groups))
+               ("建任务", profile.task_groups), ("约会议", profile.meeting_groups),
+               ("上网搜索", profile.search_groups))
     paused = view.store.exemptions.paused()
     rows = []
     for group in profile.group_allowlist:

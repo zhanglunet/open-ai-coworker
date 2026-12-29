@@ -18,11 +18,13 @@
   - 函数 `may_ask(profile, document, person)`
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_files(profile, draft)`
+  - 函数 `check_draft_search(profile, draft)`
   - 函数 `check_draft_memories(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
+  - 函数 `authorize_search(onboarding, group_id, host)`
   - 函数 `authorize_filing(onboarding, group_id, code)`
   - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
