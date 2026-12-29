@@ -223,6 +223,8 @@ class JobQueue:
         # 平台可能延迟推送，按消息本身的时间判断是否过时
         asked_at = min(message.created_at or now, now)
         extra = {"private_to": private_to} if private_to else {"asker": message.sender_id}
+        if message.thread_id and not private_to:  # 在话题里问的，回答时优先看这个话题
+            extra.update(thread_id=message.thread_id, root_id=message.root_id)
         if files_from:
             extra["files_from"] = list(files_from)
         if write_to:

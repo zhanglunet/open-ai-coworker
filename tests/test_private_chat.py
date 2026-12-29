@@ -18,7 +18,7 @@ from open_ai_coworker.onboarding import ACTIVE, AUTH_FEISHU, Onboarding  # noqa:
 from open_ai_coworker.permissions import (  # noqa: E402
     authorize_auto_reply, authorize_draft, authorize_private_chat, authorize_private_reply,
 )
-from open_ai_coworker.private_chat import FAILED_NOTE, private_question  # noqa: E402
+from open_ai_coworker.private_chat import FAILED_NOTE, NEW_CHAT_NOTE, parse_new_chat, private_question  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
 from test_autodraft import EndToEndTest as AutoDraftEndToEnd  # noqa: E402
 
@@ -90,6 +90,15 @@ class PolicyTest(unittest.TestCase):
         for bad in (item(" "), item(chat_type="group"), item(sender_type="app"),
                     item(message_type="image"), item(message_id="")):
             self.assertEqual(private_question(bad), "")
+
+
+    def test_new_chat_wording(self):
+        for text in ("新对话", " 新对话。", "开始新对话", "开个新话题", "新的会话！"):
+            self.assertEqual(parse_new_chat(text), "", text)
+        self.assertEqual(parse_new_chat("新对话：官网谁负责？"), "官网谁负责？")
+        self.assertEqual(parse_new_chat("新对话\n官网谁负责？"), "官网谁负责？")
+        for text in ("新对话是什么意思", "怎么开新对话？", "新话题群谁管", ""):
+            self.assertIsNone(parse_new_chat(text), text)
 
 
 class EndToEndTest(AutoDraftEndToEnd):
@@ -223,6 +232,31 @@ class EndToEndTest(AutoDraftEndToEnd):
         system, material = self.prompt()
         self.assertNotIn("记忆g1", system)
         self.assertNotIn("之前的问答", material)
+
+    def test_new_chat_drops_earlier_answers(self):
+        self.grant()
+        self.store.memory.add("fact", "记忆g1", "x", source_group="g1")
+        self.ask(self.private(age=30))
+        start = self.private("新对话", message_id="om_n", age=20)
+        with self.running_server("--auto-draft") as post:
+            post("", payload=start)
+            post("", payload=start)  # 重复推送只说一次
+            post("", payload=self.private("新对话", sender="ou_li", message_id="om_n2"))  # 没点名的不回应
+        self.assertEqual(self.sent, [("open_id", "ou_wang", "text", {"text": NEW_CHAT_NOTE})])
+        self.assertEqual(len(self.calls), 1)  # 不调用模型
+        self.ask(self.private("什么时候完成？", message_id="om_p2", age=10))
+        system, material = self.prompt()
+        self.assertNotIn("之前的问答", material)
+        self.assertIn("记忆g1", system)
+        self.ask(self.private("还有呢？", message_id="om_p3", age=5))
+        self.assertEqual([item["问"] for item in self.prompt()[1]["之前的问答"]], ["什么时候完成？"])
+        # 说「新对话」之前问的、之后才轮到处理的，仍接着原来的
+        self.ask(self.private("那谁来做？", message_id="om_p4", age=25))
+        self.assertEqual([item["问"] for item in self.prompt()[1]["之前的问答"]], ["谁负责官网？"])
+        self.ask(self.private("新对话：官网呢？", message_id="om_p5"))
+        self.assertEqual(self.prompt()[1]["要回复的问题"], "官网呢？")
+        self.assertNotIn("之前的问答", self.prompt()[1])
+        self.assertEqual(len(self.store.drafts.list("sent")), 5)  # 记录都在
 
     def resume(self, message_id):
         """上次存完并放行了草稿、还没发出就中断，重启后接着处理。"""

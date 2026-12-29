@@ -28,7 +28,8 @@
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
   - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id, note)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
+  - 函数 `topic_messages(inbox, group_id, exclude_id, thread_id, root_id, bot_id)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service, thread_id, root_id)`
 - `src/open_ai_coworker/abilities.py` — 功能清单：按本群现在的授权和服务的启动选项，列出能用什么、怎么用、哪些没开通（见 drafting）。
   - 类 `Service`
   - 类 `Ability`
@@ -91,8 +92,10 @@
   - 函数 `is_internal_chat(chat)`
   - 函数 `basis(note)`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `ChatStarts`：`add(self, message)`, `before(self, chat_id, asked_at)`
   - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`
   - 函数 `private_question(message)`
+  - 函数 `parse_new_chat(text)`
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - 类 `Link`
   - 类 `Document`：`create(cls, name, url, groups, write_groups, askers, own_column)`, `restricted(self)`, `link(self)`, `to_dict(self)`
@@ -286,7 +289,7 @@
   - 函数 `remove_mention(text, key, replacement)`
   - 函数 `readable_mentions(text)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
-  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now)`
+  - 类 `Inbox`：`append(self, message)`, `recent(self, chat_id, limit, max_age_seconds, text_only, now, wanted)`
   - 函数 `has_text(record)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - 类 `AliasResolver`：`from_file(cls, path)`, `resolve(self, ref, entity)`, `names(self, entity)`, `current(self, urn, entity)`
@@ -294,7 +297,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns, memory_groups)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -368,7 +371,7 @@
 - `tests/test_model.py`：`ModelClientTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_exemptions.py`：`GrantTest`, `ObjectionTest`, `EndToEndTest`
-- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TopicTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_abilities.py`：`ListTest`, `PromptTest`, `ServeTest`
 - `tests/test_autodraft.py`：`QuestionTest`, `FeishuReplyTest`, `WorkerTest`, `EndToEndTest`
 - `tests/test_responsive.py`：`NoteTest`, `RecallTest`, `ParallelTest`, `TimingTest`, `FeishuApiTest`, `ServiceTest`

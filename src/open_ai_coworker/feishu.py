@@ -430,6 +430,7 @@ class FeishuAdapter:
                 sender_type=sender.get("sender_type") or "",
                 created_at=_seconds(item.get("create_time")),
                 reply_to=item.get("parent_id") or "",
+                thread_id=item.get("thread_id") or "", root_id=item.get("root_id") or "",
             )
 
     # ---- 读群里发的文件和图片（只在有人提问时读，见 file_reader） ----
@@ -893,6 +894,7 @@ class FeishuAdapter:
             sender_type=(event.get("sender") or {}).get("sender_type") or "",
             created_at=_seconds(message.get("create_time")),
             reply_to=message.get("parent_id") or "",
+            thread_id=message.get("thread_id") or "", root_id=message.get("root_id") or "",
         )
 
 

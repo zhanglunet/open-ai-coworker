@@ -64,6 +64,7 @@ class DraftQueue:
         answer_to: str = "", answer_person: dict | None = None,
         own_columns: dict[str, str] | None = None,
         memory_groups: Collection[str] = (),
+        asked_at: float = 0.0,
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -75,7 +76,7 @@ class DraftQueue:
         about 是巡检提醒所提到的消息 ID，用来避免重复提醒。
         practice_ids 是起草时参考的做法版本，practice_note 是给审批人看的说明。
         private_to 是私聊提问人的名册人员 ID，此时 group_id 是私聊会话的 ID；
-        source_groups 是起草时可以用到内容的群。
+        source_groups 是起草时可以用到内容的群；asked_at 是私聊提问的时间，用来分清是不是「新对话」之前问的。
         documents 是起草时读到的资料的链接，批准和发送时据此核对授权；
         document_note 是给审批人看的说明。
         answer_to 是群里提问人的 open_id：用到了限定范围的资料，只能私聊发给本人，不发到群里；
@@ -117,6 +118,7 @@ class DraftQueue:
             "source_groups": list(source_groups),
             "documents": list(documents),
             "document_note": document_note,
+            **({"asked_at": asked_at} if asked_at else {}),
             **({"todo": todo} if todo else {}),
             **({"file_note": file_note} if file_note else {}),
             **({"memory_groups": list(memory_groups)} if memory_groups else {}),

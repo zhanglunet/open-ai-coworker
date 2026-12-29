@@ -23,7 +23,7 @@ from open_ai_coworker import (  # noqa: E402
 )
 from open_ai_coworker.approvals import _profile_lines  # noqa: E402
 from open_ai_coworker.cli import Store  # noqa: E402
-from open_ai_coworker.drafting import format_time, generate_reply  # noqa: E402
+from open_ai_coworker.drafting import format_time, generate_reply, topic_messages  # noqa: E402
 from open_ai_coworker.usage import QuotaExceeded, UsageLog  # noqa: E402
 from test_governance import TempDirCase  # noqa: E402
 from test_model import FakeServerCase, reply  # noqa: E402
@@ -100,6 +100,44 @@ class InboxRecentTest(TempDirCase):
 
     def test_missing_file(self):
         self.assertEqual(Inbox(self.dir / "none.jsonl").recent("g1", 20, 86400), [])
+
+
+class TopicTest(TempDirCase):
+    def setUp(self):
+        super().setUp()
+        self.inbox = Inbox(self.dir / "inbox.jsonl")
+
+    def write(self, *items):
+        """(消息 ID, 话题 ID, 几小时前)，按先后排列。话题 ID 为 None 的是没有这一项的旧记录。"""
+        now = datetime.now(timezone.utc)
+        with self.inbox.path.open("a", encoding="utf-8") as fh:
+            for message_id, thread, hours in items:
+                fh.write(json.dumps({
+                    "received_at": (now - timedelta(hours=hours)).isoformat(), "chat_id": "g1",
+                    "sender_id": "ou_a", "text": message_id, "message_id": message_id,
+                    "message_type": "text", **({} if thread is None else {"thread_id": thread}),
+                }) + "\n")
+
+    def read(self, root="root"):
+        topic, others, note = topic_messages(self.inbox, "g1", "ask", "t1", root)
+        return [m["内容"] for m in topic], [m["内容"] for m in others], note
+
+    def test_older_topic_messages_and_old_records(self):
+        self.write(("too-old", "t1", 200), ("root", None, 100), ("other-old", "", 90),
+                   ("a", "t1", 80), ("other", None, 2), ("ask", "t1", 0))
+        self.assertEqual(self.read(), (["root", "a"], ["other"], ""))
+
+    def test_long_topic_keeps_root_and_says_so(self):
+        self.write(("root", "", 9), *((f"m{i}", "t1", 8) for i in range(30)), ("other", "", 1))
+        topic, others, note = self.read()
+        self.assertEqual((topic[0], topic[1], topic[-1], len(topic)), ("root", "m11", "m29", 20))
+        self.assertEqual(others, [])  # 没有空位就不放话题以外的
+        self.assertIn("开头之后有 11 条没有放进来", note)
+
+    def test_root_not_seen(self):
+        self.write(("a", "t1", 3))
+        self.assertIn("没有看到开头", self.read()[2])
+        self.assertEqual(self.read(root="")[2], "")  # 提问本身就是开头
 
 
 class TimeTest(TempDirCase, FakeServerCase):
@@ -297,8 +335,8 @@ class ModelTryTest(TempDirCase, FakeServerCase):
         """在 method 执行时由另一个命令改动档案。"""
         original = getattr(Inbox, method)
 
-        def wrapper(inbox, *args):
-            result = original(inbox, *args)
+        def wrapper(inbox, *args, **kwargs):
+            result = original(inbox, *args, **kwargs)
             self.assertEqual(self.cli(*revoke), 0)
             return result
 
@@ -313,7 +351,7 @@ class ModelTryTest(TempDirCase, FakeServerCase):
         # g1 仍获准，但已取出的 g2 记忆不再获准，整次作废
         self.init(*MODEL, "--model-groups", "g1,g2")
 
-        def narrow(inbox, *args):
+        def narrow(inbox, *args, **kwargs):
             self.init(*MODEL, "--model-groups", "g1", "--force")
             return []
 

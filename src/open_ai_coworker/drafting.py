@@ -36,6 +36,8 @@ from .usage import QUESTION, SCHEDULE, UsageLog
 
 MAX_MESSAGES = 20
 MAX_MESSAGE_AGE_SECONDS = 24 * 3600
+MAX_TOPIC_AGE_SECONDS = 7 * 86400  # 话题常常隔几天才接着说
+MAX_TOPIC_SCAN = 1000  # 数一数话题里省略了多少条，最多数到这里
 MAX_MESSAGE_CHARS = 1000
 MAX_MEMORY_CHARS = 6000
 MAX_QUESTION_CHARS = 2000
@@ -130,6 +132,13 @@ SPEAKER_RULE = """\
 只有这样的说法，请向本人确认。这一条只管同意、批准、答应这类表态；分工、进度、时间安排等\
 一般信息照常按群消息直接回答，不要因为是别人说的就加上「只是转述」「未经核实」。"""
 
+
+_TOPIC_RULE = """
+- 这个问题是在群里的一个话题中问的。材料里的「本话题消息」是这个话题里的消息，每一项的读法和「近期消息」相同，\
+「成员N」的编号也通用。问题里的「这个」「上面」「刚才」指的是本话题的内容，先按本话题回答。\
+没有「本话题消息」这一项，就是话题里还没看到别的消息，不要拿「近期消息」去猜「这个」指什么。
+- 「近期消息」是同一个群里这个话题以外的消息，可能在说别的事。本话题里没有答案、它又确实相关时才用，并说明是话题以外说的。
+- 有「话题说明」的，本话题没有看全，据此回答时要讲明；尤其不能据此断定「没有人说过」。"""
 
 _SHARED_MEMORY_RULE = """
 - 团队记忆里「来源」写着「别的群」的，是和本群互通记忆的群记下的，可以作为回答的依据，用到时说明是别的群记下的；\
@@ -344,12 +353,53 @@ def recent_messages(
 ) -> list[dict]:
     """note(收件箱记录) 返回要随这条消息附上的、由程序核对过的情况。"""
     speakers: dict[str, str] = {}
+    records = inbox.recent(
+        group_id, MAX_MESSAGES, MAX_MESSAGE_AGE_SECONDS,
+        wanted=lambda record: not exclude_id or record.get("message_id") != exclude_id)
+    return _written(records, speakers, bot_id, note)
+
+
+def topic_messages(
+    inbox: Inbox, group_id: str, exclude_id: str, thread_id: str, root_id: str = "", bot_id: str = "",
+) -> tuple[list[dict], list[dict], str]:
+    """在话题里提问时：(本话题的消息, 本话题以外的近期消息, 没看全的说明)。
+
+    本话题的优先，回看得也更久；合计不超过 MAX_MESSAGES 条，有空位才放话题以外的。
+    开头那条往往是在说什么事，太长要省略时留着它。它可能是先发到群里、后来才有人在
+    下面开话题的，落盘时没有话题 ID，所以另按 root_id 认。
+    """
+    def is_question(record: dict) -> bool:
+        return bool(exclude_id) and record.get("message_id") == exclude_id
+
+    def is_root(record: dict) -> bool:
+        return bool(root_id) and record.get("message_id") == root_id
+
+    def in_topic(record: dict) -> bool:
+        return record.get("thread_id") == thread_id or is_root(record)
+
+    topic = inbox.recent(group_id, MAX_TOPIC_SCAN, MAX_TOPIC_AGE_SECONDS,
+                         wanted=lambda record: in_topic(record) and not is_question(record))
+    notes = []
+    if root_id and not any(map(is_root, topic)):
+        notes.append("没有看到开头那条消息（可能太早，或者是图片、文件）")
+    if (omitted := len(topic) - MAX_MESSAGES) > 0:
+        root = [record for record in topic if is_root(record)]
+        rest = [record for record in topic if not is_root(record)]
+        topic = root + rest[-(MAX_MESSAGES - len(root)):]
+        notes.append(f"消息较多，{'开头之后' if root else '前面'}有 {omitted} 条没有放进来")
+    others = inbox.recent(group_id, MAX_MESSAGES - len(topic), MAX_MESSAGE_AGE_SECONDS,
+                          wanted=lambda record: not in_topic(record) and not is_question(record))
+    speakers: dict[str, str] = {}
+    return _written(topic, speakers, bot_id), _written(others, speakers, bot_id), "；".join(notes)
+
+
+def _written(
+    records: list[dict], speakers: dict[str, str], bot_id: str,
+    note: Callable[[dict], dict] = lambda record: {},
+) -> list[dict]:
+    """写成发给模型的样子。speakers 是发言人 ID -> 编号，会随之补充。"""
     messages = []
-    records = [
-        record for record in inbox.recent(group_id, MAX_MESSAGES + 1, MAX_MESSAGE_AGE_SECONDS)
-        if not exclude_id or record.get("message_id") != exclude_id
-    ]
-    for record in records[-MAX_MESSAGES:]:
+    for record in records:
         speaker = speakers.setdefault(record.get("sender_id", ""), f"成员{len(speakers) + 1}")
         text = clip(_text(record, bot_id), MAX_MESSAGE_CHARS)
         messages.append({
@@ -408,6 +458,8 @@ def generate_reply(
     asker: str = "",
     asker_person: dict | None = None,
     service: Service | None = None,
+    thread_id: str = "",
+    root_id: str = "",
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
@@ -421,6 +473,7 @@ def generate_reply(
     asker 是提问人的 open_id，asker_person 是其在名册里的记录，用来判定限定了谁能问的资料；
     不给就当作不能问，和没有登记一样。用到这种资料的，返回的 private 为真，不能发在群里。
     service 是服务的启动选项，写进功能清单；不给表示不知道，相应的功能不写。
+    thread_id 是提问所在的话题，root_id 是话题开头那条消息；给了就优先用这个话题里的消息。
     purpose 只用于用量统计，不填则按 scheduled 记为定时任务或群里提问。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
@@ -444,7 +497,11 @@ def generate_reply(
     work_requirements = requirements_text()
     chosen, named = _practices(profile, group_id, practices, question)
     memories, memory_groups = _memories(profile, group_id, memory)
-    recent = recent_messages(inbox, group_id, message_id, bot_id)
+    topic, topic_note = [], ""
+    if thread_id:
+        topic, recent, topic_note = topic_messages(inbox, group_id, message_id, thread_id, root_id, bot_id)
+    else:
+        recent = recent_messages(inbox, group_id, message_id, bot_id)
     facts = learned(group_id) if learned is not None and authorize_learning(
         onboarding, group_id, client.host, client.model).allowed else []
 
@@ -475,6 +532,8 @@ def generate_reply(
             names="、".join(f"「{doc.name}」" for doc in can_write)) if can_write else _NO_WRITE_RULE
     instructions = _SCHEDULED_INSTRUCTIONS if scheduled else _INSTRUCTIONS
     material = {"近期消息": recent} if scheduled else {"近期消息": recent, "要回复的问题": readable_mentions(question)}
+    material = {**({"本话题消息": topic} if topic else {}),
+                **({"话题说明": topic_note} if topic_note else {}), **material}
     lines = len(question.splitlines())
     if not scheduled and lines > 1:
         material["问题说明"] = f"「要回复的问题」共 {lines} 行，全部由提问人一个人发送"
@@ -497,7 +556,7 @@ def generate_reply(
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
-            learned=(_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
+            learned=(_TOPIC_RULE if thread_id else "") + (_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
@@ -541,7 +600,7 @@ def generate_reply(
         note = "、".join(
             f"{item['name']}（第 {item['version']} 版，{'点名' if named else '模型自选'}）"
             for item in used)
-    return Reply(completion, len(recent), len(memories), bool(work_requirements),
+    return Reply(completion, len(topic) + len(recent), len(memories), bool(work_requirements),
                  len(chosen), [item["id"] for item in used],
                  learned_count=len(facts), practice_note=note,
                  documents=[r.document.url for r in readings if not r.error],

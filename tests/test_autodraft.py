@@ -87,9 +87,10 @@ class FeishuReplyTest(ApprovalCase):
     def test_parsed_reply_to(self):
         payload = {"header": {"event_type": "im.message.receive_v1", "token": "verify-me"},
                    "event": {"message": {"chat_id": "g1", "message_id": "om_3", "content": "{}",
-                                         "root_id": "om_1", "parent_id": "om_2"}}}
+                                         "root_id": "om_1", "parent_id": "om_2", "thread_id": "omt_1"}}}
         parsed = make_adapter(FakeTransport([])).parse_event(payload)
         self.assertEqual(parsed.reply_to, "om_2")  # 直接回复的那条，不是话题的第一条
+        self.assertEqual((parsed.root_id, parsed.thread_id), ("om_1", "omt_1"))
 
 
 class WorkerTest(ApprovalCase):
@@ -332,6 +333,44 @@ class EndToEndTest(FeishuCase, FakeServerCase):
             self.cli("model", "jobs")
         self.assertIn("累计 1 条：批准 1", out.getvalue())
         self.assertRegex(out.getvalue(), "排队 .*、准备 .*、模型 .*、发送 .*、审批 ")
+
+    def test_topic_question_puts_its_topic_first(self):
+        def said(text, message_id, **where):
+            payload = self.event(text, mention="ou_other", message_id=message_id, age=600)
+            payload["event"]["message"].update(where)
+            return payload
+
+        topic = {"thread_id": "omt_1", "root_id": "om_root"}
+        with self.running_server("--auto-draft") as post:
+            for payload in (
+                said("官网改版放这里说", "om_root"),  # 先发在群里，后来才有人在下面开话题
+                said("午饭吃什么", "om_0"),
+                said("先改首页", "om_t1", **topic),
+                said("别的话题", "om_t2", thread_id="omt_2", root_id="om_x"),
+            ):
+                post("", payload=payload)
+            question = self.event()
+            question["event"]["message"].update(topic)
+            post("", payload=question)
+            self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
+        system, user = json.loads(self.calls[0][2])["messages"]
+        material = json.loads(user["content"])
+        self.assertEqual([m["内容"] for m in material["本话题消息"]], ["官网改版放这里说", "先改首页"])
+        self.assertEqual([m["内容"] for m in material["近期消息"]], ["午饭吃什么", "别的话题"])
+        self.assertNotIn("话题说明", material)
+        self.assertIn("本话题消息", system["content"])
+        self.assertNotIn("omt_", self.calls[0][2] if isinstance(self.calls[0][2], str) else self.calls[0][2].decode())
+
+    def test_question_opening_a_topic(self):
+        with self.running_server("--auto-draft") as post:
+            post("", payload=self.event("午饭吃什么", mention="ou_other", message_id="om_0", age=60))
+            question = self.event("@_user_1 这个定了吗")
+            question["event"]["message"]["thread_id"] = "omt_1"
+            post("", payload=question)
+            self.wait_for(lambda: self.jobs() and self.jobs()[0]["status"] == "done")
+        system, user = json.loads(self.calls[0][2])["messages"]
+        self.assertNotIn("本话题消息", json.loads(user["content"]))
+        self.assertIn("不要拿「近期消息」去猜", system["content"])  # 仍要说清那些是话题以外的
 
     def test_mention_placeholders_are_readable(self):
         """占位符不发给模型：@ 本机器人写成「@你」，@ 别人不给姓名。"""
