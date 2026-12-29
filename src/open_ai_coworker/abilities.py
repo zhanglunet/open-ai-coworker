@@ -14,7 +14,7 @@ from .exemption_rules import MEETING, SCHEDULE, TODO, WRITE
 from .file_text import pdf_available
 from .onboarding import Onboarding
 from .permissions import (
-    authorize_filing, authorize_learning, authorize_meeting, authorize_search, authorize_todo, authorize_write,
+    authorize_filing, authorize_learning, authorize_meeting, authorize_minutes, authorize_search, authorize_todo, authorize_write,
 )
 from .schedules import describe
 
@@ -28,6 +28,7 @@ TASKS = "建飞书任务并跟进"
 MEETINGS = "查忙闲、约会议"
 FILINGS = "查飞书审批进度、代拟审批单"
 SEARCH = "上网查公开资料"
+MINUTES = "读妙记，整理会议结论和待办"
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,9 @@ def abilities(
     add(SEARCH, authorize_search(onboarding, group_id).allowed,
         "@ 我说「上网查：要查的内容」，回答附网页链接；不写「上网查：」就不会上网。冒号后面的话会原样发给公司以外的搜索服务，"
         "请不要写内部信息。", guarded)
+    add(MINUTES, authorize_minutes(onboarding, group_id).allowed,
+        "妙记的所有者 @ 我并附上妙记链接，可以再写上想问的事；别人的妙记要请所有者来发。"
+        "回答都要经负责人批准才会发出，待办只列出来，不会自动建任务。", guarded)
     add(FILINGS, authorize_filing(onboarding, group_id).allowed,
         "@ 我说「我的审批」查进度，说「提交审批「审批名称」：要填的内容」代拟，申请人本人确认后才提交。"
         f"能提的审批有：{_names(types_for(profile.approval_types, group_id))}。", guarded)

@@ -39,12 +39,14 @@
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_files(profile, draft)`
   - 函数 `check_draft_search(profile, draft)`
+  - 函数 `check_draft_minutes(profile, draft)`
   - 函数 `check_draft_memories(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
   - 函数 `authorize_search(onboarding, group_id, host)`
+  - 函数 `authorize_minutes(onboarding, group_id)`
   - 函数 `authorize_filing(onboarding, group_id, code)`
   - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
@@ -59,7 +61,7 @@
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
   - 函数 `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - 类 `AuditLog`：`append(self, actor, action, target, detail, via, auth, actor_id, request_id, event_id)`, `tail(self, n)`, `all(self)`

@@ -164,6 +164,13 @@ def check_draft_search(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "上网搜索的授权有效")
 
 
+def check_draft_minutes(profile: CoworkerProfile, draft: dict) -> Decision:
+    """收回整理会议纪要的授权后，据此写的草稿不能再批准或发送。"""
+    if draft.get("minutes_note") and draft["group_id"] not in profile.minutes_groups:
+        return Decision(False, "起草时读过妙记，现在已不能在该群使用妙记，请重新起草")
+    return Decision(True, "读妙记的授权有效")
+
+
 def check_draft_memories(profile: CoworkerProfile, draft: dict) -> Decision:
     """收回互通后，用到别的群记忆的草稿不能再批准或发送。"""
     policy = PermissionPolicy(profile)
@@ -176,7 +183,7 @@ def check_draft_memories(profile: CoworkerProfile, draft: dict) -> Decision:
 def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
     """草稿内容的来源，现在是否仍可以在该群使用。"""
     for check in (check_external_mark, check_draft_documents, check_draft_files, check_draft_search,
-                  check_draft_memories):
+                  check_draft_minutes, check_draft_memories):
         decision = check(profile, draft)
         if not decision.allowed:
             return decision
@@ -223,6 +230,11 @@ def authorize_search(onboarding: Onboarding, group_id: str, host: str = "") -> D
     if decision.allowed and host and host != onboarding.profile.search_host:
         return Decision(False, "搜索服务与档案授权的不一致")
     return decision
+
+
+def authorize_minutes(onboarding: Onboarding, group_id: str) -> Decision:
+    """能否在该群读妙记、整理结论和待办。只看档案；提问人是不是妙记的所有者由 minutes 向飞书核对。"""
+    return _authorize_request(onboarding, group_id, onboarding.profile.minutes_groups, "整理会议纪要")
 
 
 def authorize_filing(onboarding: Onboarding, group_id: str, code: str = "") -> Decision:
@@ -293,6 +305,8 @@ def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:
         return Decision(False, "只有回复群成员提问才能免逐条审批")
     if draft["created_by"] != profile.name or draft.get("allow_mentions"):
         return Decision(False, "人工录入或会 @ 人的草稿须逐条审批")
+    if draft.get("minutes_note"):  # 会上的话未必适合全群看，自动转写也常认错人
+        return Decision(False, "根据妙记写的回复须逐条审批")
     return Decision(True, "档案已授权在该群直接回复")
 
 

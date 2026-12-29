@@ -57,6 +57,7 @@ FREEBUSY_PATH = "/open-apis/calendar/v4/freebusy/batch"
 APPROVALS_PATH = "/open-apis/approval/v4/approvals/{}"
 INSTANCES_PATH = "/open-apis/approval/v4/instances"
 MAILS_PATH = "/open-apis/mail/v1/user_mailboxes/{}/messages"
+MINUTE_PATH = "/open-apis/minutes/v1/minutes/{}"
 MAIL_PAGE = 20  # 飞书一页最多给 20 封
 # 审批附件的地址由飞书给出，只从飞书自己的域名下载
 _FILE_HOST = re.compile(r"([a-z0-9-]+\.)+(feishu\.cn|feishucdn\.com|larkoffice\.com)")
@@ -689,6 +690,28 @@ class FeishuAdapter:
         if not message:
             raise FeishuError("读取邮件的响应里没有邮件")
         return message
+
+    # ---- 妙记（只读提问人指明的那一份，见 minutes） ----
+
+    def minute(self, token: str) -> dict:
+        """一份妙记的标题、所有者（open_id）、时间等，不含内容。"""
+        path = MINUTE_PATH.format(urllib.parse.quote(token, safe=""))
+        return self._fetch("GET", path, "读取妙记信息", {"user_id_type": "open_id"}).get("minute") or {}
+
+    def minute_transcript(self, token: str, limit: int) -> bytes:
+        """妙记的文字记录，纯文本，带发言人和时间。"""
+        path = MINUTE_PATH.format(urllib.parse.quote(token, safe="")) + "/transcript"
+        query = urllib.parse.urlencode({"need_speaker": "true", "need_timestamp": "true", "file_format": "txt"})
+        data = self._download(f"{self._base_url}{path}?{query}",
+                              {"Authorization": f"Bearer {self.tenant_access_token()}"}, limit)
+        if data.lstrip().startswith(b"{"):  # 出错时可能仍是 HTTP 200，内容是错误信息
+            try:
+                code = json.loads(data).get("code")
+            except ValueError:
+                code = None
+            if isinstance(code, int) and code != 0:
+                raise FeishuError(f"读取妙记文字记录失败：code={code}", code)
+        return data
 
     def send_text(
         self, chat_id: str, content: str, dedup_key: str = "", reply_to: str = ""

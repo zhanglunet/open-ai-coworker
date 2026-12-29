@@ -152,6 +152,10 @@ from .search_service import (
     API_KEY_ENV as SEARCH_KEY_ENV, HOST as SEARCH_HOST, SearchClient, SearchError, blocked_words,
     parse_request as parse_search_request,
 )
+from .minutes import (
+    MinutesReader, answer as answer_from_minutes, has_link as has_minutes_link,
+    parse_request as parse_minutes_request, parse_transcript,
+)
 from .usage import DAY, MONTH, PRICES_ENV, PURPOSE_NAMES, SCHEDULE, TRY, Call, UsageLog
 from .web_login import ChatNames, LoginCodes, is_login_command, supervisor_for_login
 from .writing import Writing, refusal
@@ -401,6 +405,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             exemptions=_exemptions(args) or {},
             search_groups=_split(args.search_groups),
             search_host=SEARCH_HOST if _split(args.search_groups) else "",
+            minutes_groups=_split(args.minutes_groups),
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -427,6 +432,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"file_groups={','.join(profile.file_groups) or '-'} "
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
                        f"search_groups={','.join(profile.search_groups) or '-'} "
+                       f"minutes_groups={','.join(profile.minutes_groups) or '-'} "
                        f"approval_types={','.join(t.name for t in profile.approval_types) or '-'} "
                        f"memory_circles={_describe_circles(profile) or '-'} "
                        f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'} "
@@ -449,6 +455,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
     if profile.search_groups:
         print(f"注意：入职后在群 {'、'.join(profile.search_groups)} 里可以请它上网搜索，搜索词会发给 {profile.search_host}")
+    if profile.minutes_groups:
+        print(f"注意：入职后在群 {'、'.join(profile.minutes_groups)} 里会读所有者发来的妙记，并发给模型")
     if checked := [t.name for t in profile.approval_types if t.checks]:
         print(f"注意：入职后会把「{'」「'.join(checked)}」审批单的内容和附件发给模型预审，意见私聊给审批人")
     if profile.mailboxes:
@@ -523,6 +531,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "file_groups": None if args.file_groups is None else _split(args.file_groups),
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
         "search_groups": None if args.search_groups is None else _split(args.search_groups),
+        "minutes_groups": None if args.minutes_groups is None else _split(args.minutes_groups),
         "approvals": approvals,
         "memory_circles": _circles(args),
         "add_mailboxes": mailboxes or None, "remove_mailboxes": args.remove_mailbox,
@@ -560,6 +569,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以读文件的群", "、".join(old.file_groups), "、".join(new.file_groups)),
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
         ("可以上网搜索的群", "、".join(old.search_groups), "、".join(new.search_groups)),
+        ("可以整理会议纪要的群", "、".join(old.minutes_groups), "、".join(new.minutes_groups)),
         ("互通记忆的群", *map(_describe_circles, (old, new))),
         ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
         ("免逐条审批的群", *map(_describe_exemptions, (old, new))),
@@ -1914,6 +1924,12 @@ def _auto_drafter(
             found = _search(store, job["group_id"], job["question"], ModelClient.from_env(current.model_name),
                             usage, job["message_id"], job["asked_at"])
             return found.text, {"search_note": found.note}
+        if job.get("minutes"):
+            written = answer_from_minutes(
+                store.coworker.load, job["group_id"], job["question"], job.get("asker", ""),
+                ModelClient.from_env(current.model_name, background=True),  # 记录很长，按较长的时限等
+                MinutesReader(lambda: adapter), usage, store.audit, job["message_id"])
+            return written.text, {"minutes_note": written.note}
         asker = job.get("asker", "")
         person = store.people.find_active(open_id=asker) if asker else None
         reply = generate_reply(
@@ -2013,6 +2029,25 @@ def cmd_search(store: Store, args: argparse.Namespace) -> int:
         return 1
     print(found.text)
     print(f"\n（仅供试看，未建草稿、未发送。{found.note}）")
+    return 0
+
+
+def cmd_minutes(store: Store, args: argparse.Namespace) -> int:
+    """核对权限和文字记录的格式。整理只能由妙记的所有者在群里提出。"""
+    try:
+        token, _ = parse_minutes_request(args.link)
+        reader = MinutesReader(FeishuAdapter.from_env)
+        info = reader.info(token)
+        owner = store.people.find_active(open_id=info.get("owner_id") or "")
+        print(f"妙记信息：读得到；所有者：{owner['name'] if owner else '不在名册里' if info.get('owner_id') else '没有读到'}")
+        text = reader.transcript(token)
+        lines = parse_transcript(text)
+        print(f"文字记录：读得到，{len(text)} 字，{len(lines)} 段；"
+              f"认出发言人和时间的有 {sum(bool(line.speaker) for line in lines)} 段")
+    except (FeishuError, OSError, ValueError) as exc:
+        notice = getattr(exc, "notice", "")
+        print(f"没有读到：{exc}" + (f"。{notice}" if notice and notice != str(exc) else ""), file=sys.stderr)
+        return 1
     return 0
 
 
@@ -2183,6 +2218,17 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def about_minutes(message, queued: list) -> bool:
+        """「@机器人 妙记链接 ……」：排队读妙记，照常建草稿。群没有授权的，当普通提问，不会去读。"""
+        text = question_for(message, bot_id)
+        if (message.chat_id not in store.coworker.load().profile.minutes_groups
+                or not has_minutes_link(text)):
+            return False
+        if drafter.queue.add(message, text, minutes=True):
+            queued.append(message)
+            drafter.wake()
+        return True
+
     def about_approval(message, queued: list) -> bool:
         """「@机器人 我的审批」「提交审批「请假」：……」这类：排队处理，结果私聊告知。群没有授权的，当普通提问。"""
         types = types_for(store.coworker.load().profile.approval_types, message.chat_id)
@@ -2220,6 +2266,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             if (not mail_in_group(message, taught, is_new) and not about_todo(message, taught, queued) and not about_meeting(message, queued)
                     and not about_search(message, queued) and not about_approval(message, queued)
                     and not ask_to_write(message, taught, is_new, queued)
+                    and not about_minutes(message, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
                 queued.append(message)
                 drafter.wake()
@@ -2724,6 +2771,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"可以上网搜索的群：{'、'.join(profile.search_groups)}（「上网查：」后面的原文发给 {profile.search_host}）")
         if not os.environ.get(SEARCH_KEY_ENV):
             print(f"注意：没有设环境变量 {SEARCH_KEY_ENV}，上网搜索用不了")
+    if args.auto_draft and profile.minutes_groups:
+        print(f"可以整理会议纪要的群：{'、'.join(profile.minutes_groups)}（只读所有者发来的妙记，回复都要批准）")
     if profile.exemptions:
         paused = [g for g in store.exemptions.paused() if g in profile.exemptions]  # 文件损坏时在这里就停下
         print(f"免逐条审批的群：{_describe_exemptions(profile)}"
@@ -2879,6 +2928,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--search-groups", default="",
                         help="可以说「上网查：……」请它上网搜索的群 ID，逗号分隔；搜索词会发给外部搜索服务博查"
                              "（须在 --model-groups 内，不能是敏感群或外部群）")
+    p_init.add_argument("--minutes-groups", default="",
+                        help="妙记的所有者可以附上链接、请它整理结论和待办的群 ID，逗号分隔；文字记录会发给模型"
+                             "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--share-memory", action="append", metavar="群ID,群ID",
                         help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
                              "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次")
@@ -2897,7 +2949,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件、约会议和上网搜索的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件、约会议、上网搜索和整理会议纪要的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2958,6 +3010,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--search-groups", default=None,
                             help="可以说「上网查：……」请它上网搜索的群 ID，逗号分隔，整份替换；搜索词会发给外部搜索服务博查；"
                                  "填空字符串则全部收回")
+    p_handover.add_argument("--minutes-groups", default=None,
+                            help="妙记的所有者可以附上链接、请它整理结论和待办的群 ID，逗号分隔，整份替换；"
+                                 "文字记录会发给模型；填空字符串则全部收回")
     p_handover.add_argument("--share-memory", action="append", metavar="群ID,群ID",
                             help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
                                  "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次，"
@@ -2973,6 +3028,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_search_try.add_argument("--group", required=True, help="按哪个群的授权来搜")
     p_search_try.add_argument("--content", required=True, help="要查的内容，会发给外部搜索服务")
     p_search_try.set_defaults(func=cmd_search)
+
+    p_minutes = sub.add_parser("minutes", help="飞书妙记")
+    minutes_sub = p_minutes.add_subparsers(dest="minutes_action", required=True)
+    p_minutes_check = minutes_sub.add_parser(
+        "check", help="核对应用读不读得到一份妙记，不显示标题和内容，不调用模型")
+    p_minutes_check.add_argument("link", help="妙记的网页链接")
+    p_minutes_check.set_defaults(func=cmd_minutes)
 
     p_memory = sub.add_parser("memory", help="团队记忆")
     mem_sub = p_memory.add_subparsers(dest="memory_action", required=True)

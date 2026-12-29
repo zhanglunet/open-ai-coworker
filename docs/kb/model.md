@@ -52,7 +52,7 @@
   - 类 `TooLate`
   - 类 `Recalled`
   - 类 `Busy`：`job(self)`
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing, mail, search)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing, mail, search, minutes)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `parallel_from_env(env)`
   - 函数 `question_for(message, bot_id)`
@@ -149,6 +149,16 @@
   - 类 `SearchReply`
   - 函数 `compose(text, query, pages)`
   - 函数 `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
+- `src/open_ai_coworker/minutes.py` — 会后读飞书妙记的文字记录，整理结论和待办，或回答提问（方案见 docs/MODEL-DESIGN.md）。
+  - 类 `MinutesError`
+  - 类 `Line`
+  - 类 `MinutesReply`
+  - 类 `MinutesReader`：`info(self, token)`, `transcript(self, token)`
+  - 函数 `has_link(text)`
+  - 函数 `parse_request(text)`
+  - 函数 `parse_transcript(text)`
+  - 函数 `compose(plan, lines, title, held, can_create)`
+  - 函数 `answer(load_onboarding, group_id, question, asker, client, reader, usage, audit, message_id)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - 类 `ChangeStore`：`writing(self)`, `list(self, status)`, `get(self, change_id)`, `find_message(self, message_id)`, `add(self, source, content)`, `decide(self, change_id, approved, actor, **identity)`, `begin(self, change_id)`, `finish(self, change_id, status, reason)`, `recover(self)`
   - 函数 `parse_request(text)`
@@ -277,12 +287,14 @@
   - 函数 `check_draft_documents(profile, draft)`
   - 函数 `check_draft_files(profile, draft)`
   - 函数 `check_draft_search(profile, draft)`
+  - 函数 `check_draft_minutes(profile, draft)`
   - 函数 `check_draft_memories(profile, draft)`
   - 函数 `check_draft_content(profile, draft)`
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
   - 函数 `authorize_search(onboarding, group_id, host)`
+  - 函数 `authorize_minutes(onboarding, group_id)`
   - 函数 `authorize_filing(onboarding, group_id, code)`
   - 函数 `authorize_precheck(onboarding, code, host, model)`
   - 函数 `authorize_draft(onboarding, draft)`
@@ -313,7 +325,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -411,6 +423,7 @@
 - `tests/test_precheck_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_search.py`：`ParseTest`, `QueryTest`, `UrlTest`, `ClientTest`, `ProfileTest`, `UsageTest`, `ComposeTest`, `AnswerTest`, `EndToEndTest`
+- `tests/test_minutes.py`：`ParseTest`, `ComposeTest`, `AnswerTest`, `AdapterTest`, `ProfileTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -435,6 +448,7 @@
 - `src/open_ai_coworker/file_text.py`
 - `src/open_ai_coworker/search_service.py`
 - `src/open_ai_coworker/search_answer.py`
+- `src/open_ai_coworker/minutes.py`
 - `src/open_ai_coworker/changes.py`
 - `src/open_ai_coworker/document_writer.py`
 - `src/open_ai_coworker/writing.py`
@@ -500,4 +514,5 @@
 - `tests/test_precheck_cases.py`
 - `tests/test_mailing.py`
 - `tests/test_search.py`
+- `tests/test_minutes.py`
 <!-- kb:generated:end -->

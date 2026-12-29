@@ -79,6 +79,7 @@ def _handover_profile(
     memory_circles: list[list[str]] | None = None,
     add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
     exemptions: dict[str, list[str]] | None = None, search_groups: list[str] | None = None,
+    minutes_groups: list[str] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -142,6 +143,8 @@ def _handover_profile(
     if search_groups is not None:
         data["search_groups"] = search_groups
         data["search_host"] = SEARCH_HOST if search_groups else ""
+    if minutes_groups is not None:
+        data["minutes_groups"] = minutes_groups
     if approvals is not None:
         data["approval_types"] = [t.to_dict() for t in approvals.apply(old.approval_types)]
     if add_mailboxes or remove_mailboxes:
@@ -153,7 +156,7 @@ def _handover_profile(
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
               "auto_reply_groups", "auto_learn", "private_chat_users", "documents", "task_groups",
               "file_groups", "meeting_groups", "approval_types", "mailboxes", "memory_circles", "exemptions",
-              "search_host", "search_groups")
+              "search_host", "search_groups", "minutes_groups")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -236,8 +239,9 @@ class CoworkerStore:
         memory_circles: list[list[str]] | None = None,
         add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
         exemptions: dict[str, list[str]] | None = None, search_groups: list[str] | None = None,
+        minutes_groups: list[str] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件、约会议和上网搜索的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件、约会议、上网搜索和整理会议纪要的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -254,7 +258,7 @@ class CoworkerStore:
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
                 add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
                 approvals, asker_limits, own_rows, memory_circles, add_mailboxes, remove_mailboxes, exemptions,
-                search_groups)
+                search_groups, minutes_groups)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -285,6 +289,7 @@ class CoworkerStore:
                 f"file_groups={','.join(old.file_groups) or '-'} -> {','.join(new.file_groups) or '-'} "
                 f"meeting_groups={','.join(old.meeting_groups) or '-'} -> {','.join(new.meeting_groups) or '-'} "
                 f"search_groups={','.join(old.search_groups) or '-'} -> {','.join(new.search_groups) or '-'} "
+                f"minutes_groups={','.join(old.minutes_groups) or '-'} -> {','.join(new.minutes_groups) or '-'} "
                 f"approval_types={','.join(t.name for t in old.approval_types) or '-'} -> "
                 f"{','.join(t.name for t in new.approval_types) or '-'} "
                 f"memory_circles={_circles(old)} -> {_circles(new)} "

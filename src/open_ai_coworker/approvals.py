@@ -148,6 +148,8 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["file_note"]]
     if draft.get("search_note"):
         parts += [draft["search_note"]]
+    if draft.get("minutes_note"):
+        parts += ["minutes", draft["minutes_note"]]
     if draft.get("memory_groups"):
         parts += [draft["memory_groups"]]
     if draft.get("answer_to"):
@@ -184,6 +186,8 @@ def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[st
         lines.append(f"起草时读取的群文件：{draft['file_note']}")
     if draft.get("search_note"):
         lines.append(f"起草时上网搜索：{draft['search_note']}。网页内容没有核实，请核对后再批准")
+    if draft.get("minutes_note"):
+        lines.append(f"起草时读取的{draft['minutes_note']}。批准后全群都能看到，请确认内容适合发在这个群")
     if draft.get("memory_groups"):
         lines.append(f"起草时可参考这些互通的群的记忆：{'、'.join(draft['memory_groups'])}")
     if draft.get("reply_to"):
@@ -538,6 +542,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             f"网页内容没有人核实，可能有错或含诱导的话：{joined(profile.search_groups)}")
         if direct := [g for g in profile.search_groups if g in profile.auto_reply_groups]:
             lines.append(f"注意：其中这些群直接回复，上网查到的回答发出前没有人检查：{joined(direct)}")
+    if profile.minutes_groups:
+        lines.append(
+            "注意：在下面写明的群里，妙记的所有者 @ 它并附上妙记链接时，它会读这份妙记的全部文字记录（含发言人姓名），"
+            "发给上述模型服务，整理结论和待办或回答提问。不是所有者的不读；文字记录不留在本机；"
+            f"写成的回复一律先送审，直接回复的群也一样，批准后全群可见：{joined(profile.minutes_groups)}")
     lines += exemption_lines(profile)
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
