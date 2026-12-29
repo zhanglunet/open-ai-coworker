@@ -126,7 +126,7 @@ class Imports:
         schedules = self.schedules.list()
         rows = []
         for item in items:
-            row = {"item": item, "status": NEW, "note": "", "replaces": ""}
+            row = {"item": item, "status": NEW, "note": "", "replaces": "", "similar": []}
             rows.append(row)
             try:
                 self._check(item, profile)
@@ -186,8 +186,12 @@ class Imports:
         if close:
             old = max(close, key=lambda pair: pair[0])[1]
             row["note"] = f"注意：和现有的 [{old['id']}] 相近，请看是不是互相矛盾，批准后两条都在：{old['content']}"
+            if len(close) > 1:
+                row["note"] += f"\n另有 {len(close) - 1} 条也相近"
         if withdrawn:
             row["note"] = "\n".join(filter(None, ["注意：这条以前撤回过，请确认要不要再用", row["note"]]))
+        # 批准时据此看有没有新出现的提醒。同一个文件分成几批时，别的批里的写入前后都算同一条，所以记内容
+        row["similar"] = [old["content"] for _, old in close] + (["以前撤回过"] if withdrawn else [])
         # 同一个文件里后面的也要和它比
         memories.append({"id": "本次导入", "content": item["content"], "source_group": item["group_id"] or None})
 
@@ -270,14 +274,22 @@ class Imports:
         return added
 
     def check(self, batch: dict, profile: CoworkerProfile) -> None:
-        """现在再比对一次，和送审时不一样就抛 ImportChanged。写到一半的不用比。"""
-        if batch["status"] == APPLYING:
-            return
-        now = self._compare([row["item"] for row in batch["rows"]], profile, replace=True)
-        for row, fresh in zip(batch["rows"], now):
-            if any(row[key] != fresh[key] for key in ("status", "replaces")):
-                name = NAMES[row["item"]["type"]]
-                raise ImportChanged(f"送审之后现有内容或授权有变化（{name}：{fresh['note'] or '比对结果不同'}），请重新导入")
+        """现在再比对一次，和送审时不一样，或出现了卡片上没有的提醒，就抛 ImportChanged。
+
+        写到一半的只比还没写的，不比提醒：前面已经写入的那几条会引出新的提醒。
+        """
+        resuming = batch["status"] == APPLYING
+        rows = batch["rows"][batch.get("done", 0):]
+        now = self._compare([row["item"] for row in rows], profile, replace=True)
+        for number, (row, fresh) in enumerate(zip(rows, now)):
+            if resuming and number == 0 and fresh["status"] == DUPLICATE:
+                continue  # 写入之后、记下进度之前中断的
+            if all(row[key] == fresh[key] for key in ("status", "replaces")) \
+                    and (resuming or set(fresh["similar"]) <= set(row["similar"])):
+                continue
+            what = f"{NAMES[row['item']['type']]}：{fresh['note'] or '比对结果不同'}"
+            raise ImportChanged(f"送审之后现有内容或授权有变化（{what}），" + (
+                "剩下的没有写入；请用 import cancel 结束这一批，再重新导入" if resuming else "请重新导入"))
 
     def decide(self, batch_id: str, approved: bool, actor: str, profile: CoworkerProfile, **identity) -> dict:
         """裁决一批；批准就写入。identity 原样写入审计。"""
@@ -294,9 +306,13 @@ class Imports:
                 batch["status"] = APPLYING
                 write_json(self.path, batches)
                 for number, row in enumerate(batch["rows"], 1):
+                    if number <= batch.get("done", 0):
+                        continue
                     written.append(self._write(f"import-{batch_id}-{number}", row, actor, profile, identity))
+                    batch["done"] = number
+                    write_json(self.path, batches)
             elif batch["status"] == APPLYING:
-                raise ValueError("这一批已经批准、写到一半中断了，请再批准一次把它写完；不要的再逐条撤回")
+                raise ValueError("这一批已经批准、写到一半中断了，请再批准一次把它写完；或用 import cancel 结束")
             batch.update(status=APPROVED if approved else REJECTED, decided_by=actor, decided_at=utc_now_iso())
             write_json(self.path, batches)
         self.audit.append(actor, "import.approve" if approved else "import.reject", batch_id,
@@ -321,15 +337,15 @@ class Imports:
         return version["id"]
 
     def cancel(self, batch_id: str, actor: str) -> dict:
-        """不导入了。"""
+        """不导入了。写到一半的，已写入的保留，剩下的不写。"""
         if not actor.strip():
             raise ValueError("操作人不能为空")
         with file_lock(self.path):
             batches = self.list()
             batch = self._find(batches, batch_id)
-            if batch["status"] != PENDING:
+            if batch["status"] not in (PENDING, APPLYING):
                 raise ValueError(f"这一批已是 {batch['status']}，不能取消")
             batch["status"] = CANCELLED
             write_json(self.path, batches)
-        self.audit.append(actor, "import.cancel", batch_id)
+        self.audit.append(actor, "import.cancel", batch_id, f"written={batch.get('done', 0)}")
         return batch

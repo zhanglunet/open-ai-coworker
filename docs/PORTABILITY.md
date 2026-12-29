@@ -52,7 +52,8 @@ python3 -m open_ai_coworker import submit 内容包.md --map 群1=oc_yyy
 - **不带来任何授权。** 目标群须已在档案里，而且不是敏感群或有外部人员的群。定时任务另须已授权把群消息发给模型，巡检须已授权巡检；
   导入后都是暂停的，由管理员用 `schedule resume` 恢复。
 - 看不见的字符会去掉；像写了密码、密钥、群号的不导入；格式看不懂时报出行号，整个文件不导入。
-- 批准前现有内容或授权变了，卡片作废，要重新导入。
+- 批准前现有内容或授权变了，或新出现了相近的记忆，卡片作废，要重新导入。写到一半中断的，再批准一次接着写；
+  剩下的已经不能写时，用 `import cancel` 结束，已写入的保留。
 - 用 `import list`、`import show` 查看，`import request-approval` 重发卡片，`import cancel` 取消。不想用了的，按原来的办法撤回：
   `memory withdraw`、`practice remove`、`schedule remove`。
 

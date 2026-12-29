@@ -5,6 +5,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -303,6 +304,42 @@ class ApproveTest(PortCase):
         self.assertEqual(len(self.store.practices.list()), 1)
         self.assertEqual(len(self.store.requirements.list()), 1)
         self.assertEqual([t["enabled"] for t in self.store.schedules.list()], [False])
+
+    def test_resume_checks_what_is_left(self):
+        """写到一半时群改成敏感群、工作要求被改过：剩下的不写，可以取消。"""
+        for change in (lambda: self.init("--force", "--sensitive-groups", "g1"),
+                       lambda: self.store.requirements.set("期间改的", "王经理")):
+            self.init("--force", *GROUPS)
+            body = "## 团队记忆\n### 规则\n- 通用规则{0}\n### 事实（群1）\n- 群里的事{0}\n## 工作要求\n新要求{0}".format(
+                len(self.store.imports.list()))
+            batch = self.submit(body, replace=True)
+            ticket = self.store.approvals.create_import(batch["id"], "admin")
+            write, count = self.store.imports._write, len(self.contents())
+            self.store.imports._write = lambda *args: write(*args) if args[0].endswith("-1") else int("磁盘满")
+            self.assertFalse(self.click(ticket).decided)
+            self.store.imports._write = write
+            change()
+            before = self.store.requirements.text()
+            self.assertIn("import cancel", self.click(ticket).message)
+            self.assertEqual((len(self.contents()), self.store.requirements.text()), (count + 1, before))
+            self.assertIn("1 条保留", self.run_cli("import", "cancel", batch["id"]))
+
+    def test_new_warning_voids_card(self):
+        batch = self.submit("## 团队记忆\n### 规则\n- 周报周四交")
+        ticket = self.store.approvals.create_import(batch["id"], "admin")
+        self.store.memory.add("rule", "周报周五交", "x")
+        self.assertIn("互相矛盾", self.click(ticket).message)
+        self.assertEqual(self.contents(), ["周报周五交"])
+
+    def test_similar_items_across_batches(self):
+        """同一个文件里相近的几条分在几批，逐批批准不会互相作废。"""
+        with mock.patch.object(importing, "MAX_BATCH_ITEMS", 1):
+            batches = self.store.imports.submit(
+                self.rows("## 团队记忆\n### 规则\n- 周报周四交\n- 周报周五交\n- 周报周三交"), "包.md", "admin")
+        tickets = [self.store.approvals.create_import(b["id"], "admin") for b in batches]
+        self.assertTrue(self.click(tickets[0]).approved)
+        self.assertTrue(self.click(tickets[1]).approved)
+        self.assertTrue(self.click(tickets[2]).approved)
 
     def test_long_file_split_into_cards_that_fit(self):
         body = "## 团队记忆\n### 规则\n" + "\n".join(

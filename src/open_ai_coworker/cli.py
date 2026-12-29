@@ -1001,8 +1001,8 @@ def cmd_import(store: Store, args: argparse.Namespace) -> int:
         if action == "request-approval":
             return _submit_imports(store, [batch], args.by)
         if action == "cancel":
-            store.imports.cancel(batch["id"], args.by)
-            print(f"[{batch['id']}] 已取消，没有写入")
+            done = store.imports.cancel(batch["id"], args.by).get("done", 0)
+            print(f"[{batch['id']}] 已取消，" + (f"之前写入的 {done} 条保留，剩下的不写" if done else "没有写入"))
             return 0
         with store.coworker.locked():  # 防止期间切换认证模式或换上级
             onboarding = store.load_onboarding()
@@ -2955,7 +2955,7 @@ def build_parser() -> argparse.ArgumentParser:
     import_sub.add_parser("show", help="看一批的全文").add_argument("batch_id")
     for verb, text in (
         ("request-approval", "重发审批卡片"), ("approve", "批准（local 模式）"), ("reject", "拒绝（local 模式）"),
-        ("cancel", "取消还没批准的一批"),
+        ("cancel", "取消还没批准或写到一半的一批"),
     ):
         p = import_sub.add_parser(verb, help=text)
         p.add_argument("batch_id")
