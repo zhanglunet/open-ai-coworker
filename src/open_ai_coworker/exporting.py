@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Collection
 
-from .bundle import MEMORY, NAMES, PRACTICE, REQUIREMENTS, SCHEDULE, secret_like, texts
+from .bundle import MAX_MEMORY_CHARS, MEMORY, NAMES, PRACTICE, REQUIREMENTS, SCHEDULE, secret_like, texts
 from .practices import ACTIVE
 from .profile import CoworkerProfile
 
@@ -99,6 +99,8 @@ def collect(
             reason = "像是写了密码、密钥、群号或内部文档链接"
         elif not include_people and (about_person or mentions_person(text, names)):
             reason = "提到了人或联系方式，确要带上请加 --include-people"
+        elif item["type"] == MEMORY and len(item["content"]) > MAX_MEMORY_CHARS:
+            reason = f"超过 {MAX_MEMORY_CHARS} 字，导入不了，请先拆成几条"
         else:
             if group and group not in labels:
                 labels[group] = f"群{len(labels) + 1}"

@@ -12,6 +12,7 @@ from .schedules import parse_days, parse_time
 
 TITLE = "# AI 同事内容包（格式 1）"
 MAX_FILE_BYTES = 1024 * 1024
+MAX_MEMORY_CHARS = 2000  # 一条记忆；更长的导出时就说明带不走，免得导入时才发现
 
 REQUIREMENTS = "requirements"
 MEMORY = "memory"

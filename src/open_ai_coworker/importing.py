@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from .audit import AuditLog, utc_now_iso
-from .bundle import KIND_NAMES, MEMORY, NAMES, PRACTICE, REQUIREMENTS, SCHEDULE, clean, secret_like, texts
+from .bundle import MAX_MEMORY_CHARS, KIND_NAMES, MEMORY, NAMES, PRACTICE, REQUIREMENTS, SCHEDULE, clean, secret_like, texts
 from .exporting import group_problem, summary
 from .im import strip_mentions
 from .memory import MemoryStore
@@ -39,7 +39,6 @@ CONFLICT = "conflict"
 BLOCKED = "blocked"
 STATUS_NAMES = {NEW: "新增", REPLACE: "替换", DUPLICATE: "重复，跳过", CONFLICT: "冲突，跳过", BLOCKED: "不能导入"}
 
-MAX_MEMORY_CHARS = 2000
 SIMILAR = 0.6  # 两条记忆的文字有这么像，就提醒看看是不是互相矛盾
 # 飞书卡片有长度上限（见 feishu.MAX_CARD_BYTES），给标题、按钮和说明留出余地
 MAX_BATCH_BYTES = 18 * 1024
@@ -279,11 +278,12 @@ class Imports:
         写到一半的只比还没写的，不比提醒：前面已经写入的那几条会引出新的提醒。
         """
         resuming = batch["status"] == APPLYING
-        rows = batch["rows"][batch.get("done", 0):]
+        done = batch.get("done", 0)
+        rows = batch["rows"][done:]
         now = self._compare([row["item"] for row in rows], profile, replace=True)
         for number, (row, fresh) in enumerate(zip(rows, now)):
-            if resuming and number == 0 and fresh["status"] == DUPLICATE:
-                continue  # 写入之后、记下进度之前中断的
+            if resuming and number == 0 and self._written(self._key(batch["id"], done + 1), row["item"]["type"]):
+                continue  # 写入之后、记下进度之前中断的；别人另外加的一样的不算
             if all(row[key] == fresh[key] for key in ("status", "replaces")) \
                     and (resuming or set(fresh["similar"]) <= set(row["similar"])):
                 continue
@@ -308,7 +308,7 @@ class Imports:
                 for number, row in enumerate(batch["rows"], 1):
                     if number <= batch.get("done", 0):
                         continue
-                    written.append(self._write(f"import-{batch_id}-{number}", row, actor, profile, identity))
+                    written.append(self._write(self._key(batch_id, number), row, actor, profile, identity))
                     batch["done"] = number
                     write_json(self.path, batches)
             elif batch["status"] == APPLYING:
@@ -319,9 +319,25 @@ class Imports:
                           f"written={','.join(written)}" if approved else "", **identity)
         return batch
 
+    @staticmethod
+    def _key(batch_id: str, number: int) -> str:
+        return f"import-{batch_id}-{number}"
+
+    def _written(self, key: str, kind: str) -> str:
+        """这一项已经写入时返回它的编号（写入后又撤回、停用的也算），没有则为空。"""
+        entries, name = {
+            MEMORY: lambda: (self.memory.list(include_superseded=True), "proposal_id"),
+            PRACTICE: lambda: (self.practices.list(), "message_id"),
+            SCHEDULE: lambda: (self.schedules.list(), "import_key"),
+            REQUIREMENTS: lambda: (self.requirements.list(), "message_id"),
+        }[kind]()
+        return next((entry["id"] for entry in entries if entry.get(name) == key), "")
+
     def _write(self, key: str, row: dict, actor: str, profile: CoworkerProfile, identity: dict) -> str:
         """写入一项，返回它的编号。key 相同的只写一次。"""
         item = row["item"]
+        if written := self._written(key, item["type"]):
+            return written
         if item["type"] == MEMORY:
             return self.memory.add(item["kind"], item["content"], f"导入，{actor} 批准",
                                    source_group=item["group_id"] or None, proposal_id=key)["id"]

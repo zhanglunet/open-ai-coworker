@@ -893,12 +893,15 @@ def cmd_export(store: Store, args: argparse.Namespace) -> int:
             # 先留痕再写文件；只新建，不覆盖已有的文件
             if out.exists():
                 raise ValueError(f"{out} 已存在，请换个文件名")
+            text = render(result.items)
+            if len(text.encode("utf-8")) > MAX_FILE_BYTES:
+                raise ValueError(f"内容超过 {MAX_FILE_BYTES // 1024} KB，导入不了；请用 --only 或 --groups 分几次导出")
             store.audit.append(args.by, "content.export", profile.name,
                                f"{bundle_summary(result.items)} withheld={len(result.withheld)} "
                                f"include_people={args.include_people} "
                                f"groups={','.join(result.groups.values()) or '-'}")
             with open(out, "x", encoding="utf-8", opener=private_opener) as fh:
-                fh.write(render(result.items))
+                fh.write(text)
     except (ValueError, OSError) as exc:
         print(f"导出失败：{exc}", file=sys.stderr)
         return 1

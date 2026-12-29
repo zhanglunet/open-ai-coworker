@@ -159,6 +159,17 @@ class ExportTest(PortCase):
             self.assertIn("导出失败", out)
             self.assertEqual(text, "")
 
+    def test_what_cannot_be_imported_is_not_exported(self):
+        self.store.memory.add("fact", "长" * 2000, "x")
+        self.store.memory.add("fact", "超" * 2001, "x")
+        out, text = self.export()
+        self.assertIn("超过 2000 字", out)
+        self.assertEqual([i["content"] for i in bundle.parse(text)], ["长" * 2000])
+        with mock.patch("open_ai_coworker.cli.MAX_FILE_BYTES", 5000):
+            out, text = self.export(code=1)
+        self.assertIn("分几次导出", out)
+        self.assertEqual(text, "")
+
     def test_never_overwrites_and_empty(self):
         out, text = self.export(code=1)
         self.assertIn("没有能导出", out)
@@ -323,6 +334,26 @@ class ApproveTest(PortCase):
             self.assertIn("import cancel", self.click(ticket).message)
             self.assertEqual((len(self.contents()), self.store.requirements.text()), (count + 1, before))
             self.assertIn("1 条保留", self.run_cli("import", "cancel", batch["id"]))
+
+    def test_resume_does_not_mistake_others_for_its_own(self):
+        """没写成就中断、期间别人另外加了一样的：不再写第二份。自己写成的，撤回后也不再写。"""
+        body = "## 定时任务\n### 晨报\n发到：群1\n时间：09:00\n星期：1-7\n内容：按要求起草\n要求：写"
+        batch = self.submit(body)
+        ticket = self.store.approvals.create_import(batch["id"], "admin")
+        with mock.patch.object(self.store.schedules, "add", side_effect=ValueError("磁盘满")):
+            self.assertFalse(self.click(ticket).decided)
+        self.store.schedules.add("晨报", "g1", "09:00", "1-7", "写", "admin")
+        self.assertIn("import cancel", self.click(ticket).message)
+        self.assertEqual([t["enabled"] for t in self.store.schedules.list()], [True])
+
+        batch = self.submit("## 团队记忆\n### 规则\n- 通用规则")
+        ticket = self.store.approvals.create_import(batch["id"], "admin")
+        write = self.store.imports._write
+        with mock.patch.object(self.store.imports, "_write", side_effect=lambda *args: int(write(*args) + "x")):
+            self.assertFalse(self.click(ticket).decided)
+        self.store.memory.withdraw_proposal(f"import-{batch['id']}-1")
+        self.assertTrue(self.click(ticket).approved)
+        self.assertEqual(self.contents(), [])
 
     def test_interrupted_requirements_leave_nothing_pending(self):
         """工作要求一步写入：没写成就什么都不留，写成了、没记下进度的，再批准不会写两遍。"""
