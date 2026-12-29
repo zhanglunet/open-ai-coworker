@@ -57,7 +57,7 @@
   - 类 `LongConnection`：`connected(self)`, `stop(self)`, `run(self)`
   - 函数 `uses_proxy()`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - 类 `Store`：`load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
+  - 类 `Store`：`group_name(self, group_id)`, `load_onboarding(self)`, `authorize_reply(self, group_id)`, `readable_groups(self, only)`
   - 函数 `cmd_init(store, args)`
   - 函数 `cmd_onboard(store, args)`
   - 函数 `cmd_handover(store, args)`

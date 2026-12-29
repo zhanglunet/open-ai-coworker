@@ -303,7 +303,22 @@ class Store:
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
             self.meetings, self.filings, self.prechecks, self.notices, self.imports,
+            group_name=self.group_name,
         )
+
+    def group_name(self, group_id: str) -> str:
+        """给人看的群名；不知道的，或和别的群重名的，带上群 ID。只用来显示，读不出时不影响审批。"""
+        try:
+            names = {**self.chat_names.load(),
+                     **{g: s["name"] for g, s in self.learned.groups().items() if s.get("name")}}
+        except (OSError, ValueError) as exc:
+            print(f"[group] 没有读到群名：{exc}", file=sys.stderr)
+            return group_id
+        shown = {g: " ".join(str(name).split()) for g, name in names.items()}
+        name = shown.get(group_id)
+        if not name:
+            return group_id
+        return name if list(shown.values()).count(name) == 1 else f"{name}（{group_id}）"
 
     def load_onboarding(self) -> Onboarding:
         if not self.coworker.exists():
@@ -1847,8 +1862,7 @@ def _exempter(store: Store, adapter: FeishuAdapter, notify) -> Exempter:
     return Exempter(
         store.exemptions, store.coworker, store.todos, store.meetings, store.changes, store.drafts, is_internal,
         lambda text: _alert(store, notify, text), store.exempt_notes.__setitem__,
-        lambda group_id: store.learned.groups().get(group_id, {}).get("name")
-        or store.chat_names.load().get(group_id) or group_id)
+        store.group_name)
 
 
 def _alert(store: Store, notify, text: str) -> bool:
@@ -1944,7 +1958,7 @@ def _auto_drafter(
         send, private, writing,
         lambda proposal_id: any(
             store.approvals.requested(kind, proposal_id) for kind in (KIND_CHANGE, KIND_TODO, KIND_MEETING, KIND_FILING)),
-        tasking, booking, lambda group_id: store.learned.groups().get(group_id, {}).get("name") or group_id,
+        tasking, booking, store.group_name,
         lambda job, text: adapter.send_text(
             job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),

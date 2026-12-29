@@ -27,7 +27,7 @@
   - 函数 `one_author_note(speaker, text)`
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
-  - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id)`
+  - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id, note)`
   - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
 - `src/open_ai_coworker/abilities.py` — 功能清单：按本群现在的授权和服务的启动选项，列出能用什么、怎么用、哪些没开通（见 drafting）。
   - 类 `Service`

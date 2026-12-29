@@ -172,8 +172,8 @@ def _notice_lines(notices: dict, profile: CoworkerProfile) -> list[str]:
     ]
 
 
-def _draft_lines(draft: dict) -> list[str]:
-    lines = [f"目标群：{draft['group_id']}", f"起草人：{draft['created_by']}"]
+def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[str]:
+    lines = [f"目标群：{group_name(draft['group_id'])}", f"起草人：{draft['created_by']}"]
     if draft.get("practice_note"):
         lines.append(f"参考做法：{draft['practice_note']}")
     if draft.get("document_note"):
@@ -212,11 +212,13 @@ def _proposal_digest(proposal: dict) -> str:
     ])
 
 
-def _proposal_lines(proposal: dict, profile: CoworkerProfile) -> list[str]:
+def _proposal_lines(
+    proposal: dict, profile: CoworkerProfile, group_name: Callable[[str], str] = str,
+) -> list[str]:
     group = proposal["group_id"]
     lines = [
         f"提出人：{proposal['proposer'] or proposal['proposer_open_id']}",
-        f"来源群：{group}",
+        f"来源群：{group_name(group)}",
         f"类型：{_MEMORY_KIND_NAMES[proposal['kind']]}",
         "要记住的内容（群成员所写）：",
         proposal["content"],
@@ -241,11 +243,13 @@ def _practice_digest(item: dict, current: dict | None) -> str:
     ])
 
 
-def _practice_lines(item: dict, current: dict | None, profile: CoworkerProfile) -> list[str]:
+def _practice_lines(
+    item: dict, current: dict | None, profile: CoworkerProfile, group_name: Callable[[str], str] = str,
+) -> list[str]:
     group = item["group_id"]
     lines = [
         f"提出人：{item['proposer'] or item['proposer_open_id']}",
-        f"来源群：{group}",
+        f"来源群：{group_name(group)}",
         f"名称：{item['name']}",
         f"什么时候用：{item['when']}",
         "步骤（群成员所写）：",
@@ -311,10 +315,10 @@ def _change_digest(change: dict) -> str:
     return _digest([change[key] for key in FIXED_KEYS])
 
 
-def _change_lines(change: dict) -> list[str]:
+def _change_lines(change: dict, group_name: Callable[[str], str] = str) -> list[str]:
     lines = [
         f"提出人：{change['requester'] or change['requester_open_id']}",
-        f"来源群：{change['group_id']}",
+        f"来源群：{group_name(change['group_id'])}",
         f"群成员的要求（原文）：{change['request']}",
         f"写到：「{change['document']}」{change['url']}",
     ]
@@ -334,6 +338,8 @@ def _change_lines(change: dict) -> list[str]:
             lines.append(note)
     else:
         raise ValueError(f"未知的写入操作：{change['action']}")
+    if unsettled := change.get("unsettled"):
+        lines += ["注意：整理时参考的群消息里，下面这些写资料的要求当时还没有生效。上面的内容如果用到了，请先核对：", *unsettled]
     lines.append("以上由 AI 根据群消息整理，请逐项核对；能看这份资料的人都会看到。批准后只写这些内容；"
                  "写入前会再核对一次，这期间有人改过就不写，重新送审")
     return lines
@@ -343,10 +349,10 @@ def _todo_digest(todo: dict) -> str:
     return _digest([todo[key] for key in TODO_KEYS])
 
 
-def _todo_lines(todo: dict) -> list[str]:
+def _todo_lines(todo: dict, group_name: Callable[[str], str] = str) -> list[str]:
     return [
         f"提出人：{todo['requester'] or todo['requester_open_id']}",
-        f"来源群：{todo['group_id']}",
+        f"来源群：{group_name(todo['group_id'])}",
         f"群成员的要求（原文）：{todo['request']}",
         f"任务 {todo['number']}：{todo['title']}",
         f"负责人：{todo['assignee']}（就是最上方显示的人，请确认不是同名的别人）",
@@ -366,7 +372,7 @@ def _meeting_digest(item: dict) -> str:
     return _digest(parts + [item["guests"]] if item["guests"] else parts)
 
 
-def _meeting_lines(item: dict) -> list[str]:
+def _meeting_lines(item: dict, group_name: Callable[[str], str] = str) -> list[str]:
     def names(people: list[dict]) -> str:
         return "、".join(a["name"] for a in people)
 
@@ -388,7 +394,7 @@ def _meeting_lines(item: dict) -> list[str]:
         *([f"注意：没有查到 {names(item['unseen'])} 的忙闲"] if item["unseen"] else []),
         *item["notes"],
         f"提出人：{item['requester'] or item['requester_open_id']}",
-        f"来源群：{item['group_id']}",
+        f"来源群：{group_name(item['group_id'])}",
         f"群成员的要求（原文）：{item['request']}",
         *what,
         f"{'公司内的' if item['guests'] else ''}参会人（{len(item['attendees'])} 人，都是本群成员）：{names(item['attendees'])}",
@@ -546,7 +552,9 @@ class Approvals:
         notices: NoticeStore,
         imports: Imports,
         clock: Callable[[], float] = time.time,
+        group_name: Callable[[str], str] = str,
     ):
+        """group_name(群 ID) 返回卡片上给人看的群名。"""
         self.path = Path(path)
         self.coworker = coworker
         self.drafts = drafts
@@ -563,6 +571,7 @@ class Approvals:
         self.notices = notices
         self.imports = imports
         self._clock = clock
+        self._group_name = group_name
 
     def _load(self) -> list[dict]:
         if not self.path.exists():
@@ -628,7 +637,7 @@ class Approvals:
             raise ValueError(decision.reason)
         approvers = self._approvers(KIND_DRAFT, onboarding, draft)
         return self._create(
-            KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft), approvers, actor
+            KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft, self._group_name), approvers, actor
         )
 
     def create_memory(self, proposal_id: str, actor: str) -> Ticket:
@@ -642,7 +651,7 @@ class Approvals:
             raise ValueError(decision.reason)
         ticket = self._create(
             KIND_MEMORY, proposal_id, _proposal_digest(proposal),
-            _proposal_lines(proposal, onboarding.profile),
+            _proposal_lines(proposal, onboarding.profile, self._group_name),
             self._approvers(KIND_MEMORY, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=proposal["proposer_open_id"])
@@ -659,7 +668,7 @@ class Approvals:
         current = self.practices.current(item)
         ticket = self._create(
             KIND_PRACTICE, practice_id, _practice_digest(item, current),
-            _practice_lines(item, current, onboarding.profile),
+            _practice_lines(item, current, onboarding.profile, self._group_name),
             self._approvers(KIND_PRACTICE, onboarding, None), actor,
         )
         return replace(ticket, person_open_id=item["proposer_open_id"])
@@ -687,7 +696,7 @@ class Approvals:
         if not decision.allowed:
             raise ValueError(decision.reason)
         ticket = self._create(
-            KIND_CHANGE, change_id, _change_digest(change), _change_lines(change),
+            KIND_CHANGE, change_id, _change_digest(change), _change_lines(change, self._group_name),
             self._approvers(KIND_CHANGE, onboarding, None), actor)
         return replace(ticket, person_open_id=change["requester_open_id"])
 
@@ -701,7 +710,7 @@ class Approvals:
         if not decision.allowed:
             raise ValueError(decision.reason)
         ticket = self._create(
-            KIND_TODO, todo_id, _todo_digest(todo), _todo_lines(todo),
+            KIND_TODO, todo_id, _todo_digest(todo), _todo_lines(todo, self._group_name),
             self._approvers(KIND_TODO, onboarding, None), actor)
         return replace(ticket, person_open_id=todo["assignee_open_id"])
 
@@ -715,7 +724,7 @@ class Approvals:
         if not decision.allowed:
             raise ValueError(decision.reason)
         return self._create(
-            KIND_MEETING, item_id, _meeting_digest(item), _meeting_lines(item),
+            KIND_MEETING, item_id, _meeting_digest(item), _meeting_lines(item, self._group_name),
             self._approvers(KIND_MEETING, onboarding, None), actor)
 
     def create_filing(self, item_id: str, actor: str) -> Ticket:
@@ -935,7 +944,7 @@ class Approvals:
             self.drafts.approve(draft["id"], person["name"], **identity)
         else:
             self.drafts.reject(draft["id"], person["name"], **identity)
-        return _draft_lines(draft)
+        return _draft_lines(draft, self._group_name)
 
     def _apply_memory(
         self, request: dict, decision: str, person: dict, identity: dict
@@ -952,7 +961,7 @@ class Approvals:
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
         self.proposals.decide(proposal["id"], decision == APPROVE, person["name"], **identity)
-        return _proposal_lines(proposal, onboarding.profile)
+        return _proposal_lines(proposal, onboarding.profile, self._group_name)
 
     def _apply_practice(
         self, request: dict, decision: str, person: dict, identity: dict
@@ -976,7 +985,7 @@ class Approvals:
                 replaces=current["id"] if current else "", **identity)
         except PracticeChanged as exc:  # 核对之后、写入之前被停用
             raise _Stale(_PRACTICE_STALE) from exc
-        return _practice_lines(item, current, onboarding.profile)
+        return _practice_lines(item, current, onboarding.profile, self._group_name)
 
     def _apply_import(
         self, request: dict, decision: str, person: dict, identity: dict
@@ -1010,7 +1019,7 @@ class Approvals:
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
         self.changes.decide(change["id"], decision == APPROVE, person["name"], **identity)
-        return _change_lines(change)
+        return _change_lines(change, self._group_name)
 
     def _apply_todo(
         self, request: dict, decision: str, person: dict, identity: dict
@@ -1028,7 +1037,7 @@ class Approvals:
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
         self.todos.decide(todo["id"], decision == APPROVE, person["name"], **identity)
-        return _todo_lines(todo)
+        return _todo_lines(todo, self._group_name)
 
     def _apply_meeting(
         self, request: dict, decision: str, person: dict, identity: dict
@@ -1046,7 +1055,7 @@ class Approvals:
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
         self.meetings.decide(item["id"], decision == APPROVE, person["name"], **identity)
-        return _meeting_lines(item)
+        return _meeting_lines(item, self._group_name)
 
     def _apply_filing(
         self, request: dict, decision: str, person: dict, identity: dict
