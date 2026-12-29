@@ -12,9 +12,10 @@ from .approval_types import types_for
 from .documents import for_group, writable
 from .exemption_rules import MEETING, SCHEDULE, TODO, WRITE
 from .file_text import pdf_available
+from .infographic import image_available
 from .onboarding import Onboarding
 from .permissions import (
-    authorize_filing, authorize_learning, authorize_meeting, authorize_minutes, authorize_search, authorize_todo, authorize_write,
+    authorize_filing, authorize_learning, authorize_making, authorize_meeting, authorize_minutes, authorize_search, authorize_todo, authorize_write,
 )
 from .schedules import describe
 
@@ -29,6 +30,7 @@ MEETINGS = "查忙闲、约会议"
 FILINGS = "查飞书审批进度、代拟审批单"
 SEARCH = "上网查公开资料"
 MINUTES = "读妙记，整理会议结论和待办"
+MAKING = "做 PPT 和信息图"
 
 
 @dataclass(frozen=True)
@@ -99,6 +101,10 @@ def abilities(
     add(MINUTES, authorize_minutes(onboarding, group_id).allowed,
         "妙记的所有者 @ 我并附上妙记链接，可以再写上想问的事；别人的妙记要请所有者来发。"
         "回答都要经负责人批准才会发出，待办只列出来，不会自动建任务。", guarded)
+    add(MAKING, authorize_making(onboarding, group_id).allowed,
+        "@ 我说「做 PPT：主题和要点」，或在群里说清楚后 @ 我说「把上面说的做成 PPT」"
+        + ("；「做信息图：……」按模板画流程、要点或条形图，画不了照片和插画" if image_available() else "；现在还画不了信息图")
+        + "。只用你的要求和本群近期消息，负责人看过批准后才发到群里。", guarded)
     add(FILINGS, authorize_filing(onboarding, group_id).allowed,
         "@ 我说「我的审批」查进度，说「提交审批「审批名称」：要填的内容」代拟，申请人本人确认后才提交。"
         f"能提的审批有：{_names(types_for(profile.approval_types, group_id))}。", guarded)

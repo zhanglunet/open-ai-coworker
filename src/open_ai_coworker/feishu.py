@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Iterator, Mapping
@@ -45,6 +46,8 @@ MEMBERS_PATH = "/open-apis/im/v1/chats/{}/members"
 HISTORY_PATH = "/open-apis/im/v1/messages"
 REACTIONS_PATH = "/open-apis/im/v1/messages/{}/reactions"
 MESSAGE_PATH = "/open-apis/im/v1/messages/{}"
+IMAGES_PATH = "/open-apis/im/v1/images"
+FILES_PATH = "/open-apis/im/v1/files"
 RESOURCE_PATH = "/open-apis/im/v1/messages/{}/resources/{}"
 WIKI_NODE_PATH = "/open-apis/wiki/v2/spaces/get_node"
 DOCUMENT_PATH = "/open-apis/docx/v1/documents/{}/raw_content"
@@ -69,6 +72,9 @@ TOKEN_REFRESH_MARGIN_SECONDS = 60
 Transport = Callable[[str, str, dict, "dict | None"], dict]
 # download(url, headers, limit) -> 文件内容；超过 limit 字节抛 FileTooLarge
 Download = Callable[[str, dict, int], bytes]
+# upload(url, headers, fields, field, filename, data) -> 解析后的 JSON dict；字段和文件按 multipart/form-data 发
+Upload = Callable[[str, dict, dict, str, str, bytes], dict]
+UPLOAD_SECONDS = 60
 DOWNLOAD_SECONDS = 60  # 整个下载的时限；socket 超时只管单次读取
 
 
@@ -217,6 +223,26 @@ def urllib_transport(method: str, url: str, headers: dict, body: dict | None) ->
         raise FeishuError(f"飞书 API 网络错误：{exc.reason}") from exc
 
 
+def urllib_upload(url: str, headers: dict, fields: dict, field: str, filename: str, data: bytes) -> dict:
+    """默认的文件上传：标准库拼 multipart/form-data。"""
+    boundary = uuid.uuid4().hex
+    parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+             for name, value in fields.items()]
+    safe = re.sub(r'[\r\n"\\]', "_", filename)
+    parts += [f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{safe}"\r\n'
+              "Content-Type: application/octet-stream\r\n\r\n".encode(), data, f"\r\n--{boundary}--\r\n".encode()]
+    request = urllib.request.Request(
+        url, data=b"".join(parts), method="POST",
+        headers={**headers, "Content-Type": f"multipart/form-data; boundary={boundary}"})
+    try:
+        with build_opener().open(request, timeout=UPLOAD_SECONDS) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise _http_error("POST", url, exc) from exc
+    except urllib.error.URLError as exc:
+        raise FeishuError(f"飞书 API 网络错误：{exc.reason}") from exc
+
+
 def urllib_download(url: str, headers: dict, limit: int) -> bytes:
     """默认的文件下载：边读边数，超过 limit 就停，不相信响应头里写的大小。"""
     deadline, data = time.monotonic() + DOWNLOAD_SECONDS, bytearray()
@@ -272,6 +298,7 @@ class FeishuAdapter:
         wall_clock: Callable[[], float] = time.time,
         long_connection: bool = False,
         download: Download | None = None,
+        upload: Upload | None = None,
     ):
         if not app_id or not app_secret:
             raise FeishuConfigError("app_id / app_secret 不能为空")
@@ -280,6 +307,7 @@ class FeishuAdapter:
         self._verification_token = verification_token or None
         self._transport = transport or urllib_transport
         self._download = download or urllib_download
+        self._upload = upload or urllib_upload
         self._base_url = base_url.rstrip("/")
         self._clock = clock
         self._encrypt_key = encrypt_key or None
@@ -737,6 +765,26 @@ class FeishuAdapter:
         """私聊发审批卡片。"""
         return self._send("open_id", open_id, "interactive", card)
 
+    def upload(self, name: str, data: bytes, image: bool) -> tuple[str, dict]:
+        """上传一张图片或一个 PPT，返回可以直接发送的（消息种类，内容）。上传本身不会让任何人看到。"""
+        path, fields, field = (IMAGES_PATH, {"image_type": "message"}, "image") if image else (
+            FILES_PATH, {"file_type": "ppt", "file_name": name}, "file")
+        key = f"{field}_key"
+        resp = self._upload(self._base_url + path, {"Authorization": f"Bearer {self.tenant_access_token()}"},
+                            fields, field, name, data)
+        found = (resp.get("data") or {}).get(key)
+        if resp.get("code") != 0 or not found:
+            raise FeishuError(f"上传文件失败：code={resp.get('code')} msg={resp.get('msg')}", resp.get("code"))
+        return field, {key: found}
+
+    def send_uploaded(self, chat_id: str, message: tuple[str, dict], dedup_key: str, reply_to: str) -> dict:
+        """把上传好的文件或图片回复到群里。调用方须先经人批准（见 making）。"""
+        return self._send("chat_id", chat_id, *message, dedup_key, reply_to)
+
+    def send_private_uploaded(self, open_id: str, message: tuple[str, dict], dedup_key: str = "") -> dict:
+        """把上传好的文件或图片私聊发给审批人过目。"""
+        return self._send("open_id", open_id, *message, dedup_key)
+
     def _send(
         self, id_type: str, receive_id: str, msg_type: str, content: dict,
         dedup_key: str = "", reply_to: str = "",
@@ -763,7 +811,7 @@ class FeishuAdapter:
         )
         if resp.get("code") != 0:
             raise FeishuError(
-                f"飞书发送失败：code={resp.get('code')} msg={resp.get('msg')}"
+                f"飞书发送失败：code={resp.get('code')} msg={resp.get('msg')}", resp.get("code")
             )
         return resp.get("data") or {}
 

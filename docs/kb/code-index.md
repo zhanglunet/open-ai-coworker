@@ -19,7 +19,7 @@
 - `src/open_ai_coworker/audit.py` — Append-only JSONL 审计日志：每行一条事件，只追加不修改。
   - `AuditLog`, `utc_now_iso()`
 - `src/open_ai_coworker/autodraft.py` — 自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
-  - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`, `is_filing(job)`, `is_mail(job)`, `is_precheck(job)`
+  - `TooLate`, `Recalled`, `Busy`, `JobQueue`, `AutoDrafter`, `parallel_from_env(env)`, `question_for(message, bot_id)`, `can_respond(onboarding, group_id)`, `note_key(message_id)`, `is_scheduled(job)`, `is_private(job)`, `is_write(job)`, `is_todo(job)`, `is_meeting(job)`, `is_filing(job)`, `is_work(job)`, `is_mail(job)`, `is_precheck(job)`
 - `src/open_ai_coworker/booking.py` — 查忙闲、约会议、改期和取消（见 docs/MODEL-DESIGN.md）。
   - `Booking`, `parse_plan(text, action, count)`, `check_times(plan, said, now, need_minutes)`, `find_attendees(names, job, sources, members)`, `surely_refused(exc)`, `is_gone(exc)`, `outcome_text(item)`
 - `src/open_ai_coworker/bundle.py` — 内容包：导出和导入共用的 Markdown 格式（说明见 docs/PORTABILITY.md，空白模板见 docs/import-template.md）。
@@ -47,7 +47,7 @@
 - `src/open_ai_coworker/exporting.py` — 把积累的内容导出成内容包（格式见 bundle，说明见 docs/PORTABILITY.md）。
   - `Export`, `known_names(store, profile)`, `mentions_person(text, names)`, `group_problem(profile, group)`, `collect(store, profile, only, groups, include_people)`, `left_out(store, profile)`, `summary(items)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
-  - `CardAction`, `ApprovalTask`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id, reject_label)`, `notice_card(title, lines, request_id, label)`, `toast_response(message)`, `done_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall, on_approval)`
+  - `CardAction`, `ApprovalTask`, `FeishuError`, `FeishuConfigError`, `FileTooLarge`, `Attachment`, `FeishuVerificationError`, `FeishuAdapter`, `approval_card(title, lines, request_id, approve_label, person_open_id, reject_label)`, `notice_card(title, lines, request_id, label)`, `toast_response(message)`, `done_response(message)`, `decision_response(message, lines, approved)`, `urllib_transport(method, url, headers, body)`, `urllib_upload(url, headers, fields, field, filename, data)`, `urllib_download(url, headers, limit)`, `process_webhook(payload, adapter, group_allowlist, sink, on_ignored, on_private, on_card, on_recall, on_approval)`
 - `src/open_ai_coworker/feishu_crypto.py` — 飞书加密回调：签名校验与 AES-256-CBC 解密。
   - `crypto_available()`, `sign(timestamp, nonce, encrypt_key, raw)`, `verify_signature(headers, raw, encrypt_key, now)`, `decrypt(encrypted, encrypt_key)`
 - `src/open_ai_coworker/feishu_ws.py` — 飞书长连接：主动连到飞书接收事件和卡片点击，不需要公网入口。
@@ -64,12 +64,16 @@
   - `ImportChanged`, `Imports`, `item_text(row)`
 - `src/open_ai_coworker/inbox.py` — 收件箱：白名单群消息追加落盘 inbox.jsonl，按 message_id 去重。
   - `Inbox`, `has_text(record)`
+- `src/open_ai_coworker/infographic.py` — 把核对过的内容画成一张 PNG 信息图（见 work_content、making）：流程、要点、条形图三种版式。
+  - `CannotDraw`, `_Canvas`, `font_path()`, `missing()`, `image_available()`, `render_image(content, footer)`
 - `src/open_ai_coworker/learning.py` — 自动了解团队：读所在内部群的消息，让模型整理成几条「团队情况」，回答时使用
   - `BadOutput`, `LearnedStore`, `Learner`, `is_internal_chat(chat)`, `basis(note)`
 - `src/open_ai_coworker/mailboxes.py` — 能读哪些邮箱、谁能问：登记写在档案里，随入职审批批准；没登记的一律不碰（方案见 docs/MODEL-DESIGN.md）。
   - `Mailbox`, `check_mailboxes(mailboxes)`, `edit_mailboxes(mailboxes, remove, add)`
 - `src/open_ai_coworker/mailing.py` — 读指定邮箱的邮件：列出、概括、拟回信（见 docs/MODEL-DESIGN.md）。
   - `Mail`, `Mailing`, `parse_request(text)`, `mail_code(mailbox, message_id)`, `parse_summary(text)`, `parse_reply(text)`, `check_reply(body, request, mail)`, `describe(mailboxes)`
+- `src/open_ai_coworker/making.py` — 把群里说的事做成 PPT 或信息图（见 docs/MODEL-DESIGN.md）。
+  - `Making`, `parse_plan(text, kind, count)`, `render(item)`, `upload(adapter, item)`, `outcome_text(item)`
 - `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
   - `MeetingStore`, `parse_request(text)`, `parse_moment(text)`, `moment(timestamp)`, `offset_text(timestamp)`, `span_text(start, end, zone)`, `free_spans(busy, start, end)`, `suggest(spans, seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
@@ -87,7 +91,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_search(profile, draft)`, `check_draft_minutes(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_search(onboarding, group_id, host)`, `authorize_minutes(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_search(profile, draft)`, `check_draft_minutes(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_making(onboarding, group_id)`, `authorize_search(onboarding, group_id, host)`, `authorize_minutes(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`, `check_practice(name, when, steps)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
@@ -110,10 +114,12 @@
   - `SearchReply`, `compose(text, query, pages)`, `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
 - `src/open_ai_coworker/search_service.py` — 上网搜索：认出「上网查：……」、检查搜索词能不能发出去、调用博查搜索（方案见 docs/MODEL-DESIGN.md）。
   - `SearchError`, `QueryRefused`, `_Busy`, `Page`, `SearchClient`, `parse_request(text)`, `blocked_words(env)`, `check_query(query, private)`, `safe_url(value)`
+- `src/open_ai_coworker/slides.py` — 把核对过的内容排成 .pptx（见 work_content、making）。只用标准库，按 OOXML 直接写文件。
+  - `_Slide`, `render_slides(content, footer)`
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - `make_private_dir(path)`, `private_opener(path, flags)`, `tighten(directory, names)`, `file_lock(path, suffix)`, `write_json(path, data)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`, `own_words_first(messages, job, exempt, plan)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
+  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job, max_chars)`, `own_words_first(messages, job, exempt, plan)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
 - `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
   - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
 - `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
@@ -130,6 +136,10 @@
   - `LoginCodes`, `ChatNames`, `is_login_command(text)`, `supervisor_for_login(coworker, approvals)`
 - `src/open_ai_coworker/web_pages.py` — 后台的五个页面和登录页，服务端拼出 HTML，不用脚本。见 docs/WEB-DESIGN.md。
   - `Html`, `join(*children)`, `tag(*children, **attrs)`, `document(title, body)`, `login_page(error)`, `message_page(title, text)`, `overview(view, params)`, `pending(view, params)`, `activity(view, params)`, `usage(view, params)`, `access(view, params)`, `render(view, path, params, name)`
+- `src/open_ai_coworker/work_content.py` — PPT 和信息图的内容：核对模型给的 JSON，整理成固定的几种版式（见 making）。
+  - `TooMuch`, `clean(value)`, `slides_content(plan, count)`, `image_content(plan, count)`, `number_text(value)`, `outline(kind, content)`, `unsaid_numbers(kind, content, said)`, `text_width(text)`
+- `src/open_ai_coworker/works.py` — PPT 和信息图的提议：群成员 @ 机器人提出，直属上级看过文件批准后才发到群里。
+  - `WorkStore`, `parse_request(text)`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
   - `Writing`, `parse_plan(text, ids, is_table)`, `refusal(name)`, `outcome_text(change)`
 
@@ -174,6 +184,7 @@
 - `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
 - `tests/test_limited_documents.py`：`RuleTest`, `OwnRowsTest`, `EndToEndTest`
 - `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
+- `tests/test_making.py`：`ParseTest`, `SlidesTest`, `ImageTest`, `GrantTest`, `UploadTest`, `EndToEndTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_minutes.py`：`ParseTest`, `ComposeTest`, `AnswerTest`, `AdapterTest`, `ProfileTest`, `EndToEndTest`
 - `tests/test_model.py`：`ModelClientTest`

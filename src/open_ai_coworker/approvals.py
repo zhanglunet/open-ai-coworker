@@ -6,7 +6,7 @@
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → imports → drafts、requirements、practices、changes、todos、meetings、filings、prechecks 或 proposals → memory
+加锁顺序：approvals → coworker → imports → drafts、requirements、practices、changes、todos、meetings、filings、works、prechecks 或 proposals → memory
 （见 coworker 模块）；开通通知为 coworker → notices。
 """
 from __future__ import annotations
@@ -54,6 +54,7 @@ from .permissions import (
     READ_GROUP_SCOPE,
     authorize_draft,
     authorize_filing,
+    authorize_making,
     authorize_group_action,
     authorize_meeting,
     authorize_precheck,
@@ -72,6 +73,10 @@ from .storage import file_lock, write_json
 from .todos import FIXED_KEYS as TODO_KEYS
 from .todos import MAX_REMINDERS, TodoStore, due_text
 from .todos import PENDING as TODO_PENDING
+from .work_content import IMAGE, KIND_NAMES, outline
+from .works import FIXED_KEYS as WORK_KEYS
+from .works import PENDING as WORK_PENDING
+from .works import WorkStore
 
 APPROVE = "approve"
 REJECT = "reject"
@@ -85,6 +90,7 @@ KIND_PRACTICE = "practice"
 KIND_CHANGE = "change"
 KIND_TODO = "todo"
 KIND_MEETING = "meeting"
+KIND_WORK = "work"  # 做好的 PPT 或信息图，发到群里之前
 KIND_FILING = "filing"  # 代拟的飞书审批单，申请人本人确认
 KIND_IMPORT = "import"
 KIND_PRECHECK = "precheck"  # 把预审结果登记到表格，收到意见的审批人点
@@ -411,6 +417,25 @@ def _meeting_lines(item: dict, group_name: Callable[[str], str] = str) -> list[s
     ]
 
 
+def _work_digest(item: dict) -> str:
+    return _digest([item[key] for key in WORK_KEYS])
+
+
+def _work_lines(item: dict, group_name: Callable[[str], str] = str) -> list[str]:
+    name = KIND_NAMES[item["kind"]]
+    return [
+        *item["notes"],
+        f"提出人：{item['requester'] or item['requester_open_id']}",
+        f"来源群：{group_name(item['group_id'])}",
+        f"群成员的要求（原文）：{item['request']}",
+        f"文件「{item['filename']}」已在这张卡片前面私聊发给你，请打开看过再批准。里面的字如下：",
+        *outline(item["kind"], item["content"]),
+        *item["sources"],
+        f"以上由 AI 根据群消息整理，可能有错或漏。批准后把这份{name}原样回复到群里的要求下面，群里的人都能下载、转发"
+        + ("" if item["kind"] == IMAGE else "和修改"),
+    ]
+
+
 def _filing_digest(item: dict) -> str:
     return _digest([item[key] for key in FILING_KEYS])
 
@@ -547,6 +572,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "注意：在下面写明的群里，妙记的所有者 @ 它并附上妙记链接时，它会读这份妙记的全部文字记录（含发言人姓名），"
             "发给上述模型服务，整理结论和待办或回答提问。不是所有者的不读；文字记录不留在本机；"
             f"写成的回复一律先送审，直接回复的群也一样，批准后全群可见：{joined(profile.minutes_groups)}")
+    if profile.make_groups:
+        lines.append(
+            "注意：在下面写明的群里，任何群成员都可以请它做 PPT 和信息图。要求和本群近期消息（约最近一天，最多 30 条，含发言人姓名）"
+            "会发给上述模型服务来整理内容；每一份都先把文件私聊发给直属上级，批准后才发到群里，发出后群里的人都能下载、转发："
+            f"{joined(profile.make_groups)}")
     lines += exemption_lines(profile)
     if profile.supervisor == profile.department_approver:
         lines.append("注意：两道审批由同一人执行（档案已显式放开）")
@@ -568,6 +598,7 @@ class Approvals:
         todos: TodoStore,
         meetings: MeetingStore,
         filings: FilingStore,
+        works: WorkStore,
         prechecks: PrecheckStore,
         notices: NoticeStore,
         imports: Imports,
@@ -587,6 +618,7 @@ class Approvals:
         self.todos = todos
         self.meetings = meetings
         self.filings = filings
+        self.works = works
         self.prechecks = prechecks
         self.notices = notices
         self.imports = imports
@@ -625,6 +657,7 @@ class Approvals:
             KIND_CHANGE: [profile.supervisor],
             KIND_TODO: [profile.supervisor],
             KIND_MEETING: [profile.supervisor],
+            KIND_WORK: [profile.supervisor],
         }[kind]
         if draft is not None:
             authors = (draft["created_by"].strip(), profile.name)
@@ -746,6 +779,19 @@ class Approvals:
         return self._create(
             KIND_MEETING, item_id, _meeting_digest(item), _meeting_lines(item, self._group_name),
             self._approvers(KIND_MEETING, onboarding, None), actor)
+
+    def create_work(self, item_id: str, actor: str) -> Ticket:
+        """为做好的 PPT 或信息图创建请求，只由直属上级审批。可用来重发；文件由调用方先发给审批人。"""
+        item = self.works.get(item_id)
+        if item["status"] != WORK_PENDING:
+            raise ValueError(f"{KIND_NAMES[item['kind']]} {item_id} 已是 {item['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_making(onboarding, item["group_id"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        return self._create(
+            KIND_WORK, item_id, _work_digest(item), _work_lines(item, self._group_name),
+            self._approvers(KIND_WORK, onboarding, None), actor)
 
     def create_filing(self, item_id: str, actor: str) -> Ticket:
         """为代拟的审批单创建确认请求，只发给申请人本人。可用来重发。"""
@@ -915,6 +961,7 @@ class Approvals:
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
                 KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
                 KIND_MEETING: self._apply_meeting, KIND_FILING: self._apply_filing,
+                KIND_WORK: self._apply_work,
                 KIND_PRECHECK: self._apply_precheck, KIND_IMPORT: self._apply_import,
             }.get(request["kind"], self._apply_onboarding)
             try:
@@ -1076,6 +1123,25 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.meetings.decide(item["id"], decision == APPROVE, person["name"], **identity)
         return _meeting_lines(item, self._group_name)
+
+    def _apply_work(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """只记下裁决；上传和发送放到响应点击之后（见 making.Making.execute）。"""
+        item = self.works.get(request["target"])
+        if item["status"] != WORK_PENDING:
+            raise _Stale("这一份已经处理过，或已过期、撤回，本次点击未生效")
+        if _work_digest(item) != request["digest"]:
+            raise ValueError("内容与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_making(onboarding, item["group_id"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        lines = _work_lines(item, self._group_name)
+        self.works.decide(item["id"], decision == APPROVE, person["name"], **identity)
+        return lines
 
     def _apply_filing(
         self, request: dict, decision: str, person: dict, identity: dict

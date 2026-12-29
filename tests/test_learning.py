@@ -146,6 +146,8 @@ class LearnerTest(LearnerCase):
         self.assertEqual([m["内容"] for m in self.material()["新消息"]], ["第二条"])
 
     def test_backlog_read_in_batches_leaving_quota(self):
+        # 每日上限按自然日算，下面要往后走一个多小时，不能跨过零点
+        self.now = time.mktime((*time.localtime()[:3], 12, 0, 0, 0, 0, -1))
         for number in range(150):
             self.say(f"消息{number}", age=9000 - number)
         self.step()
