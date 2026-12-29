@@ -87,6 +87,8 @@ class TempDirCase(unittest.TestCase):
         self.assertEqual(self.cli(
             "init", "--name", "小同", "--department", "产品部", "--supervisor", "王经理",
             "--groups", "g1,g2,g-secret", "--sensitive-groups", "g-secret", *extra), 0)
+        # 用例常先后两次建档案；当作首次入职，不发开通通知（另见 test_notices）
+        (self.dir / "notices.json").unlink(missing_ok=True)
         if active:
             self.activate()
 
