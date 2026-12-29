@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 1306" width="400" height="1306" role="img" aria-labelledby="t d" font-family="'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei','Noto Sans CJK SC','Noto Sans SC',sans-serif" font-size="15" fill="#10233b">
   <title id="t">Open AI Coworker 系统架构图</title>
-  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里，获授权的群不逐条审批。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书和模型相关部分只在一个测试群走通了基本流程，任务网部分没有联调；其他 IM、业务系统连接器、催办、成本归集还没有做。</desc>
+  <desc id="d">飞书群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里，获授权的群不逐条审批。任务网的写操作任务也先进草稿队列。档案、权限、记忆、审计为各步共用。飞书和模型相关部分只在内部群走通了基本流程，任务网部分没有联调；其他 IM、业务系统连接器、多同事分工、成本归集还没有做。</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#10233b"/></marker>
     <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c81e26"/></marker>
@@ -91,8 +91,8 @@
   <text x="294.0" y="1175.5" font-size="18" font-weight="700" text-anchor="middle">业务系统连接器</text>
   <text x="294.0" y="1198.5" font-size="14" fill="#46586d" text-anchor="middle">MCP</text>
   <rect x="16" y="1222" width="180" height="68" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
-  <text x="106.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">催办</text>
-  <text x="106.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">主动跟进进度</text>
+  <text x="106.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">多同事分工</text>
+  <text x="106.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">多个 AI 同事配合</text>
   <rect x="204" y="1222" width="180" height="68" rx="4" fill="#fff" stroke="#8496a9" stroke-width="1.5" stroke-dasharray="2 4"/>
   <text x="294.0" y="1251.5" font-size="18" font-weight="700" text-anchor="middle">成本归集</text>
   <text x="294.0" y="1274.5" font-size="14" fill="#46586d" text-anchor="middle">点数额度、部门成本</text>

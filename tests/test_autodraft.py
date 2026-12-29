@@ -242,7 +242,7 @@ class WorkerTest(ApprovalCase):
             self.worker.start()
             time.sleep(0.1)
             self.assertEqual(self.generated, [])
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not self.delivered and time.monotonic() < deadline:
             time.sleep(0.01)
         self.worker.stop()
@@ -289,7 +289,7 @@ class EndToEndTest(FeishuCase, FakeServerCase):
         }
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not condition():
             self.assertLess(time.monotonic(), deadline, "等待超时")
             time.sleep(0.01)

@@ -27,6 +27,7 @@ from test_documents import MODEL, link, profile  # noqa: E402
 CODE = "LEAVE-0001-CODE"
 OTHER = "OTHER-0002-CODE"
 INSTANCE = "INST-0001-AAAA"
+AMOUNT = "8320.75"  # 不能太短，否则会撞上随机编号和时间戳
 TABLE = link("base", "bascnABCDEFGH", "?table=tblprecheck")
 FORM = [
     {"id": "w0", "type": "text", "name": "说明", "value": "请如实填写"},
@@ -246,7 +247,7 @@ class FakeApprovals:
         self.instances[code] = {
             "approval_name": "请假", "approval_code": CODE, "open_id": "ou_a", "serial_number": "202601070001",
             "status": "PENDING", "start_time": str(int(time.time() * 1000)), "instance_code": code,
-            "form": json.dumps([{"id": "w3", "type": "textarea", "name": "事由", "value": "报销打车 320 元"}]),
+            "form": json.dumps([{"id": "w3", "type": "textarea", "name": "事由", "value": f"报销打车 {AMOUNT} 元"}]),
             "task_list": [{"id": "t1", "open_id": "ou_li", "status": "PENDING", "node_id": "n1",
                            "node_name": "主管审批"}],
             "timeline": [], **change}
@@ -298,7 +299,7 @@ def verdicts(*items):
 
 
 ASK = "@_user_1 提交审批「请假」：年假，1 月 7 日到 8 日，回老家"
-OPINION = verdicts(("有疑点", "没有发票", ""), ("符合", "写明了打车", "报销打车 320 元"))
+OPINION = verdicts(("有疑点", "没有发票", ""), ("符合", "写明了打车", f"报销打车 {AMOUNT} 元"))
 
 
 class EndToEndTest(test_tasking.EndToEndTest):
@@ -490,7 +491,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
                 text = self.answer(post, f"@_user_1 审批 {code} 到哪了", sender=sender, message_id=f"om_{number}")
                 with self.subTest(sender=sender, code=code):
                     self.assertEqual("「主管审批」这一步，等李小明处理" in text, told)
-                    self.assertNotIn("320", text)  # 不带表单内容
+                    self.assertNotIn(AMOUNT, text)  # 不带表单内容
                     if not told:
                         self.assertTrue(text.startswith("没有查到这张审批单，或者你不是它的"), text)
             self.assertIn("202601070001：审批中", self.answer(post, "@_user_1 我的审批", message_id="om_l"))
@@ -517,7 +518,7 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.assertEqual((len(self.calls), self.group(), self.replies, self.store.drafts.list()), (1, [], [], []))
         for name in ("prechecks.json", "audit.jsonl", "jobs.json", "inbox.jsonl"):  # 审批内容不落盘
             if (self.dir / name).exists():
-                self.assertNotIn("320", (self.dir / name).read_text(encoding="utf-8"), name)
+                self.assertNotIn(AMOUNT, (self.dir / name).read_text(encoding="utf-8"), name)
         self.assertIn("1 项有疑点，1 项符合", self.run_cli("approval", "history"))
 
     def test_not_prechecked(self):

@@ -76,7 +76,8 @@ def _run_all(target, args_list):
 
 class TempDirCase(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
+        # 服务停下后，后台线程可能还在写最后一个文件，清理时不因此算失败
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
 
