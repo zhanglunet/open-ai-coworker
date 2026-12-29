@@ -38,6 +38,7 @@
 | 建飞书任务并跟进：把群里说定的事建成任务，到期前后提醒，跟到办完；每个任务、每条提醒都先批准 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 查忙闲、约会议：查群成员都有空的时间，约会议、改期、取消；每次由直属上级在卡片上批准后才办 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 上网搜索：在群里说「上网查：……」才搜，回答附网页链接；搜索词会发给外部搜索服务博查，拦下认得出的内部信息，次数有上限 | 已实现，默认关闭，未用真实密钥和飞书租户验收 |
+| 做 PPT 和信息图：在群里说「做 PPT：……」或「把上面说的做成 PPT」，按固定版式生成可以接着改的 .pptx；「做信息图：……」画流程、要点或条形图。直属上级先看文件，批准后才发到群里 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 飞书审批：群里说一句就能查进度、代拟审批单，由申请人本人确认后才提交；审批单到了审批人手里时按清单预审，意见只私聊给审批人。不代替任何人同意或拒绝 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 邮件：档案点名的人私聊它，可以查指定邮箱的邮件、概括、拟回信；只读，不能发信，由本人自己发出 | 已实现，默认关闭，未经真实模型与飞书租户验收 |
 | 定时任务：到点自动起草（如晨报），批准后才发 | 已实现，默认关闭，基本流程已在真实飞书走通，未全面验收 |
@@ -164,7 +165,7 @@ python3 -m open_ai_coworker audit tail
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` / `web_codes.json` / `chat_names.json` / `notices.json` / `exemptions.json` / `imports.json` / `private_chats.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` / `web_codes.json` / `chat_names.json` / `notices.json` / `exemptions.json` / `imports.json` / `private_chats.json` / `works.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

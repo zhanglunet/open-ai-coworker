@@ -173,11 +173,12 @@ class ModelClient:
         )
 
     def complete(
-        self, messages: list[dict], before_send: Callable[[], None] | None = None
+        self, messages: list[dict], before_send: Callable[[], None] | None = None,
+        max_chars: int = MAX_OUTPUT_CHARS,
     ) -> Completion:
         """调用一次模型。429、5xx 和网络错误最多重试 2 次；超时不重试。
 
-        before_send 在每次发送（含重试）前调用，抛错即中止。
+        before_send 在每次发送（含重试）前调用，抛错即中止。输出超过 max_chars 字算出错。
         """
         body = {**self._options, "model": self.model, "messages": messages}
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -185,7 +186,7 @@ class ModelClient:
             if before_send is not None:
                 before_send()
             try:
-                return self._parse(self._post(data))
+                return self._parse(self._post(data), max_chars)
             except _Retryable as exc:
                 if attempt == MAX_RETRIES:
                     raise ModelError(f"{exc}（已重试 {MAX_RETRIES} 次）") from None
@@ -275,7 +276,7 @@ class ModelClient:
         return f"（{code}）"
 
     @classmethod
-    def _parse(cls, raw: bytes) -> Completion:
+    def _parse(cls, raw: bytes, max_chars: int = MAX_OUTPUT_CHARS) -> Completion:
         try:
             data = json.loads(raw)
             choice = data["choices"][0]
@@ -287,21 +288,21 @@ class ModelClient:
         usage = usage if isinstance(usage, dict) else {}
         tokens = _token_count(usage.get("prompt_tokens")), _token_count(usage.get("completion_tokens"))
         try:
-            return Completion(cls._usable_text(text, finish), *tokens)
+            return Completion(cls._usable_text(text, finish, max_chars), *tokens)
         except ModelError as exc:  # 截断、过长的输出同样花了钱
             exc.input_tokens, exc.output_tokens = tokens
             raise
 
     @staticmethod
-    def _usable_text(text: object, finish: object) -> str:
+    def _usable_text(text: object, finish: object, max_chars: int = MAX_OUTPUT_CHARS) -> str:
         if finish == "length":
             raise ModelError("模型输出被截断，请调大输出长度上限")
         if finish not in (None, "stop"):
             raise ModelError("模型没有正常结束输出（可能被内容过滤或要求调用工具）")
         if not isinstance(text, str):
             raise ModelError("模型没有返回文字")
-        if len(text) > MAX_OUTPUT_CHARS:  # 先限长，避免超长文本拖慢标签处理
-            raise ModelError(f"模型输出超过 {MAX_OUTPUT_CHARS} 字")
+        if len(text) > max_chars:  # 先限长，避免超长文本拖慢标签处理
+            raise ModelError(f"模型输出超过 {max_chars} 字")
         text = strip_mentions(text).strip()
         if not text:
             raise ModelError("模型输出为空")

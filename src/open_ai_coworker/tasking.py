@@ -26,7 +26,7 @@ from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuAdapter, FeishuError
 from .im import readable_mentions, remove_mention, strip_mentions
 from .inbox import Inbox
-from .model import ModelClient, ModelError
+from .model import MAX_OUTPUT_CHARS, ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import Decision, authorize_model_use, authorize_todo
 from .storage import file_lock
@@ -192,7 +192,7 @@ def group_messages(
 
 def ask_model(
     coworker: CoworkerStore, onboarding: Onboarding, group_id: str, client: ModelClient, usage: UsageLog,
-    instructions: str, material: dict, purpose: str, job: str,
+    instructions: str, material: dict, purpose: str, job: str, max_chars: int = MAX_OUTPUT_CHARS,
 ) -> str:
     """把材料发给模型，返回它的输出。purpose 和 job 只用于用量统计。没有授权外发，或档案刚变过，都抛 ValueError。"""
     decision = authorize_model_use(onboarding, group_id, client.host, client.model)
@@ -208,7 +208,7 @@ def ask_model(
         return call.done(client.complete([
             {"role": "system", "content": instructions},
             {"role": "user", "content": json.dumps(material, ensure_ascii=False)},
-        ], before_send=check)).text
+        ], before_send=check, max_chars=max_chars)).text
 
 
 def own_words_first(messages: list[dict], job: dict, exempt: bool, plan: Callable[[list[dict]], dict]) -> dict:

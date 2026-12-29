@@ -37,6 +37,7 @@ exemptions.json
 notices.json
 imports.json
 private_chats.json
+works.json
 !ontology/aliases.json
 !tests/fixtures/**
 

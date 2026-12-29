@@ -15,7 +15,7 @@
   - 类 `ModelConfigError`
   - 类 `_Retryable`
   - 类 `Completion`
-  - 类 `ModelClient`：`from_env(cls, model, env, background, **kwargs)`, `complete(self, messages, before_send)`
+  - 类 `ModelClient`：`from_env(cls, model, env, background, **kwargs)`, `complete(self, messages, before_send, max_chars)`
 - `src/open_ai_coworker/safe_http.py` — 禁止重定向的 HTTP 打开器，凡是携带凭据的请求都用它。
   - 类 `_NoRedirect`：`redirect_request(self, req, fp, code, msg, headers, newurl)`
   - 函数 `build_opener(use_proxy)`
@@ -52,7 +52,7 @@
   - 类 `TooLate`
   - 类 `Recalled`
   - 类 `Busy`：`job(self)`
-  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing, mail, search)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
+  - 类 `JobQueue`：`list(self)`, `add(self, message, question, private_to, write_to, requester_name, todo, files_from, meeting, filing, mail, search, work)`, `add_scheduled(self, task, due)`, `add_precheck(self, task)`, `recover(self)`, `claim(self, wanted)`, `postpone(self, message_id, seconds)`, `finish(self, message_id, status, reason, draft_id)`, `recall(self, message_id, group_id)`, `is_recalled(self, message_id)`, `take_notice(self, message_id)`, `must_wait(self, message_id, parallel)`, `is_stale(self, job)`
   - 类 `AutoDrafter`：`start(self)`, `wake(self)`, `stop(self, timeout)`, `process(self, job)`
   - 函数 `parallel_from_env(env)`
   - 函数 `question_for(message, bot_id)`
@@ -64,6 +64,7 @@
   - 函数 `is_todo(job)`
   - 函数 `is_meeting(job)`
   - 函数 `is_filing(job)`
+  - 函数 `is_work(job)`
   - 函数 `is_mail(job)`
   - 函数 `is_precheck(job)`
 - `src/open_ai_coworker/timings.py` — 一条提问花的时间都用在哪：排队、准备、模型、发送、审批。只读已有记录，供 model jobs 显示。
@@ -149,6 +150,34 @@
   - 类 `SearchReply`
   - 函数 `compose(text, query, pages)`
   - 函数 `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
+- `src/open_ai_coworker/work_content.py` — PPT 和信息图的内容：核对模型给的 JSON，整理成固定的几种版式（见 making）。
+  - 类 `TooMuch`
+  - 函数 `clean(value)`
+  - 函数 `slides_content(plan, count)`
+  - 函数 `image_content(plan, count)`
+  - 函数 `number_text(value)`
+  - 函数 `outline(kind, content)`
+  - 函数 `unsaid_numbers(kind, content, said)`
+  - 函数 `text_width(text)`
+- `src/open_ai_coworker/works.py` — PPT 和信息图的提议：群成员 @ 机器人提出，直属上级看过文件批准后才发到群里。
+  - 类 `WorkStore`：`sending(self)`, `list(self, status)`, `get(self, item_id)`, `find_message(self, message_id)`, `purge(self)`, `add(self, content)`, `decide(self, item_id, approved, actor, **identity)`, `begin(self, item_id)`, `finish(self, item_id, status, reason)`, `recover(self)`
+  - 函数 `parse_request(text)`
+- `src/open_ai_coworker/slides.py` — 把核对过的内容排成 .pptx（见 work_content、making）。只用标准库，按 OOXML 直接写文件。
+  - 类 `_Slide`：`box(self, name, x, y, w, h, paragraphs, fill, anchor, placeholder, inset, rounded)`, `table(self, x, y, widths, heights, rows, size)`, `xml(self, background)`
+  - 函数 `render_slides(content, footer)`
+- `src/open_ai_coworker/infographic.py` — 把核对过的内容画成一张 PNG 信息图（见 work_content、making）：流程、要点、条形图三种版式。
+  - 类 `CannotDraw`
+  - 类 `_Canvas`：`font(self, size)`, `check(self, text)`, `wrap(self, text, size, width)`, `text(self, x, y, lines, size, color, bold, anchor)`
+  - 函数 `font_path()`
+  - 函数 `missing()`
+  - 函数 `image_available()`
+  - 函数 `render_image(content, footer)`
+- `src/open_ai_coworker/making.py` — 把群里说的事做成 PPT 或信息图（见 docs/MODEL-DESIGN.md）。
+  - 类 `Making`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
+  - 函数 `parse_plan(text, kind, count)`
+  - 函数 `render(item)`
+  - 函数 `upload(adapter, item)`
+  - 函数 `outcome_text(item)`
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - 类 `ChangeStore`：`writing(self)`, `list(self, status)`, `get(self, change_id)`, `find_message(self, message_id)`, `add(self, source, content)`, `decide(self, change_id, approved, actor, **identity)`, `begin(self, change_id)`, `finish(self, change_id, status, reason)`, `recover(self)`
   - 函数 `parse_request(text)`
@@ -184,7 +213,7 @@
   - 函数 `read_object(text)`
   - 函数 `parse_plan(text, count)`
   - 函数 `group_messages(inbox, job, members, bot_id, what)`
-  - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job)`
+  - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job, max_chars)`
   - 函数 `own_words_first(messages, job, exempt, plan)`
   - 函数 `surely_not_created(exc)`
   - 函数 `todo_line(todo)`
@@ -282,6 +311,7 @@
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
+  - 函数 `authorize_making(onboarding, group_id)`
   - 函数 `authorize_search(onboarding, group_id, host)`
   - 函数 `authorize_filing(onboarding, group_id, code)`
   - 函数 `authorize_precheck(onboarding, code, host, model)`
@@ -319,7 +349,7 @@
   - 类 `_Stale`
   - 类 `Ticket`
   - 类 `Outcome`：`approved(self)`
-  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_import(self, batch_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `settle_notices(self)`, `decide(self, request_id, decision, open_id, event_id)`
+  - 类 `Approvals`：`list(self)`, `create_draft(self, draft_id, actor)`, `create_memory(self, proposal_id, actor)`, `create_practice(self, practice_id, actor)`, `create_import(self, batch_id, actor)`, `create_change(self, change_id, actor)`, `create_todo(self, todo_id, actor)`, `create_meeting(self, item_id, actor)`, `create_work(self, item_id, actor)`, `create_filing(self, item_id, actor)`, `create_precheck(self, record)`, `create_requirements(self, actor)`, `requested(self, kind, target)`, `supervisor(self)`, `create_onboarding(self, actor)`, `void(self, request_id)`, `handover(self, actor, **changes)`, `settle_notices(self)`, `decide(self, request_id, decision, open_id, event_id)`
 - `scripts/try_cases.py` — 用虚构的典型问题试模型，生成供人工比较的 Markdown 报告。
   - 函数 `load_cases(path)`
   - 函数 `sent_at(item)`
@@ -411,6 +441,7 @@
 - `tests/test_precheck_cases.py`：`CaseFileTest`, `ScriptTest`
 - `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_search.py`：`ParseTest`, `QueryTest`, `UrlTest`, `ClientTest`, `ProfileTest`, `UsageTest`, `ComposeTest`, `AnswerTest`, `EndToEndTest`
+- `tests/test_making.py`：`ParseTest`, `SlidesTest`, `ImageTest`, `GrantTest`, `UploadTest`, `EndToEndTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -435,6 +466,11 @@
 - `src/open_ai_coworker/file_text.py`
 - `src/open_ai_coworker/search_service.py`
 - `src/open_ai_coworker/search_answer.py`
+- `src/open_ai_coworker/work_content.py`
+- `src/open_ai_coworker/works.py`
+- `src/open_ai_coworker/slides.py`
+- `src/open_ai_coworker/infographic.py`
+- `src/open_ai_coworker/making.py`
 - `src/open_ai_coworker/changes.py`
 - `src/open_ai_coworker/document_writer.py`
 - `src/open_ai_coworker/writing.py`
@@ -500,4 +536,5 @@
 - `tests/test_precheck_cases.py`
 - `tests/test_mailing.py`
 - `tests/test_search.py`
+- `tests/test_making.py`
 <!-- kb:generated:end -->

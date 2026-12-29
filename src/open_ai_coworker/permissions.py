@@ -217,6 +217,11 @@ def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
     return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
 
 
+def authorize_making(onboarding: Onboarding, group_id: str) -> Decision:
+    """能否在该群提出做 PPT 和信息图。每一份仍须直属上级看过文件再批准，才发到群里。"""
+    return _authorize_request(onboarding, group_id, onboarding.profile.make_groups, "做 PPT 和图片")
+
+
 def authorize_search(onboarding: Onboarding, group_id: str, host: str = "") -> Decision:
     """能否把该群提问人写的搜索词发给搜索服务。host 给定时另核对是不是档案授权的那一家。"""
     decision = _authorize_request(onboarding, group_id, onboarding.profile.search_groups, "上网搜索")

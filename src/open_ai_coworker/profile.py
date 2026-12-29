@@ -99,6 +99,8 @@ class CoworkerProfile:
         不能是有外部人员的群（见 file_reader）。
     search_host / search_groups: 允许调用的搜索服务主机名，和可以请它上网搜索的群（见 search_service）。群须已在
         model_groups 里，不能是敏感群或有外部人员的群。
+    make_groups: 可以提出做 PPT 和信息图的群，须已在 model_groups 里，不能是敏感群或有外部人员的群；
+        每一份仍须直属上级看过文件再批准，才发到群里（见 making）。
     approval_types: 可以用的飞书审批（见 approval_types）。各自写明可以在哪些群里查进度和代拟，群的限制与
         task_groups 一样；写了预审清单的，审批单到了审批人手里就把内容发给模型预审，意见只私聊给审批人。
     memory_circles: 互通团队记忆的几组群，每组至少两个。同一组里的群可以互相使用记忆，不同组之间不传递；
@@ -139,6 +141,7 @@ class CoworkerProfile:
     exemptions: dict[str, list[str]] = field(default_factory=dict)
     search_host: str = ""
     search_groups: list[str] = field(default_factory=list)
+    make_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -227,6 +230,13 @@ class CoworkerProfile:
         if guarded := [g for g in self.search_groups
                        if g in self.sensitive_groups or g in self.external_groups]:
             raise ValueError(f"敏感群和有外部人员的群不能上网搜索: {guarded}")
+        self.make_groups = _clean_list(self.make_groups, "make_groups")
+        if unknown := [g for g in self.make_groups if g not in self.model_groups]:
+            raise ValueError(f"做 PPT 和图片的群须先允许发给模型: {unknown}")
+        # 文件很容易转给群外的人
+        if guarded := [g for g in self.make_groups
+                       if g in self.sensitive_groups or g in self.external_groups]:
+            raise ValueError(f"敏感群和有外部人员的群不能做 PPT 和图片: {guarded}")
         self.memory_circles = _clean_circles(self.memory_circles)
         shared = [g for circle in self.memory_circles for g in circle]
         if unknown := [g for g in shared if g not in self.model_groups]:
@@ -312,6 +322,7 @@ class CoworkerProfile:
             **({"exemptions": {g: list(k) for g, k in self.exemptions.items()}} if self.exemptions else {}),
             **({"search_host": self.search_host, "search_groups": list(self.search_groups)}
                if self.search_groups else {}),
+            **({"make_groups": list(self.make_groups)} if self.make_groups else {}),
         }
 
     @classmethod
@@ -351,4 +362,5 @@ class CoworkerProfile:
             exemptions=data.get("exemptions", {}),
             search_host=data.get("search_host", ""),
             search_groups=data.get("search_groups", []),
+            make_groups=data.get("make_groups", []),
         )
