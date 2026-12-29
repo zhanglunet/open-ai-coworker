@@ -6,6 +6,8 @@
 
 - `src/open_ai_coworker/__init__.py` — Open AI Coworker：开源、公网自托管的 AI 同事（组织身份/入职审批/权限/团队记忆/审计）。
 - `src/open_ai_coworker/__main__.py` — 
+- `src/open_ai_coworker/abilities.py` — 功能清单：按本群现在的授权和服务的启动选项，列出能用什么、怎么用、哪些没开通（见 drafting）。
+  - `Service`, `Ability`, `abilities(onboarding, group_id, host, model, images, service)`, `sources(onboarding, group_id, host, model)`, `render(items, refer_to)`
 - `src/open_ai_coworker/applying.py` — 查飞书审批的进度，代拟审批单（见 docs/MODEL-DESIGN.md）。
   - `Applying`, `parse_plan(text)`, `not_said(numbers, said)`, `involved(instance)`, `progress_text(name, instance, names)`, `surely_refused(exc)`, `outcome_text(item)`
 - `src/open_ai_coworker/approval_forms.py` — 飞书审批表单：读懂审批定义里有哪些控件，把整理出的内容填成提交用的格式，把别人填好的读成文字。
@@ -33,7 +35,7 @@
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - `Link`, `Document`, `parse_link(url)`, `check_documents(documents)`, `for_group(documents, group_id)`, `writable(documents, group_id)`, `grant_write(documents, name, groups)`, `restrict(documents, name, askers, own_column)`, `choose(documents, question, only_named)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/feishu.py` — 飞书真接入（公网开源版口径）：企业自建应用机器人。
@@ -129,6 +131,7 @@
 
 ## tests/ 测试类
 
+- `tests/test_abilities.py`：`ListTest`, `PromptTest`, `ServeTest`
 - `tests/test_approval_flow.py`：`FormTest`, `ParseTest`, `GrantTest`, `ResultTest`, `AdapterTest`, `EndToEndTest`
 - `tests/test_approvals.py`：`DecideTest`, `CreateTest`, `CardTest`, `DraftCallbackTest`, `FeishuModeTest`, `CompatibilityTest`
 - `tests/test_auto_reply.py`：`PolicyTest`, `WorkerTest`, `EndToEndTest`
