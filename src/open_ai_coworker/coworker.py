@@ -20,6 +20,7 @@ from .approval_types import ApprovalEdits
 from .audit import AuditLog
 from .documents import Document, grant_write, restrict
 from .drafts import DraftQueue
+from .mailboxes import Mailbox, edit_mailboxes
 from .onboarding import AUTH_FEISHU, AUTH_LOCAL, DRAFT, SUSPENDED, Onboarding
 from .people import PeopleStore
 from .profile import CoworkerProfile
@@ -28,7 +29,7 @@ from .storage import file_lock, write_json
 
 
 def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
-    """把档案里各审批人、可私聊提问的人和资料限定能问的人固定为名册人员 ID（写入 profile.approver_ids）。
+    """把档案里各审批人、可私聊提问的人、资料限定能问的人和能问邮箱的人固定为名册人员 ID（写入 profile.approver_ids）。
 
     固定之后按 ID 认人：审批人换账号须重新固定并重新走入职审批，
     不能靠停用后用同名绑定新账号来悄悄换人。
@@ -39,10 +40,11 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
     if profile.name in names:
         raise ValueError(f"AI 同事 {profile.name} 不能担任审批人")
     found = {name: people.find_active(name=name) for name in [
-        *names, *profile.private_chat_users, *(name for doc in profile.documents for name in doc.askers)]}
+        *names, *profile.private_chat_users, *(name for doc in profile.documents for name in doc.askers),
+        *(name for mailbox in profile.mailboxes for name in mailbox.readers)]}
     missing = [name for name, person in found.items() if person is None]
     if missing:
-        raise ValueError(f"以下审批人、可私聊提问的人或资料限定能问的人尚未绑定飞书账号：{missing}，先运行 people invite")
+        raise ValueError(f"以下审批人、可私聊提问的人、资料限定能问的人或能问邮箱的人尚未绑定飞书账号：{missing}，先运行 people invite")
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
 
 
@@ -65,6 +67,7 @@ def _handover_profile(
     file_groups: list[str] | None = None, meeting_groups: list[str] | None = None,
     approvals: ApprovalEdits | None = None,
     asker_limits: list[tuple[str, list[str]]] | None = None, own_rows: list[tuple[str, str]] | None = None,
+    add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -123,12 +126,15 @@ def _handover_profile(
         data["meeting_groups"] = meeting_groups
     if approvals is not None:
         data["approval_types"] = [t.to_dict() for t in approvals.apply(old.approval_types)]
+    if add_mailboxes or remove_mailboxes:
+        data["mailboxes"] = [
+            m.to_dict() for m in edit_mailboxes(old.mailboxes, remove_mailboxes or [], add_mailboxes or [])]
     new = CoworkerProfile.from_dict(data)
     if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
               "auto_reply_groups", "auto_learn", "private_chat_users", "documents", "task_groups",
-              "file_groups", "meeting_groups", "approval_types")
+              "file_groups", "meeting_groups", "approval_types", "mailboxes")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -208,8 +214,9 @@ class CoworkerStore:
         approvals: ApprovalEdits | None = None,
         asker_limits: list[tuple[str, list[str]]] | None = None,
         own_rows: list[tuple[str, str]] | None = None,
+        add_mailboxes: list[Mailbox] | None = None, remove_mailboxes: list[str] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群、可以用的飞书审批，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件和约会议的群、可以用的飞书审批、可以读的邮箱，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -225,7 +232,7 @@ class CoworkerStore:
                 old, supervisor, department, department_approver, draft_approvers,
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
                 add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
-                approvals, asker_limits, own_rows)
+                approvals, asker_limits, own_rows, add_mailboxes, remove_mailboxes)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -257,6 +264,8 @@ class CoworkerStore:
                 f"meeting_groups={','.join(old.meeting_groups) or '-'} -> {','.join(new.meeting_groups) or '-'} "
                 f"approval_types={','.join(t.name for t in old.approval_types) or '-'} -> "
                 f"{','.join(t.name for t in new.approval_types) or '-'} "
+                f"mailboxes={','.join(m.name for m in old.mailboxes) or '-'} -> "
+                f"{','.join(m.name for m in new.mailboxes) or '-'} "
                 f"status={current.status} revoked_drafts={revoked}",
             )
             if not suspended:

@@ -28,6 +28,8 @@
   - 函数 `authorize_auto_reply(onboarding, draft)`
   - 函数 `private_chat_groups(profile)`
   - 函数 `authorize_private_chat(onboarding, person)`
+  - 函数 `readable_mailboxes(onboarding, person)`
+  - 函数 `authorize_mail(onboarding, person, name, host, model)`
   - 函数 `authorize_private_reply(onboarding, person, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`

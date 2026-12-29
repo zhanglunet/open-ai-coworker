@@ -461,6 +461,11 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
                          + "；".join(f"{n}. {check}" for n, check in enumerate(t.checks, 1)))
             if t.table:
                 lines.append(f"审批人点按钮后，把「{t.name}」的审批编号和各项结论登记到 {t.table}，能看这张表的人都会看到")
+    if profile.mailboxes:
+        lines.append(
+            f"注意：下面这些邮箱，写明的人可以私聊请它查邮件、概括和拟回信。邮件正文、主题和来信人姓名会发给模型服务 {profile.model_host}，"
+            "结果由 AI 直接私聊给提出的人，发出前没有人检查。它只读，不能发信；来信可能含客户信息，请确认可以这样用：")
+        lines += [f"「{m.name}」{m.address} 能问的人：{joined(list(m.readers))}" for m in profile.mailboxes]
     if profile.file_groups:
         lines.append(
             "注意：在下面写明的群里 @ 它提问时，它会下载提问人所回复的文件或图片，以及和问题写在同一条消息里的图片，"
