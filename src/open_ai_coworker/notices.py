@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Collection
 
-from .abilities import FILES, FILINGS, MEETINGS, ON, READ_DOCS, TASKS, WRITE_DOCS, abilities
+from .abilities import FILES, FILINGS, MEETINGS, ON, READ_DOCS, SEARCH, TASKS, WRITE_DOCS, abilities
 from .approval_types import types_for
 from .audit import AuditLog
 from .coworker import CoworkerStore
@@ -28,7 +28,7 @@ from .storage import file_lock, write_json
 DIRECT_REPLY = "直接回答提问"
 _DIRECT_USAGE = "@ 我直接问，我的回答会直接发出，不用再等负责人批准。"
 # 自动了解团队进群时另有说明（learning.NOTICE）；互通记忆不说是哪些群，这里也不通知
-FEATURES = (DIRECT_REPLY, READ_DOCS, WRITE_DOCS, FILES, TASKS, MEETINGS, FILINGS)
+FEATURES = (DIRECT_REPLY, READ_DOCS, WRITE_DOCS, FILES, TASKS, MEETINGS, FILINGS, SEARCH)
 
 # 各功能要用到的飞书应用权限，与 docs/FEISHU.md 第 13 到 18 节一致；资料的按种类另算
 _MEMBERS = "im:chat:readonly"

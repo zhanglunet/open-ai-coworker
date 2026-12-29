@@ -37,6 +37,7 @@ from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
 from .prechecking import Prechecking
 from .private_chat import FAILED_NOTE, PrivateChat
+from .search_service import QueryRefused, SearchError
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .tasking import RESEND_SECONDS, Tasking
@@ -207,7 +208,7 @@ class JobQueue:
     def add(
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
         requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
-        meeting: bool = False, filing: bool = False, mail: bool = False,
+        meeting: bool = False, filing: bool = False, mail: bool = False, search: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
@@ -217,6 +218,7 @@ class JobQueue:
         名册里的姓名，不在名册里则留空。
         todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求，
         filing 为真时是查审批进度或代拟审批单的要求，mail 为真时是私聊里查邮件、拟回信的要求。
+        search 为真时 question 是「上网查：……」（见 search_answer），照常建草稿。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
@@ -225,6 +227,8 @@ class JobQueue:
         extra = {"private_to": private_to} if private_to else {"asker": message.sender_id}
         if message.thread_id and not private_to:  # 在话题里问的，回答时优先看这个话题
             extra.update(thread_id=message.thread_id, root_id=message.root_id)
+        if search:
+            extra["search"] = True
         if files_from:
             extra["files_from"] = list(files_from)
         if write_to:
@@ -614,7 +618,7 @@ class AutoDrafter:
             status, reason, error = SKIPPED, str(exc), exc
         except ValueError as exc:  # 未授权、超限、过时等，属正常跳过
             status, reason, error = SKIPPED, str(exc), exc
-        except ModelError as exc:
+        except (ModelError, SearchError) as exc:
             status, reason, error = FAILED, str(exc), exc
         except Exception as exc:
             status, reason, error = FAILED, f"{type(exc).__name__}: {exc}", exc
@@ -665,7 +669,7 @@ class AutoDrafter:
             return NOT_SENT_NOTE if direct else NOT_SUBMITTED_NOTE
         if isinstance(error, TooLate):
             return STALE_NOTE
-        if isinstance(error, QuotaExceeded):
+        if isinstance(error, (QuotaExceeded, QueryRefused, SearchError)):
             return error.notice
         return FAILED_NOTE
 

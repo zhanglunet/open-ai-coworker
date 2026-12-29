@@ -32,9 +32,16 @@ DAILY_TOKENS_ENV = "COWORKER_MODEL_DAILY_TOKEN_LIMIT"
 MONTHLY_TOKENS_ENV = "COWORKER_MODEL_MONTHLY_TOKEN_LIMIT"
 GROUP_LIMITS_ENV = "COWORKER_MODEL_GROUP_LIMITS"
 PRICES_ENV = "COWORKER_MODEL_PRICES"
+SEARCH_DAILY_ENV = "COWORKER_SEARCH_DAILY_LIMIT"
+SEARCH_MONTHLY_ENV = "COWORKER_SEARCH_MONTHLY_LIMIT"
+SEARCH_MINUTE_ENV = "COWORKER_SEARCH_GROUP_MINUTE_LIMIT"
 DEFAULT_DAILY_LIMIT = 200
 DEFAULT_MINUTE_LIMIT = 5
 DEFAULT_ALERT_PERCENT = 80
+# 博查试用一共 1000 次、3 个月，按默认上限用不完
+DEFAULT_SEARCH_DAILY = 30
+DEFAULT_SEARCH_MONTHLY = 300
+DEFAULT_SEARCH_MINUTE = 2
 
 ALERT_NEAR = "near"
 ALERT_FULL = "full"
@@ -58,6 +65,7 @@ MEETING = "meeting"
 FILING = "filing"
 PRECHECK = "precheck"
 MAIL = "mail"
+SEARCH = "search"
 SCHEDULE = "schedule"
 PATROL = "patrol"
 LEARNING = "learning"
@@ -65,7 +73,7 @@ TRY = "try"
 UNLABELED = "unlabeled"  # 记录用途之前的旧记录
 PURPOSE_NAMES = {
     QUESTION: "群里提问", PRIVATE: "私聊提问", WRITE: "写资料", TODO: "建任务", MEETING: "会议", FILING: "代拟审批", PRECHECK: "审批预审",
-    MAIL: "邮件",
+    MAIL: "邮件", SEARCH: "上网搜索",
     SCHEDULE: "定时任务", PATROL: "巡检", LEARNING: "自动了解团队", TRY: "命令行试用",
     UNLABELED: "未分类（旧记录）",
 }
@@ -86,6 +94,10 @@ class RateLimited(QuotaExceeded):
 _NOTICES = {
     DAY: "今天的模型额度用完了，这次没有回答，明天恢复。着急的话请联系管理员。",
     MONTH: "本月的模型额度用完了，这次没有回答，下月恢复。着急的话请联系管理员。",
+}
+_SEARCH_NOTICES = {
+    DAY: "今天的上网搜索次数用完了，这次没有回答，明天恢复。着急的话请联系管理员。",
+    MONTH: "本月的上网搜索次数用完了，这次没有回答，下月恢复。着急的话请联系管理员。",
 }
 RATE_NOTICE = "刚才问得太密了，这次没有回答，请过一分钟再问。"
 
@@ -214,6 +226,9 @@ class UsageLog:
         monthly_tokens: int | None = None,
         group_limits: Iterable[Limit] = (),
         prices: Mapping[str, Price] | None = None,
+        search_daily: int = DEFAULT_SEARCH_DAILY,
+        search_monthly: int = DEFAULT_SEARCH_MONTHLY,
+        search_minute: int = DEFAULT_SEARCH_MINUTE,
     ):
         if alert_percent > 100:
             raise ValueError(f"环境变量 {ALERT_PERCENT_ENV} 须在 0 到 100 之间")
@@ -225,6 +240,9 @@ class UsageLog:
         self.monthly_tokens = monthly_tokens
         self.group_limits = list(group_limits)
         self.prices = dict(prices or {})
+        self.search_daily = search_daily
+        self.search_monthly = search_monthly
+        self.search_minute = search_minute
         self._clock = clock
 
     @classmethod
@@ -239,6 +257,9 @@ class UsageLog:
             monthly_tokens=_limit(env, MONTHLY_TOKENS_ENV, None),
             group_limits=_group_limits(env),
             prices=_prices(env),
+            search_daily=_limit(env, SEARCH_DAILY_ENV, DEFAULT_SEARCH_DAILY),
+            search_monthly=_limit(env, SEARCH_MONTHLY_ENV, DEFAULT_SEARCH_MONTHLY),
+            search_minute=_limit(env, SEARCH_MINUTE_ENV, DEFAULT_SEARCH_MINUTE),
         )
 
     @property
@@ -369,6 +390,28 @@ class UsageLog:
             end("error", running.completion or exc)
             raise
         end("ok", running.completion)
+
+    # ---- 上网搜索的次数，和模型调用分开计 ----
+
+    def _searches(self) -> list[dict]:
+        return [r for r in self._read() if r.get("event") == "search"]
+
+    def searches(self) -> list[tuple[str, int, int]]:
+        """（周期, 已用次数, 上限），每月的在前。"""
+        records = self._searches()
+        return [(period, sum(r["time"] >= self.period_start(period) for r in records), limit)
+                for period, limit in ((MONTH, self.search_monthly), (DAY, self.search_daily))]
+
+    def start_search(self, group_id: str, host: str, job: str = "") -> None:
+        """占用一次搜索名额；达到上限抛 QuotaExceeded。先占再搜，没搜成的也算。不记搜索词。"""
+        with file_lock(self.path):
+            for period, used, limit in self.searches():
+                if used >= limit:
+                    raise QuotaExceeded(f"{_PERIOD_NAMES[period]}的上网搜索已达上限 {limit} 次", _SEARCH_NOTICES[period])
+            since = self._clock() - 60
+            if sum(r.get("group") == group_id and r["time"] > since for r in self._searches()) >= self.search_minute:
+                raise RateLimited(f"该群一分钟内的上网搜索已达上限 {self.search_minute} 次", RATE_NOTICE)
+            self._append({"event": "search", "group": group_id, "host": host, **({"job": job} if job else {})})
 
     # ---- 统计 ----
 

@@ -157,6 +157,13 @@ def check_draft_files(profile: CoworkerProfile, draft: dict) -> Decision:
     return Decision(True, "读文件的授权有效")
 
 
+def check_draft_search(profile: CoworkerProfile, draft: dict) -> Decision:
+    """收回上网搜索的授权后，据此写的草稿不能再批准或发送。"""
+    if draft.get("search_note") and draft["group_id"] not in profile.search_groups:
+        return Decision(False, "起草时上网搜索过，现在已不能在该群上网搜索，请重新起草")
+    return Decision(True, "上网搜索的授权有效")
+
+
 def check_draft_memories(profile: CoworkerProfile, draft: dict) -> Decision:
     """收回互通后，用到别的群记忆的草稿不能再批准或发送。"""
     policy = PermissionPolicy(profile)
@@ -168,7 +175,8 @@ def check_draft_memories(profile: CoworkerProfile, draft: dict) -> Decision:
 
 def check_draft_content(profile: CoworkerProfile, draft: dict) -> Decision:
     """草稿内容的来源，现在是否仍可以在该群使用。"""
-    for check in (check_external_mark, check_draft_documents, check_draft_files, check_draft_memories):
+    for check in (check_external_mark, check_draft_documents, check_draft_files, check_draft_search,
+                  check_draft_memories):
         decision = check(profile, draft)
         if not decision.allowed:
             return decision
@@ -207,6 +215,14 @@ def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
     """
     # 有外部人员的群也可以：提出人须是本公司的人，由 booking 向飞书核对
     return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
+
+
+def authorize_search(onboarding: Onboarding, group_id: str, host: str = "") -> Decision:
+    """能否把该群提问人写的搜索词发给搜索服务。host 给定时另核对是不是档案授权的那一家。"""
+    decision = _authorize_request(onboarding, group_id, onboarding.profile.search_groups, "上网搜索")
+    if decision.allowed and host and host != onboarding.profile.search_host:
+        return Decision(False, "搜索服务与档案授权的不一致")
+    return decision
 
 
 def authorize_filing(onboarding: Onboarding, group_id: str, code: str = "") -> Decision:

@@ -61,6 +61,7 @@ class DraftQueue:
         documents: Collection[str] = (), document_note: str = "",
         todo: dict | None = None,
         file_note: str = "",
+        search_note: str = "",
         answer_to: str = "", answer_person: dict | None = None,
         own_columns: dict[str, str] | None = None,
         memory_groups: Collection[str] = (),
@@ -83,6 +84,7 @@ class DraftQueue:
         answer_person 是其名册人员 ID 和姓名，不在名册里则为空；own_columns 是只读了本人的行的资料和
         当时的人员列，之后改了就不能再发。
         file_note 是起草时读了哪些群文件和图片的说明，批准和发送时据此核对授权。
+        search_note 是上网搜了什么的说明，同样据此核对授权。
         memory_groups 是起草时用到了哪些别的群的记忆，批准和发送时据此核对是否仍互通。
         todo 是任务提醒对应的任务和第几次提醒（见 tasking），发送前据此核对任务还没办完。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
@@ -121,6 +123,7 @@ class DraftQueue:
             **({"asked_at": asked_at} if asked_at else {}),
             **({"todo": todo} if todo else {}),
             **({"file_note": file_note} if file_note else {}),
+            **({"search_note": search_note} if search_note else {}),
             **({"memory_groups": list(memory_groups)} if memory_groups else {}),
             **({"answer_to": answer_to, "answer_person": answer_person,
                 "own_columns": own_columns or {}} if answer_to else {}),

@@ -147,6 +147,11 @@ from .todos import OPEN as TODO_OPEN
 from .todos import PENDING as TODO_PENDING
 from .todos import STATUS_NAMES, TodoStore, parse_create
 from .todos import parse_command as parse_todo_command
+from .search_answer import SearchReply, answer as answer_from_web
+from .search_service import (
+    API_KEY_ENV as SEARCH_KEY_ENV, HOST as SEARCH_HOST, SearchClient, SearchError, blocked_words,
+    parse_request as parse_search_request,
+)
 from .usage import DAY, MONTH, PRICES_ENV, PURPOSE_NAMES, SCHEDULE, TRY, Call, UsageLog
 from .web_login import ChatNames, LoginCodes, is_login_command, supervisor_for_login
 from .writing import Writing, refusal
@@ -394,6 +399,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
             memory_circles=_circles(args) or [],
             mailboxes=_mailboxes(args),
             exemptions=_exemptions(args) or {},
+            search_groups=_split(args.search_groups),
+            search_host=SEARCH_HOST if _split(args.search_groups) else "",
         )
         if auth_mode == AUTH_FEISHU:
             pin_approvers(profile, store.people)
@@ -419,6 +426,7 @@ def _init(store: Store, args: argparse.Namespace) -> int:
                        f"task_groups={','.join(profile.task_groups) or '-'} "
                        f"file_groups={','.join(profile.file_groups) or '-'} "
                        f"meeting_groups={','.join(profile.meeting_groups) or '-'} "
+                       f"search_groups={','.join(profile.search_groups) or '-'} "
                        f"approval_types={','.join(t.name for t in profile.approval_types) or '-'} "
                        f"memory_circles={_describe_circles(profile) or '-'} "
                        f"mailboxes={','.join(m.name for m in profile.mailboxes) or '-'} "
@@ -439,6 +447,8 @@ def _init(store: Store, args: argparse.Namespace) -> int:
         print(f"注意：入职后这些群互通团队记忆：{_describe_circles(profile)}")
     if profile.file_groups:
         print(f"注意：入职后在群 {'、'.join(profile.file_groups)} 里会读提问所指的文件和图片，并发给模型")
+    if profile.search_groups:
+        print(f"注意：入职后在群 {'、'.join(profile.search_groups)} 里可以请它上网搜索，搜索词会发给 {profile.search_host}")
     if checked := [t.name for t in profile.approval_types if t.checks]:
         print(f"注意：入职后会把「{'」「'.join(checked)}」审批单的内容和附件发给模型预审，意见私聊给审批人")
     if profile.mailboxes:
@@ -512,6 +522,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         "task_groups": None if args.task_groups is None else _split(args.task_groups),
         "file_groups": None if args.file_groups is None else _split(args.file_groups),
         "meeting_groups": None if args.meeting_groups is None else _split(args.meeting_groups),
+        "search_groups": None if args.search_groups is None else _split(args.search_groups),
         "approvals": approvals,
         "memory_circles": _circles(args),
         "add_mailboxes": mailboxes or None, "remove_mailboxes": args.remove_mailbox,
@@ -548,6 +559,7 @@ def cmd_handover(store: Store, args: argparse.Namespace) -> int:
         ("可以建任务的群", "、".join(old.task_groups), "、".join(new.task_groups)),
         ("可以读文件的群", "、".join(old.file_groups), "、".join(new.file_groups)),
         ("可以约会议的群", "、".join(old.meeting_groups), "、".join(new.meeting_groups)),
+        ("可以上网搜索的群", "、".join(old.search_groups), "、".join(new.search_groups)),
         ("互通记忆的群", *map(_describe_circles, (old, new))),
         ("可以用的飞书审批", *("；".join(map(_describe_type, p.approval_types)) for p in (old, new))),
         ("免逐条审批的群", *map(_describe_exemptions, (old, new))),
@@ -1164,6 +1176,9 @@ def _print_usage(usage: UsageLog) -> None:
     for limit, used in usage.used():
         print(f"  {f'群 {limit.group} ' if limit.group else ''}{limit.describe(used)}")
     print(f"  每个群每分钟最多 {usage.minute_limit} 次")
+    print("上网搜索（和模型调用分开计）：" + "、".join(
+        f"{'本月' if period == MONTH else '今天'} {used}/{limit} 次" for period, used, limit in usage.searches())
+        + f"，每个群每分钟最多 {usage.search_minute} 次")
     print(f"用到 {usage.alert_percent}% 和到上限时私聊提醒直属上级"
           if usage.alert_percent else "用量提醒已关闭")
     if not usage.prices:
@@ -1895,6 +1910,10 @@ def _auto_drafter(
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
+        if job.get("search"):
+            found = _search(store, job["group_id"], job["question"], ModelClient.from_env(current.model_name),
+                            usage, job["message_id"], job["asked_at"])
+            return found.text, {"search_note": found.note}
         asker = job.get("asker", "")
         person = store.people.find_active(open_id=asker) if asker else None
         reply = generate_reply(
@@ -1966,6 +1985,35 @@ def _auto_drafter(
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
         applying, prechecking, mailing, exempter,
     )
+
+
+def _search(
+    store: Store, group_id: str, question: str, client: ModelClient, usage: UsageLog,
+    message_id: str = "", asked_at: float | None = None,
+) -> SearchReply:
+    """上网搜一次并写出回答。名册、档案里的人名和登记资料的名称都不能出现在搜索词里。"""
+    profile = store.coworker.load().profile
+    private = [
+        *(person["name"] for person in store.people.list()), profile.supervisor, profile.department_approver,
+        *profile.draft_approvers, *profile.collaborators, *profile.private_chat_users,
+        *(doc.name for doc in profile.documents), *(box.name for box in profile.mailboxes), *blocked_words(),
+    ]
+    return answer_from_web(store.coworker.load, group_id, question, client, SearchClient.from_env,
+                           usage, store.audit, private, message_id, asked_at)
+
+
+def cmd_search(store: Store, args: argparse.Namespace) -> int:
+    """真的搜一次、调用一次模型并打印回答，不建草稿、不发消息。计入次数。"""
+    profile = store.load_onboarding().profile
+    try:
+        found = _search(store, args.group, f"上网查：{args.content}", ModelClient.from_env(profile.model_name),
+                        UsageLog.from_env(store.dir / "usage.jsonl"))
+    except (ValueError, ModelError, SearchError) as exc:
+        print(f"未得到回答：{exc}", file=sys.stderr)
+        return 1
+    print(found.text)
+    print(f"\n（仅供试看，未建草稿、未发送。{found.note}）")
+    return 0
 
 
 def _withdraw_recalled(store: Store, message_id: str) -> None:
@@ -2124,6 +2172,17 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def about_search(message, queued: list) -> bool:
+        """「@机器人 上网查：……」：排队搜索，照常建草稿。群没有授权的，当普通提问，不会上网。"""
+        text = question_for(message, bot_id)
+        if (message.chat_id not in store.coworker.load().profile.search_groups
+                or parse_search_request(text) is None):
+            return False
+        if drafter.queue.add(message, text, search=True):
+            queued.append(message)
+            drafter.wake()
+        return True
+
     def about_approval(message, queued: list) -> bool:
         """「@机器人 我的审批」「提交审批「请假」：……」这类：排队处理，结果私聊告知。群没有授权的，当普通提问。"""
         types = types_for(store.coworker.load().profile.approval_types, message.chat_id)
@@ -2159,7 +2218,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         # 不看上面是否重复：落盘后、排队前中断时，靠平台重推补上任务
         if args.auto_draft and (question := question_for(message, bot_id)):
             if (not mail_in_group(message, taught, is_new) and not about_todo(message, taught, queued) and not about_meeting(message, queued)
-                    and not about_approval(message, queued)
+                    and not about_search(message, queued) and not about_approval(message, queued)
                     and not ask_to_write(message, taught, is_new, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
                 queued.append(message)
@@ -2181,6 +2240,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if message.chat_id in profile.task_groups and (parse_create(text) or parse_todo_command(text)):
             return True
         if message.chat_id in profile.meeting_groups and parse_meeting_request(text):
+            return True
+        if message.chat_id in profile.search_groups and parse_search_request(text):
             return True
         types = types_for(profile.approval_types, message.chat_id)
         if types and parse_filing_request(text, [t.name for t in types]):
@@ -2659,6 +2720,10 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"可以提出建任务的群：{'、'.join(profile.task_groups)}（免审的除外，每个任务、每条提醒都要批准）")
     if args.auto_draft and profile.meeting_groups:
         print(f"可以查忙闲、提出约会议的群：{'、'.join(profile.meeting_groups)}（免审的除外，约会议、改期、取消都要批准）")
+    if args.auto_draft and profile.search_groups:
+        print(f"可以上网搜索的群：{'、'.join(profile.search_groups)}（「上网查：」后面的原文发给 {profile.search_host}）")
+        if not os.environ.get(SEARCH_KEY_ENV):
+            print(f"注意：没有设环境变量 {SEARCH_KEY_ENV}，上网搜索用不了")
     if profile.exemptions:
         paused = [g for g in store.exemptions.paused() if g in profile.exemptions]  # 文件损坏时在这里就停下
         print(f"免逐条审批的群：{_describe_exemptions(profile)}"
@@ -2811,6 +2876,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--file-groups", default="",
                         help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔"
                              "（须在 --model-groups 内，不能是外部群）")
+    p_init.add_argument("--search-groups", default="",
+                        help="可以说「上网查：……」请它上网搜索的群 ID，逗号分隔；搜索词会发给外部搜索服务博查"
+                             "（须在 --model-groups 内，不能是敏感群或外部群）")
     p_init.add_argument("--share-memory", action="append", metavar="群ID,群ID",
                         help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
                              "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次")
@@ -2829,7 +2897,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_onboard.set_defaults(func=cmd_onboard)
 
     p_handover = sub.add_parser(
-        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件和约会议的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，其余保留，并重新提交入职审批")
+        "handover", help="交接：换直属上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读的资料、可以建任务、读文件、约会议和上网搜索的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，其余保留，并重新提交入职审批")
     p_handover.add_argument("--supervisor", default=None, help="新的直属上级")
     p_handover.add_argument("--department", default=None, help="新的部门")
     p_handover.add_argument("--department-approver", default=None,
@@ -2887,6 +2955,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_handover.add_argument("--file-groups", default=None,
                             help="被 @ 提问时可以读文件和图片并发给模型的群 ID，逗号分隔，整份替换；"
                                  "填空字符串则全部收回")
+    p_handover.add_argument("--search-groups", default=None,
+                            help="可以说「上网查：……」请它上网搜索的群 ID，逗号分隔，整份替换；搜索词会发给外部搜索服务博查；"
+                                 "填空字符串则全部收回")
     p_handover.add_argument("--share-memory", action="append", metavar="群ID,群ID",
                             help="互通团队记忆的一组群 ID，逗号分隔，至少两个；同组的群里都能用到彼此的记忆，不同组之间不传递"
                                  "（须在 --model-groups 内，不能是敏感群或外部群）；可写多次，"
@@ -2895,6 +2966,13 @@ def build_parser() -> argparse.ArgumentParser:
                             help="入职审批通过后，给还没处理的草稿、记忆和工作要求补发审批卡片")
     p_handover.add_argument("--actor", default="admin", help="操作人（记审计）")
     p_handover.set_defaults(func=cmd_handover)
+
+    p_search = sub.add_parser("search", help="上网搜索")
+    search_sub = p_search.add_subparsers(dest="search_action", required=True)
+    p_search_try = search_sub.add_parser("try", help="真的搜一次并试看回答，不建草稿、不发消息；计入次数")
+    p_search_try.add_argument("--group", required=True, help="按哪个群的授权来搜")
+    p_search_try.add_argument("--content", required=True, help="要查的内容，会发给外部搜索服务")
+    p_search_try.set_defaults(func=cmd_search)
 
     p_memory = sub.add_parser("memory", help="团队记忆")
     mem_sub = p_memory.add_subparsers(dest="memory_action", required=True)
