@@ -26,8 +26,8 @@
     <div>
       <h1>开源 AI 同事，先入职再干活</h1>
       <p class="lead">给团队里的智能体建一份档案：叫什么、归哪个部门、谁是上级、能进哪些群。两道审批通过后它才能工作，它写的回复默认由人批准后才发出，也可以按群授权它直接回答。</p>
-      <p class="actions"><a class="btn" href="#start">在本机试用</a><a href="https://github.com/zhanglunet/open-ai-coworker/releases/tag/v0.9.0">查看 v0.9.0 发布说明</a></p>
-      <p class="notice"><strong>早期试用版。</strong>只在一个飞书测试群走通了基本流程，验过停用、重复点击、防 @所有人和外部群隔离；真正有外部人员的群、加密回调等还没有验过，正式使用前请先完成<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">真机验收清单</a>。</p>
+      <p class="actions"><a class="btn" href="#start">在本机试用</a><a href="https://github.com/zhanglunet/open-ai-coworker/releases/tag/v0.10.0">查看 v0.10.0 发布说明</a></p>
+      <p class="notice"><strong>早期试用版。</strong>只在一个飞书租户的内部群里走通了基本流程；建任务、约会议、审批、邮件、加密回调，以及真正有外部人员的群都还没有验过，正式使用前请先完成<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">真机验收清单</a>。</p>
     </div>
     <figure>
       <div class="form">
@@ -100,7 +100,7 @@
         <img src="/architecture.svg" width="1120" height="850" alt="系统架构图：群里有人 @ AI 同事后，消息经飞书接入和自动起草变成草稿，审批人批准后才发回群里，获授权的群不逐条审批；任务网的写操作任务也先进草稿队列；档案、权限、团队记忆、审计与用量为各步共用。">
       </picture>
     </a>
-    <figcaption>红色虚线的部分没有充分验证：飞书接入、卡片审批和自动起草只在一个测试群走通了基本流程，任务网领单没有联调过。</figcaption>
+    <figcaption>红色虚线的部分没有充分验证：飞书接入、卡片审批和自动起草只在内部群走通了基本流程，任务网领单没有联调过。</figcaption>
   </figure>
 </section>
 
@@ -117,7 +117,7 @@
       </ul>
     </div>
     <div class="untested">
-      <h3>在一个飞书测试群走通了基本流程，未全面验收</h3>
+      <h3>在真实飞书的内部群走通了基本流程，未全面验收</h3>
       <ul>
         <li>飞书收发消息、绑定账号、卡片审批</li>
         <li>飞书长连接，内网服务器不用开公网入口</li>
@@ -125,6 +125,11 @@
         <li>获授权的群里被 @ 提问时直接回答，不逐条审批，默认关闭</li>
         <li>自动读取所在的内部群，整理分工、项目和约定，只在来源群回答时使用，默认关闭</li>
         <li>按登记过的云文档和多维表格回答，写明出处；只读，默认关闭</li>
+        <li>被 @ 提问时读群里的文件和图片（文本、PDF、Word、Excel、常见图片），默认关闭</li>
+        <li>点名的人可以私聊提问，直接得到回答，默认关闭</li>
+        <li>收到提问先加表情，让人知道它在处理（等批准、失败时的说明还没有验过）</li>
+        <li>按群、用途和任务统计模型用量（上限和提醒还没有验过）</li>
+        <li>只读后台：用浏览器看待处理、活动记录、用量和权限，须另外启动</li>
         <li>按群里的要求写多维表格和云文档，每次由直属上级批准后才写，默认关闭</li>
         <li>到点时（如晨报）调用模型自动起草，批准后才发，默认关闭</li>
         <li>群内巡检：找出没人回答的问题，批准后才提醒，默认关闭（到期未办的承诺还没有验过）</li>
@@ -134,15 +139,18 @@
       </ul>
       <h3>代码已写好，未经真实环境验证</h3>
       <ul>
-        <li>被 @ 提问时读群里的文件和图片（文本、PDF、Word、Excel、常见图片），默认关闭</li>
+        <li>指定的群免逐条审批：建任务、约会议、写资料等符合条件的直接办，有每日上限，上级随时能关，默认关闭</li>
         <li>飞书加密回调，默认不启用</li>
         <li>把群里说定的事建成飞书任务，到期前后提醒，每个任务、每条提醒都先批准，默认关闭</li>
         <li>查大家都有空的时间，约会议、改期和取消，每次都先批准，默认关闭</li>
         <li>查飞书审批的进度，代拟审批单并由本人确认，给审批人预审；不替人同意或拒绝，默认关闭</li>
         <li>私聊里查指定邮箱的邮件、概括、拟回信；只读，由本人自己发出，默认关闭</li>
+        <li>登记的资料限定谁能问，答案私聊发，默认不限定</li>
+        <li>指定几个群互通记忆，默认只在来源群使用</li>
+        <li>问它有哪些功能时按本群授权列出；新开通功能后自动在群里通知</li>
         <li>直属上级随时修改它的做事方式，不用重新入职审批</li>
         <li>换上级或部门时一条命令交接，记忆和授权都保留</li>
-        <li>模型用量快到每日上限时，私聊提醒直属上级</li>
+        <li>模型用量设每日、每月和单个群的上限，快到时私聊提醒直属上级</li>
         <li>任务网领单，只用自带的模拟服务端测过</li>
       </ul>
     </div>
@@ -151,7 +159,6 @@
       <ul>
         <li>企业微信、钉钉、Slack</li>
         <li>业务系统连接器</li>
-        <li>催办等其他主动工作</li>
         <li>多个 AI 同事分工</li>
       </ul>
     </div>
@@ -166,7 +173,7 @@
       <p>跑完后，小同会从草稿状态变为在职，最后一条命令会列出全过程的审计记录。数据存在当前目录的 <code>.coworker/</code> 里，删掉即可重来。</p>
       <p>要接飞书，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/FEISHU.md">飞书接入说明</a>；要接模型，任何兼容 OpenAI 接口的服务都可以配置，请看<a href="https://github.com/zhanglunet/open-ai-coworker/blob/main/docs/MODEL-DESIGN.md">模型接入说明</a>。</p>
     </div>
-    <div class="code"><pre tabindex="0"><code>git clone --branch v0.9.0 \
+    <div class="code"><pre tabindex="0"><code>git clone --branch v0.10.0 \
   https://github.com/zhanglunet/open-ai-coworker.git
 cd open-ai-coworker
 export PYTHONPATH=src

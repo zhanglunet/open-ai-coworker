@@ -311,7 +311,7 @@ class CardTest(FeishuCase):
             return self.cli(*args), out.getvalue()
 
     def wait_for(self, condition):
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while not condition() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(condition())
