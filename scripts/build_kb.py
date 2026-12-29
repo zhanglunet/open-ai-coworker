@@ -251,6 +251,20 @@ REQUIREMENTS: list[dict] = [
         "manual": "需求出处：PRD 第一期范围第 5、8 条。append-only JSONL 审计覆盖建档案/入职迁移/记忆/草稿入队与裁决与发送；CLI 子命令 init/onboard/memory/draft/feishu/audit，数据目录默认 ./.coworker。",
     },
     {
+        "id": "web-console",
+        "title": "只读后台",
+        "status": "第一批五页已实现，未经真实租户和反向代理验收",
+        "docs": ["docs/WEB-DESIGN.md"],
+        "files": [
+            "src/open_ai_coworker/web.py",
+            "src/open_ai_coworker/web_login.py",
+            "src/open_ai_coworker/web_data.py",
+            "src/open_ai_coworker/web_pages.py",
+        ],
+        "tests": ["tests/test_web.py"],
+        "manual": "需求出处：docs/WEB-DESIGN.md。直属上级和管理员用浏览器查看总览、待处理、活动记录、用量、权限和群；只能看，批准和授权不在网页上做。独立进程、只监听本机、不写数据目录、不持有密钥。改动时注意：新的正文字段先决定能不能显示（web_data.hidden_draft / hidden_group），文字一律经 web_pages.tag 转义。",
+    },
+    {
         "id": "public-safe-kb",
         "title": "脱敏、知识库与开发日志",
         "status": "已实现",

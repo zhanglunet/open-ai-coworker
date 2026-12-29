@@ -147,11 +147,13 @@ python3 -m open_ai_coworker audit tail
 
 换直属上级或部门时，用 `handover --supervisor 李小明` 交接：群、授权、记忆和定时任务都保留，重新走入职审批，见 [docs/AUTH-DESIGN.md](docs/AUTH-DESIGN.md#交接换上级或部门)。
 
+想用浏览器看它答了什么、什么在等人、额度用了多少，用 `web serve` 启动只读后台，见 [docs/WEB-DESIGN.md](docs/WEB-DESIGN.md)。
+
 飞书应用创建、权限、事件订阅与真机验收清单见 [docs/FEISHU.md](docs/FEISHU.md)。
 
 项目网站的源文件在 `site/`，用 Cloudflare 发布的步骤见 [docs/WEBSITE.md](docs/WEBSITE.md)。
 
-数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
+数据默认存 `./.coworker/`（`coworker.json` / `memory.json` / `drafts.json` / `audit.jsonl` / `inbox.jsonl` / `people.json` / `approvals.json` / `memory_proposals.json` / `requirements.json` / `practices.json` / `usage.jsonl` / `jobs.json` / `schedules.json` / `tasknet.json` / `learned.json` / `changes.json` / `todos.json` / `meetings.json` / `filings.json` / `prechecks.json` / `web_codes.json` / `chat_names.json` 及 `.lock` 锁文件；可选的 `aliases.json` 是真实别名表，见 [docs/ontology-pilot.md](docs/ontology-pilot.md#using-the-identity-registry)），可用 `--data-dir` 指定。凭据只走环境变量，绝不落盘。
 
 跑测试与脱敏检查：
 

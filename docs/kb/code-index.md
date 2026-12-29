@@ -25,7 +25,7 @@
 - `src/open_ai_coworker/changes.py` — 写多维表格和云文档的提议：群成员 @ 机器人提出，直属上级批准后才写入。
   - `ChangeStore`, `parse_request(text)`, `is_explicit(text)`, `wording_note(request, content)`
 - `src/open_ai_coworker/cli.py` — 命令行入口。
-  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `build_parser()`, `main(argv)`
+  - `Store`, `cmd_init(store, args)`, `cmd_onboard(store, args)`, `cmd_handover(store, args)`, `cmd_auth(store, args)`, `cmd_memory(store, args)`, `cmd_practice(store, args)`, `cmd_requirements(store, args)`, `cmd_draft(store, args)`, `cmd_model(store, args)`, `cmd_learned(store, args)`, `cmd_document(store, args)`, `cmd_change(store, args)`, `cmd_todo(store, args)`, `cmd_meeting(store, args)`, `cmd_mail(store, args)`, `cmd_approval(store, args)`, `cmd_schedule(store, args)`, `cmd_patrol(store, args)`, `cmd_tasknet(store, args)`, `cmd_audit(store, args)`, `cmd_people(store, args)`, `cmd_feishu(store, args)`, `cmd_web(store, args)`, `build_parser()`, `main(argv)`
 - `src/open_ai_coworker/coworker.py` — AI 同事状态文件 coworker.json 的读写、认证模式切换与交接。
   - `Handover`, `CoworkerStore`, `pin_approvers(profile, people)`
 - `src/open_ai_coworker/document_reader.py` — 读取档案登记过的飞书云文档和多维表格，只读，每次现读，不落盘。
@@ -104,6 +104,14 @@
   - `TodoStore`, `parse_create(text)`, `parse_command(text)`, `parse_due(text)`, `due_day(due)`, `is_past(due, now)`, `due_text(due)`, `to_feishu_due(due)`, `from_feishu_due(due)`, `reminder_times(due)`, `due_reminder(todo, now)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - `QuotaExceeded`, `RateLimited`, `Limit`, `Alert`, `Price`, `Call`, `_Running`, `UsageLog`
+- `src/open_ai_coworker/web.py` — 只读后台的网页服务，见 docs/WEB-DESIGN.md。
+  - `Session`, `Sessions`, `Server`, `check_host(host)`, `check_public_url(url)`, `make_server(store, host, port, public_url, clock)`, `serve(store, host, port, public_url)`
+- `src/open_ai_coworker/web_data.py` — 后台各页要显示的内容：从状态文件汇总，决定哪些正文不能显示。见 docs/WEB-DESIGN.md。
+  - `Waiting`, `Activity`, `View`, `scrub(text)`, `timestamp(text)`
+- `src/open_ai_coworker/web_login.py` — 后台登录码：谁能进只读后台，见 docs/WEB-DESIGN.md。
+  - `LoginCodes`, `ChatNames`, `is_login_command(text)`, `supervisor_for_login(coworker, approvals)`
+- `src/open_ai_coworker/web_pages.py` — 后台的五个页面和登录页，服务端拼出 HTML，不用脚本。见 docs/WEB-DESIGN.md。
+  - `Html`, `join(*children)`, `tag(*children, **attrs)`, `document(title, body)`, `login_page(error)`, `message_page(title, text)`, `overview(view, params)`, `pending(view, params)`, `activity(view, params)`, `usage(view, params)`, `access(view, params)`, `render(view, path, params, name)`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
   - `Writing`, `parse_plan(text, ids, is_table)`, `refusal(name)`, `outcome_text(change)`
 
@@ -116,6 +124,7 @@
 - [`docs/PRD.md`](../PRD.md) — PRD · Open AI Coworker 第一期（MVP）
 - [`docs/SKILLS.md`](../SKILLS.md) — 技能层：引用 Superpowers 与 livepowers
 - [`docs/TASKNET-AGENTNET.md`](../TASKNET-AGENTNET.md) — 与任务网 / AgentNet 结合（客户端已实现，未联调）
+- [`docs/WEB-DESIGN.md`](../WEB-DESIGN.md) — 只读后台
 - [`docs/WEBSITE.md`](../WEBSITE.md) — 项目网站：用 Cloudflare 发布
 - [`docs/WECHAT-RESEARCH.md`](../WECHAT-RESEARCH.md) — 微信接入研究（第二期 IM 选型）
 - [`docs/ontology-pilot.md`](../ontology-pilot.md) — Ontology pilot: memory -> Person/Project
@@ -166,6 +175,7 @@
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 - `tests/test_usage.py`：`LimitTest`, `RecordTest`, `UsageCommandTest`
+- `tests/test_web.py`：`LoginCodesTest`, `PrivateCommandTest`, `LoginTest`, `RequestTest`, `SettingsTest`, `ContentTest`, `NumbersTest`
 - `tests/test_writing.py`：`ParseTest`, `GrantTest`, `BuildTest`, `EndToEndTest`
 
 开发日志在 `docs/devlog/`（时间线），不进本索引与 context.jsonl 需求清单。
