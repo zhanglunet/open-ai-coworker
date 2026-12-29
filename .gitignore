@@ -31,6 +31,8 @@ todos.json
 meetings.json
 filings.json
 prechecks.json
+web_codes.json
+chat_names.json
 !ontology/aliases.json
 !tests/fixtures/**
 

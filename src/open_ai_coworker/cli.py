@@ -131,6 +131,7 @@ from .todos import PENDING as TODO_PENDING
 from .todos import STATUS_NAMES, TodoStore, parse_create
 from .todos import parse_command as parse_todo_command
 from .usage import DAY, MONTH, PRICES_ENV, PURPOSE_NAMES, SCHEDULE, TRY, Call, UsageLog
+from .web_login import ChatNames, LoginCodes, is_login_command, supervisor_for_login
 from .writing import Writing, refusal
 
 DEFAULT_DATA_DIR = "./.coworker"
@@ -141,7 +142,7 @@ STATE_FILES = (
     "people.json", "approvals.json", "memory_proposals.json", "requirements.json",
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
-    "filings.json", "prechecks.json",
+    "filings.json", "prechecks.json", "web_codes.json", "chat_names.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -261,6 +262,8 @@ class Store:
         self.meetings = MeetingStore(self.dir / "meetings.json", self.audit)
         self.filings = FilingStore(self.dir / "filings.json", self.audit)
         self.prechecks = PrecheckStore(self.dir / "prechecks.json", self.audit)
+        self.login_codes = LoginCodes(self.dir / "web_codes.json", self.audit)
+        self.chat_names = ChatNames(self.dir / "chat_names.json")
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
@@ -1472,6 +1475,34 @@ def _notify(adapter: FeishuAdapter, person: dict, text: str) -> bool:
         return False
 
 
+def _save_chat_names(store: Store, adapter: FeishuAdapter) -> None:
+    """存下群名供后台显示；查不到不影响登录，后台改为显示群 ID。"""
+    try:
+        store.chat_names.refresh(adapter.joined_chats(), store.coworker.load().profile.group_allowlist)
+    except (FeishuError, OSError, ValueError) as exc:
+        print(f"[web] 没有更新群名：{exc}", file=sys.stderr)
+
+
+def cmd_web(store: Store, args: argparse.Namespace) -> int:
+    """只读后台，见 docs/WEB-DESIGN.md。"""
+    if args.web_action == "serve":
+        from .web import serve
+
+        return serve(store, args.host, args.port, args.public_url)
+    store.load_onboarding()
+    try:
+        code = store.login_codes.issue(args.by)
+    except (OSError, ValueError) as exc:
+        print(f"没有生成登录码：{exc}", file=sys.stderr)
+        return 1
+    try:
+        _save_chat_names(store, FeishuAdapter.from_env(long_connection=True))
+    except FeishuConfigError:
+        print("（没有设置飞书凭据，不更新群名）", file=sys.stderr)
+    print(f"后台登录码：{code}\n5 分钟内有效，只能用一次；须在后台启动之后生成")
+    return 0
+
+
 def _tasking(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify,
     bot_id: Callable[[], str] = str, only: list[str] | None = None,
@@ -1914,6 +1945,26 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 asked.append((person, ""))
         return True
 
+    def login_command(message, logins: list) -> bool:
+        """直属上级私聊「后台登录」：生成登录码，响应飞书之后再发。其他人不回应。"""
+        if not is_login_command(message.text):
+            return False
+        person = store.people.find_active(open_id=message.sender_id)
+        allowed = supervisor_for_login(store.coworker, store.approvals)
+        if person is None or allowed is None or allowed["id"] != person["id"]:
+            return False
+        code = store.login_codes.issue(
+            person["name"], person["id"], message.message_id, via="feishu_message", auth=VERIFIED)
+        if code:  # 重复推送不再发
+            logins.append((person, code))
+        return True
+
+    def send_login_codes(logins: list) -> None:
+        for person, code in logins:
+            notify(person, f"后台登录码：{code}\n5 分钟内有效，只能用一次。请在后台登录页粘贴，不要转发给别人。")
+        if logins:  # 先发码，查群名可能较慢
+            _save_chat_names(store, adapter)
+
     def ask_privately(message, queued: list) -> bool:
         """档案点名的人私聊提问，排队回答。其他人不回应，也不留记录。"""
         question = private_question(message) if private is not None else ""
@@ -2123,7 +2174,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
 
     def process(payload) -> tuple:
         """处理一个已通过来源校验的事件，返回（状态, 响应体, 响应之后要做的事）。"""
-        pending, taught, asked, queued, recalled = [], [], [], [], []
+        pending, taught, asked, queued, recalled, logins = [], [], [], [], [], []
 
         def on_recall(message_id: str, chat_id: str) -> None:
             if drafter is not None:  # 先做上记号，正在起草的才不会漏掉
@@ -2131,7 +2182,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             recalled.append(message_id)
 
         def on_private(message) -> bool:
-            if requirements_command(message, asked):
+            if requirements_command(message, asked) or login_command(message, logins):
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
@@ -2200,6 +2251,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             send_check_codes(pending)
             request_memory_approval(taught)
             answer_requirements(asked)
+            send_login_codes(logins)
             for outcome in decided:
                 after_decision(outcome)
 
@@ -2784,13 +2836,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_submit.add_argument("--by", required=True, help="操作人（记审计）")
     p_tasknet.set_defaults(func=cmd_tasknet)
 
+    p_web = sub.add_parser("web", help="只读后台：看待处理、活动记录、用量和权限")
+    web_sub = p_web.add_subparsers(dest="web_action", required=True)
+    p_web_serve = web_sub.add_parser("serve", help="启动后台（只监听本机，内网访问须经 HTTPS 反代）")
+    p_web_serve.add_argument("--host", default="127.0.0.1", help="监听地址，只能是本机地址")
+    p_web_serve.add_argument("--port", type=int, default=8090)
+    p_web_serve.add_argument("--public-url", default="", help="经反代访问时的网址，如 https://coworker.example.com")
+    p_web_code = web_sub.add_parser("login-code", help="管理员生成一次性登录码，5 分钟有效")
+    p_web_code.add_argument("--by", required=True, help="操作人（记审计）")
+    p_web.set_defaults(func=cmd_web)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    for problem in tighten(args.data_dir, STATE_FILES):
-        print(f"注意：{problem}", file=sys.stderr)
+    if getattr(args, "web_action", "") != "serve":  # 后台不改数据目录，连权限也不动
+        for problem in tighten(args.data_dir, STATE_FILES):
+            print(f"注意：{problem}", file=sys.stderr)
     store = Store(args.data_dir)
     return args.func(store, args)
 

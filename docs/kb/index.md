@@ -27,6 +27,7 @@
 | 与任务网/AgentNet 结合 | 领单客户端+模拟服务端已实现，未联调 | [tasknet-agentnet.md](tasknet-agentnet.md) |
 | 技能层（引用 Superpowers / livepowers） | 引用已落地；装配工具二期 | [skills.md](skills.md) |
 | 审计与 CLI | 已实现 | [audit-cli.md](audit-cli.md) |
+| 只读后台 | 第一批五页已实现，未经真实租户和反向代理验收 | [web-console.md](web-console.md) |
 | 脱敏、知识库与开发日志 | 已实现 | [public-safe-kb.md](public-safe-kb.md) |
 
 - [code-index.md](code-index.md)：全仓代码/文档/测试索引（生成）
