@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 from .audit import utc_now_iso
 from .im import TEXT_TYPES, InboundMessage
@@ -69,6 +70,7 @@ class Inbox:
                 "text": message.text,
                 "message_id": message.message_id,
                 "reply_to": message.reply_to,
+                "thread_id": message.thread_id,  # 旧记录没有这一项
                 "chat_type": message.chat_type,
                 "message_type": message.message_type,
                 "mentions": list(message.mentions),
@@ -84,9 +86,11 @@ class Inbox:
     def recent(
         self, chat_id: str, limit: int, max_age_seconds: float,
         text_only: bool = True, now: float | None = None,
+        wanted: Callable[[dict], bool] = lambda record: True,
     ) -> list[dict]:
         """某个群最近的消息，按时间从早到晚。默认只取有文字的；text_only 为假时
-        也带上图片、文件等，它们的 text 为空。now 是计算时限的时刻，默认当前。"""
+        也带上图片、文件等，它们的 text 为空。now 是计算时限的时刻，默认当前。
+        wanted(记录) 为假的跳过，不占条数。"""
         if limit <= 0 or not self.path.exists():
             return []
         with file_lock(self.path), self.path.open("rb") as fh:
@@ -104,7 +108,7 @@ class Inbox:
                 received = datetime.fromisoformat(record["received_at"])
                 if received < since:
                     break  # 按时间追加，再往前只会更早
-                if record["chat_id"] != chat_id:
+                if record["chat_id"] != chat_id or not wanted(record):
                     continue
                 if has_text(record) or (not text_only and record["message_type"] != "text"):
                     found.append(record)

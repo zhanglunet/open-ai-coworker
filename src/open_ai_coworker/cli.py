@@ -125,7 +125,7 @@ from .practices import PENDING as PRACTICE_PENDING
 from .practices import PracticeStore, parse_practice
 from .prechecking import Prechecking, summary
 from .prechecks import PrecheckStore
-from .private_chat import PrivateChat, private_question
+from .private_chat import NEW_CHAT_NOTE, ChatStarts, PrivateChat, parse_new_chat, private_question
 from .profile import CoworkerProfile
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals, name_mentions, parse_remember
@@ -160,7 +160,7 @@ STATE_FILES = (
     "practices.json", "usage.jsonl", "jobs.json", "schedules.json", "tasknet.json",
     "learned.json", "changes.json", "todos.json", "meetings.json",
     "filings.json", "prechecks.json", "web_codes.json", "chat_names.json", "exemptions.json",
-    "notices.json", "imports.json",
+    "notices.json", "imports.json", "private_chats.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -296,6 +296,7 @@ class Store:
         self.chat_names = ChatNames(self.dir / "chat_names.json")
         self.exemptions = ExemptionStore(self.dir / "exemptions.json", self.audit)
         self.exempt_notes: dict[str, str] = {}  # 提议或草稿 ID -> 为什么没能免审，发卡片时写上
+        self.chat_starts = ChatStarts(self.dir / "private_chats.json")
         self.notices = NoticeStore(self.dir / "notices.json", self.audit)
         self.imports = Imports(self.dir / "imports.json", self.audit, self.memory, self.practices,
                                self.requirements, self.schedules)
@@ -1906,6 +1907,7 @@ def _auto_drafter(
             documents=DocumentReader(lambda: adapter, store.audit),
             files=FileReader(lambda: adapter, store.audit), files_from=job.get("files_from"),
             asker=asker, asker_person=person,
+            thread_id=job.get("thread_id", ""), root_id=job.get("root_id", ""),
             service=Service(teach, store.schedules.list() if schedule else []),
         )
         return reply.completion.text, {
@@ -2257,12 +2259,20 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if logins:  # 先发码，查群名可能较慢
             _save_chat_names(store, adapter)
 
-    def ask_privately(message, queued: list) -> bool:
+    def ask_privately(message, asked: list, queued: list) -> bool:
         """档案点名的人私聊提问，排队回答。其他人不回应，也不留记录。"""
         question = private_question(message) if private is not None else ""
         person = private.asker(message.sender_id) if question else None
         if person is None:
             return False
+        rest = parse_new_chat(question)
+        if rest is not None:  # 「新对话」当场生效；后面接着写了问题的照常回答
+            if store.chat_starts.add(message):
+                print(f"[private] {message.message_id} 开始新对话")
+                asked.append((person, NEW_CHAT_NOTE))
+            if not rest:
+                return True
+            question = rest
         if drafter.queue.add(message, question, person["id"]):
             print(f"[private] 收到私聊提问 {message.message_id}")
             queued.append(message)
@@ -2347,7 +2357,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 private = PrivateChat(
                     store.coworker, store.people, store.drafts, store.memory, store.learned,
                     store.requirements, UsageLog.from_env(store.dir / "usage.jsonl"), adapter,
-                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only)
+                    lambda: ModelClient.from_env(store.coworker.load().profile.model_name), only,
+                    store.chat_starts)
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
                 lambda: bot_id, writing, tasking, booking, applying, prechecking, mailing, args.teach, exempter)
@@ -2487,7 +2498,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 return True
             check = store.people.bind(message.text, message.sender_id)
             if check is None:
-                return ask_mail(message, queued) or ask_privately(message, queued)
+                return ask_mail(message, queued) or ask_privately(message, asked, queued)
             pending.append((message.sender_id, check))
             print("[people] 收到一个绑定请求，待核对（people list）")
             return True

@@ -37,7 +37,7 @@
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
   - `Link`, `Document`, `parse_link(url)`, `check_documents(documents)`, `for_group(documents, group_id)`, `writable(documents, group_id)`, `grant_write(documents, name, groups)`, `restrict(documents, name, askers, own_column)`, `choose(documents, question, only_named)`
 - `src/open_ai_coworker/drafting.py` — 组装上下文并调用模型，得到一段回复文字。
-  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id, note)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service)`
+  - `Reply`, `format_time(timestamp)`, `sent_at(record)`, `clip(text, limit)`, `one_author_note(speaker, text)`, `pick_memories(entries)`, `split_practice(text, names)`, `recent_messages(inbox, group_id, exclude_id, bot_id, note)`, `topic_messages(inbox, group_id, exclude_id, thread_id, root_id, bot_id)`, `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service, thread_id, root_id)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
   - `DraftQueue`, `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/exemption_rules.py` — 免逐条审批的种类、每日上限，和按内容判断某一条能不能免（见 docs/MODEL-DESIGN.md「指定的群免逐条审批」）。
@@ -93,7 +93,7 @@
 - `src/open_ai_coworker/prechecks.py` — 审批预审的记录：哪张单子的哪一步预审过、各项结论是什么。
   - `PrecheckStore`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
-  - `PrivateChat`, `private_question(message)`
+  - `ChatStarts`, `PrivateChat`, `private_question(message)`, `parse_new_chat(text)`
 - `src/open_ai_coworker/profile.py` — AI 同事档案：组织身份（姓名/部门/直属上级）与权限边界声明。
   - `CoworkerProfile`
 - `src/open_ai_coworker/proposals.py` — 群里提出的记忆：群成员 @ 机器人说「记住……」，直属上级批准后才写入团队记忆。
@@ -154,7 +154,7 @@
 - `tests/test_booking.py`：`ParseTest`, `TimeTest`, `AttendeeTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_build_kb.py`：`BuildKbTest`
 - `tests/test_documents.py`：`RegistryTest`, `CellTest`, `ReaderTest`, `PolicyTest`, `EndToEndTest`, `CasesTest`
-- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
+- `tests/test_drafting.py`：`ProfileModelTest`, `InboxRecentTest`, `TopicTest`, `TimeTest`, `UsageTest`, `ModelTryTest`
 - `tests/test_exemptions.py`：`GrantTest`, `ObjectionTest`, `EndToEndTest`
 - `tests/test_external_groups.py`：`RuleTest`, `FlowTest`, `CardTest`
 - `tests/test_feishu.py`：`RichTextTest`, `ConfigTest`, `TokenAndSendTest`, `EventTest`, `DraftGateTest`, `CliFeishuTest`

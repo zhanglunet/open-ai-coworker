@@ -67,6 +67,8 @@ class InboundMessage:
     sender_type: str = ""  # 如 "user"；平台没给则为空
     created_at: float = 0.0  # 消息发送时间（Unix 秒）；平台没给则为 0
     reply_to: str = ""  # 直接回复的那条消息的 ID；不是回复或平台没给则为空
+    thread_id: str = ""  # 所在话题的 ID；不在话题里则为空
+    root_id: str = ""  # 话题或回复链开头那条消息的 ID；本身就是开头或平台没给则为空
 
 
 @runtime_checkable
