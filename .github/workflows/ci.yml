@@ -24,6 +24,13 @@ jobs:
           python3 -m venv /tmp/files
           /tmp/files/bin/pip install --require-hashes -r requirements-files.txt
           PYTHONPATH=src /tmp/files/bin/python -m unittest tests/test_files.py -v
+      - name: Image drawing tests (optional dependency)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q fonts-wqy-microhei
+          python3 -m venv /tmp/images
+          /tmp/images/bin/pip install --require-hashes -r requirements-images.txt
+          PYTHONPATH=src /tmp/images/bin/python -c "from open_ai_coworker.infographic import missing; assert not missing(), missing()"
+          PYTHONPATH=src:tests /tmp/images/bin/python -m unittest test_making.ImageTest test_making.EndToEndTest.test_image -v
       - name: Long connection tests (optional dependency)
         run: |
           python3 -m venv /tmp/ws
