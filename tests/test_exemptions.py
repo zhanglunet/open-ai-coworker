@@ -403,7 +403,7 @@ class EndToEndTest(test_booking.EndToEndTest):
         tasks[0].update(time=f"{datetime.fromtimestamp(now):%H:%M}", handled_until=now - 120)
         path.write_text(json.dumps(tasks), encoding="utf-8")
         before = len(self.group()), len(self.cards())
-        with self.model(content), self.running_server("--schedule"):
+        with self.model(content), self.running_server("--schedule", "--auto-draft"):
             self.wait_for(self.finished)
         return len(self.group()) - before[0], len(self.cards()) - before[1]
 
@@ -414,6 +414,24 @@ class EndToEndTest(test_booking.EndToEndTest):
         self.assertEqual(self.run_schedule("详见 https://x.example.com"), (0, 1))
         self.assertIn("正文里有链接", self.why())
         self.assertEqual(self.run_schedule("早上好", "建任务"), (0, 1))
+
+    def test_morning_report_knows_what_was_done(self):
+        """提了还没批准的不当成进展，已经免审办好的不当成待确认。"""
+        with self.model('{"操作": "新增", "字段": {"需求": "周报模板", "状态": "进行中"}}',
+                        '{"操作": "更新", "编号": "1", "字段": {"状态": "完成"}}', test_tasking.plan(),
+                        '{"操作": "不写", "原因": "不明确"}'), \
+                self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 在「需求表」里新增一条：周报模板，进行中")
+            self.ask(post, "@_user_1 更新「需求表」：登录改版的状态改成完成", message_id="om_2")
+            self.ask(post, test_tasking.ASK, message_id="om_3")
+            self.ask(post, "@_user_1 更新「需求表」：那个改一下", message_id="om_4")
+            self.say(post, "大家早", message_id="om_5", mention="ou_x")
+        self.assertEqual([c["status"] for c in self.store.changes.list()], ["done", "pending"])
+        self.assertEqual(self.run_schedule("早上好"), (1, 0))
+        system, user = json.loads(self.calls[-1][2])["messages"]
+        self.assertEqual([m.get("办理情况") for m in json.loads(user["content"])["近期消息"]],
+                         ["已经写入", "还没写入，在等批准", "任务已建，还没办完", "没有写入", None])
+        self.assertIn("已提出，还没生效", system["content"])
 
     # ---- 命令行 ----
 
