@@ -256,8 +256,9 @@
   - 函数 `rules_digest(topics)`
   - 函数 `is_flagged(draft)`
   - 函数 `needs_confirmation(profile, draft)`
+  - 函数 `is_outdated(profile, draft)`
   - 函数 `confirmers(profile, draft)`
-  - 函数 `confirmation_lines(draft)`
+  - 函数 `confirmation_lines(draft, outdated)`
 - `src/open_ai_coworker/screening.py` — 发出前判断一条回答是否涉及要先确认的话题（见 topics 和 docs/MODEL-DESIGN.md）。
   - 函数 `judge(topics, question, answer, references, complete)`
   - 函数 `find_hits(topics, question, answer, references, complete)`

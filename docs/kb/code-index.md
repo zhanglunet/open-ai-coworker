@@ -129,7 +129,7 @@
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
   - `TodoStore`, `parse_create(text)`, `parse_command(text)`, `parse_due(text)`, `due_day(due)`, `is_past(due, now)`, `due_text(due)`, `to_feishu_due(due)`, `from_feishu_due(due)`, `reminder_times(due)`, `due_reminder(todo, now)`
 - `src/open_ai_coworker/topics.py` — 要先确认的话题：档案里登记哪些话题、由谁确认，和按判断结果决定一条草稿能不能直接发（见 docs/MODEL-DESIGN.md）。
-  - `Topic`, `check_topics(topics)`, `edit_topics(topics, remove, add, keywords)`, `describe_topics(topics)`, `plain(text)`, `keyword_hits(topics, text)`, `rules_digest(topics)`, `is_flagged(draft)`, `needs_confirmation(profile, draft)`, `confirmers(profile, draft)`, `confirmation_lines(draft)`
+  - `Topic`, `check_topics(topics)`, `edit_topics(topics, remove, add, keywords)`, `describe_topics(topics)`, `plain(text)`, `keyword_hits(topics, text)`, `rules_digest(topics)`, `is_flagged(draft)`, `needs_confirmation(profile, draft)`, `is_outdated(profile, draft)`, `confirmers(profile, draft)`, `confirmation_lines(draft, outdated)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - `QuotaExceeded`, `RateLimited`, `Limit`, `Alert`, `Price`, `Call`, `_Running`, `UsageLog`
 - `src/open_ai_coworker/web.py` — 只读后台的网页服务，见 docs/WEB-DESIGN.md。

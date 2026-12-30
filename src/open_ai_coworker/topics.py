@@ -123,12 +123,20 @@ def needs_confirmation(profile: CoworkerProfile, draft: dict) -> bool:
         (draft.get("topic_check") or {}).get("rules") != rules_digest(profile.confirm_topics))
 
 
+def is_outdated(profile: CoworkerProfile, draft: dict) -> bool:
+    """判断之后话题登记或改过，原来的结果可能漏了新的话题。全部撤回的不算。"""
+    check = draft.get("topic_check")
+    return bool(check and profile.confirm_topics) and check.get("rules") != rules_digest(profile.confirm_topics)
+
+
 def confirmers(profile: CoworkerProfile, draft: dict) -> list[str]:
     """该由谁确认，按现在的档案；不是因话题送审的返回空列表，照常由可批准草稿的人批。
 
-    恰好涉及一个人负责的话题时由他确认。涉及几个人的、没判断成的、话题已撤回的，由直属上级确认：
+    恰好涉及一个人负责的话题时由他确认。涉及几个人的、没判断成的、话题已撤回或改过的，由直属上级确认：
     只找其中一个人，等于绕过了另外几个。
     """
+    if is_outdated(profile, draft):
+        return [profile.supervisor]
     if not is_flagged(draft):
         # 私聊的内容不发给其他可批准草稿的人
         return [profile.supervisor] if draft.get("private_to") else []
@@ -139,8 +147,10 @@ def confirmers(profile: CoworkerProfile, draft: dict) -> list[str]:
     return [profile.supervisor]
 
 
-def confirmation_lines(draft: dict) -> list[str]:
-    """确认卡片上写明为什么要确认、谁问的。"""
+def confirmation_lines(draft: dict, outdated: bool = False) -> list[str]:
+    """确认卡片上写明为什么要确认、谁问的。outdated 见 is_outdated。"""
+    if outdated:
+        return ["注意：判断之后，要先确认的话题登记或改过，下面的判断可能不全，所以先请你确认", *confirmation_lines(draft)]
     if not is_flagged(draft):
         return ["注意：这条没有按现在登记的话题核对过，所以先请你确认"] if draft.get("private_to") else []
     check = draft["topic_check"]

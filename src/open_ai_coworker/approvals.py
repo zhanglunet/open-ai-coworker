@@ -75,7 +75,7 @@ from .storage import file_lock, write_json
 from .todos import FIXED_KEYS as TODO_KEYS
 from .todos import MAX_REMINDERS, TodoStore, due_text
 from .todos import PENDING as TODO_PENDING
-from .topics import confirmation_lines, confirmers, is_flagged
+from .topics import confirmation_lines, confirmers, is_flagged, is_outdated
 from .work_content import IMAGE, KIND_NAMES, outline
 from .works import FIXED_KEYS as WORK_KEYS
 from .works import PENDING as WORK_PENDING
@@ -189,9 +189,9 @@ def _notice_lines(notices: dict, profile: CoworkerProfile) -> list[str]:
     ]
 
 
-def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[str]:
+def _draft_lines(draft: dict, group_name: Callable[[str], str] = str, outdated: bool = False) -> list[str]:
     private = bool(draft.get("private_to"))
-    lines = [*confirmation_lines(draft),
+    lines = [*confirmation_lines(draft, outdated),
              "在私聊里问的，批准后只私聊发给提问人" if private else f"目标群：{group_name(draft['group_id'])}",
              f"起草人：{draft['created_by']}"]
     if private:
@@ -719,7 +719,8 @@ class Approvals:
             raise ValueError(decision.reason)
         approvers = self._approvers(KIND_DRAFT, onboarding, draft)
         ticket = self._create(
-            KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft, self._group_name), approvers, actor
+            KIND_DRAFT, draft_id, _draft_digest(draft),
+            _draft_lines(draft, self._group_name, is_outdated(onboarding.profile, draft)), approvers, actor
         )
         return replace(ticket, person_open_id=draft["topic_check"]["asker_open_id"]) if is_flagged(draft) else ticket
 

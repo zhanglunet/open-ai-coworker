@@ -23,7 +23,7 @@ from open_ai_coworker.private_chat import CONFIRM_NOTE  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
 from open_ai_coworker.screening import find_hits, judge  # noqa: E402
 from open_ai_coworker.topics import (  # noqa: E402
-    MAX_TOPICS, Topic, confirmers, edit_topics, keyword_hits, needs_confirmation, rules_digest,
+    MAX_TOPICS, Topic, confirmation_lines, confirmers, edit_topics, keyword_hits, needs_confirmation, rules_digest,
 )
 from open_ai_coworker.usage import TOPIC, RateLimited, UsageLog  # noqa: E402
 from test_autodraft import EndToEndTest as AutoDraftEndToEnd  # noqa: E402
@@ -116,6 +116,14 @@ class GateTest(unittest.TestCase):
             (check("经营数据", problem="超时"), ["王经理"]), (check("已撤回的"), ["王经理"]), (check(), []),
         ):
             self.assertEqual(confirmers(profile(), {"topic_check": result}), names, result)
+
+    def test_outdated_check_goes_to_the_supervisor(self):
+        """判断之后又登记了话题：原来的命中不一定全，不能只由原来的确认人放行。"""
+        old = {"topic_check": check("经营数据", topics=[DATA])}
+        self.assertEqual(confirmers(profile(), old), ["王经理"])
+        self.assertEqual(confirmers(profile(confirm_topics=[DATA]), old), ["李小明"])
+        self.assertEqual(confirmers(profile(), {"topic_check": check(topics=[DATA])}), ["王经理"])
+        self.assertIn("判断可能不全", confirmation_lines(old, True)[0])
 
 
 class JudgeTest(unittest.TestCase):
