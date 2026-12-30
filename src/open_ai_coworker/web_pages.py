@@ -302,7 +302,8 @@ def access(view: View, params: dict[str, str]) -> Html:
         rows.append(tag("tr", tag("td", view.group(group), f"（{'、'.join(marks)}）" if marks else None),
                         [tag("td", "是" if group in groups else "—") for _, groups in columns]))
     approvers = [("直属上级", profile.supervisor), ("部门审批人", profile.department_approver or "没有指定"),
-                 *(("草稿审批人", name) for name in profile.draft_approvers)]
+                 *(("草稿审批人", name) for name in profile.draft_approvers),
+                 *(("话题确认人", name) for name in dict.fromkeys(t.confirmer for t in profile.confirm_topics))]
     bound = {p["name"] for p in view._people if p["status"] == "active"}
     documents = [[d.name, view.groups(d.groups) or "—",
                   "、".join(d.askers) if d.askers else "群里所有人",
@@ -323,6 +324,8 @@ def access(view: View, params: dict[str, str]) -> Html:
              + ("（直属上级已暂停）" if g in paused else "，由程序核对后直接办，有每日上限"), class_="sub")
          for g, kinds in profile.exemptions.items()],
         [tag("p", f"互通团队记忆：{view.groups(circle)}", class_="sub") for circle in profile.memory_circles],
+        [tag("p", f"要先确认的话题「{t.name}」：直接回复和私聊提问里涉及的，先由 {t.confirmer} 批准。靠模型判断，会漏。", class_="sub")
+         for t in profile.confirm_topics],
         tag("h2", "登记的资料"),
         _table(["名称", "供哪些群", "谁能问", "能看多少", "能否写"], documents, "没有登记资料。"),
         tag("h2", "飞书审批"),

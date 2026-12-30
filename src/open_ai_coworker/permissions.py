@@ -7,6 +7,7 @@
 被 @ 提问的回复另按群授权（auto_reply_groups），获授权的群不逐条审批；
 私聊提问按人授权（private_chat_users），内容按提问人所在的群限定。
 任务、会议、写资料和定时消息另按群、按种类免审（exemptions），见 authorize_exemption。
+不逐条审批的回答，涉及档案登记的话题（confirm_topics）时仍要先经确认人批准，见 topics。
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from .exemption_rules import MEETING, NAMES, SCHEDULE, WRITE
 from .mailboxes import Mailbox
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
+from .topics import needs_confirmation
 
 WRITE_AUTO_SCOPE = "write:auto"
 READ_GROUP_SCOPE = "read:group"
@@ -312,6 +314,8 @@ def authorize_auto_reply(onboarding: Onboarding, draft: dict) -> Decision:
         return Decision(False, "人工录入或会 @ 人的草稿须逐条审批")
     if draft.get("minutes_note"):  # 会上的话未必适合全群看，自动转写也常认错人
         return Decision(False, "根据妙记写的回复须逐条审批")
+    if needs_confirmation(profile, draft):
+        return Decision(False, "涉及要先确认的话题，或没有按现在的话题核对过，须先经确认")
     return Decision(True, "档案已授权在该群直接回复")
 
 
@@ -385,7 +389,7 @@ def authorize_mail(onboarding: Onboarding, person: dict | None, name: str, host:
 def authorize_private_reply(
     onboarding: Onboarding, person: dict | None, draft: dict
 ) -> Decision:
-    """能否把这条草稿直接发给私聊提问的人。"""
+    """这条草稿能否发给私聊提问的人。涉及要先确认的话题时，另须有人批准（见 authorize_private_auto）。"""
     decision = authorize_private_chat(onboarding, person)
     if not decision.allowed:
         return decision
@@ -395,6 +399,14 @@ def authorize_private_reply(
         return Decision(False, "人工录入或会 @ 人的草稿不能直接回复")
     if not set(draft["source_groups"]) <= set(private_chat_groups(onboarding.profile)):
         return Decision(False, "起草时用到的群已不能用于私聊")
+    return decision
+
+
+def authorize_private_auto(onboarding: Onboarding, person: dict | None, draft: dict) -> Decision:
+    """能否不经任何人批准，就把这条草稿发给私聊提问的人。"""
+    decision = authorize_private_reply(onboarding, person, draft)
+    if decision.allowed and needs_confirmation(onboarding.profile, draft):
+        return Decision(False, "涉及要先确认的话题，或没有按现在的话题核对过，须先经确认")
     return decision
 
 

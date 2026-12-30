@@ -31,7 +31,7 @@ from .onboarding import Onboarding
 from .people import PeopleStore
 from .permissions import (
     Decision, authorize_learning, authorize_model_use, authorize_private_chat,
-    authorize_private_reply, private_chat_groups,
+    authorize_private_auto, authorize_private_reply, private_chat_groups,
 )
 from .requirements import RequirementStore
 from .storage import file_lock, write_json
@@ -48,8 +48,14 @@ _NEW_CHAT = re.compile(
     r"(?:(?:开始|开启|开)(?:一个|个)?)?新(?:的)?(?:对话|会话|话题)\s*(?:[。.!！]?|[:：,，\n]\s*(?P<question>.+))", re.DOTALL)
 KEEP_STARTS_SECONDS = 86400  # 排队的提问最晚也早就处理完了
 
+# 如实告诉模型，它会被问到。有哪些话题不告诉它：话题名称本身就可能不能说
+_DELIVERY = "写好后会直接发给对方，发出前没有人检查。"
+_CONFIRMED = "写好后一般会直接发给对方，发出前没有人检查；涉及少数话题的，程序会先请负责人确认，你不知道是哪些话题。"
+CONFIRM_NOTE = ("回答已经起草好，但涉及要先确认的内容。我已经把你的问题和准备的回答发给负责人，批准后会发在这里。"
+                "一天内没有等到，就是没有获批，请直接问负责人。")
+
 _INSTRUCTIONS = """你是{name}，{department}的 AI 同事。同事{asker}正在私聊里问你问题，请直接回答。\
-写好后会直接发给对方，发出前没有人检查。
+{delivery}
 
 关于你自己：
 - 「要回复的问题」里的「你」指的就是你自己，「我」指的是{asker}，请以「我」的口吻回答。
@@ -172,8 +178,13 @@ class PrivateChat:
         return authorize_private_chat(onboarding, self._people.find_active(person_id=person_id))
 
     def authorize_reply(self, onboarding: Onboarding, draft: dict) -> Decision:
-        """放行和发送前各查一次。"""
+        """能否发给提问人；没有人批准过的，用 authorize_auto。"""
         return authorize_private_reply(
+            onboarding, self._people.find_active(person_id=draft["private_to"]), draft)
+
+    def authorize_auto(self, onboarding: Onboarding, draft: dict) -> Decision:
+        """能否不经批准就发。放行和发送前各查一次。"""
+        return authorize_private_auto(
             onboarding, self._people.find_active(person_id=draft["private_to"]), draft)
 
     # ---- 回答 ----
@@ -264,6 +275,7 @@ class PrivateChat:
         messages = [
             {"role": "system", "content": _INSTRUCTIONS.format(
                 name=profile.name, department=profile.department, asker=person["name"],
+                delivery=_CONFIRMED if profile.confirm_topics else _DELIVERY,
                 asked_at=format_time(job["asked_at"]),
                 memories=json.dumps(memories, ensure_ascii=False),
                 requirements=REQUIREMENTS_RULE.format(
@@ -288,12 +300,15 @@ class PrivateChat:
                                  "asked_at": job["asked_at"]}
 
     def report_failure(self, job: dict, error: Exception | None = None) -> None:
-        """告诉提问人没有答成。已停用或不再获准私聊的，不回应。"""
+        """告诉提问人没有答成。"""
+        self.tell(job, getattr(error, "notice", "") or FAILED_NOTE)
+
+    def tell(self, job: dict, text: str) -> None:
+        """私聊回一句固定说明。已停用或不再获准私聊的，不回应。"""
         person = self._people.find_active(person_id=job["private_to"])
         if not authorize_private_chat(self._coworker.load(), person).allowed:
             return
         try:
-            self._adapter.send_private_text(
-                person["open_id"], getattr(error, "notice", "") or FAILED_NOTE)
+            self._adapter.send_private_text(person["open_id"], text)
         except (FeishuError, OSError) as exc:
             print(f"[private] 没能告诉提问人：{exc}", file=sys.stderr)

@@ -281,7 +281,7 @@ class EndToEndTest(AutoDraftEndToEnd):
     def approve_reminder(self, tasking, draft):
         self.store.drafts.approve(draft["id"], "王经理")
         return send_draft(self.store.drafts, draft["id"], feishu.FeishuAdapter.from_env(),
-                          lambda d: _authorize_send(self.store, tasking, d))
+                          lambda d: _authorize_send(self.store, tasking, d, None, []))
 
     def test_requests_and_commands_not_learned_as_team_facts(self):
         said = (ASK, "@_user_1 把这个建成任务", "@_user_1 任务 3 办完了", "@_user_1 任务列表",

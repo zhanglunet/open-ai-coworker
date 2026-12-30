@@ -68,6 +68,7 @@ MAIL = "mail"
 SEARCH = "search"
 MINUTES = "minutes"
 MAKING = "making"
+TOPIC = "topic"
 SCHEDULE = "schedule"
 PATROL = "patrol"
 LEARNING = "learning"
@@ -76,6 +77,7 @@ UNLABELED = "unlabeled"  # 记录用途之前的旧记录
 PURPOSE_NAMES = {
     QUESTION: "群里提问", PRIVATE: "私聊提问", WRITE: "写资料", TODO: "建任务", MEETING: "会议", FILING: "代拟审批", PRECHECK: "审批预审",
     MAIL: "邮件", SEARCH: "上网搜索", MAKING: "做 PPT 和图片", MINUTES: "整理会议纪要",
+    TOPIC: "判断要先确认的话题",
     SCHEDULE: "定时任务", PATROL: "巡检", LEARNING: "自动了解团队", TRY: "命令行试用",
     UNLABELED: "未分类（旧记录）",
 }
@@ -338,7 +340,8 @@ class UsageLog:
               job: str = "") -> str:
         """占用一次名额并返回调用编号；达到限额抛 QuotaExceeded。
 
-        各种用途共用同一份限额，purpose 只用于统计。job 是这次调用属于哪个任务：
+        各种用途共用同一份限额，purpose 只用于统计；例外是每分钟上限不算判断话题的：它跟着已经放行的
+        提问走，算进去会让提问多的群平白多出要确认的回答。job 是这次调用属于哪个任务：
         消息 ID 或定时运行编号，不能放消息内容。
         """
         with file_lock(self.path):
@@ -347,7 +350,8 @@ class UsageLog:
                 if limit.group in ("", group_id) and self._used(limit, calls) >= limit.value:
                     raise limit.exceeded()
             since = self._clock() - 60
-            if sum(c.group == group_id and c.time > since for c in calls) >= self.minute_limit:
+            if purpose != TOPIC and sum(
+                    c.group == group_id and c.time > since and c.purpose != TOPIC for c in calls) >= self.minute_limit:
                 raise RateLimited(
                     f"该群一分钟内的模型调用已达上限 {self.minute_limit} 次", RATE_NOTICE)
             call_id = uuid.uuid4().hex[:12]

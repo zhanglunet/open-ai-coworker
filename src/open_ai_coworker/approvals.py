@@ -52,12 +52,14 @@ from .permissions import (
     PATROL_LOOKBACK_DAYS,
     PATROL_MAX_MESSAGES,
     READ_GROUP_SCOPE,
+    Decision,
     authorize_draft,
     authorize_filing,
     authorize_making,
     authorize_group_action,
     authorize_meeting,
     authorize_precheck,
+    authorize_private_reply,
     authorize_todo,
     authorize_write,
 )
@@ -73,6 +75,7 @@ from .storage import file_lock, write_json
 from .todos import FIXED_KEYS as TODO_KEYS
 from .todos import MAX_REMINDERS, TodoStore, due_text
 from .todos import PENDING as TODO_PENDING
+from .topics import confirmation_lines, confirmers, is_flagged, is_outdated
 from .work_content import IMAGE, KIND_NAMES, outline
 from .works import FIXED_KEYS as WORK_KEYS
 from .works import PENDING as WORK_PENDING
@@ -162,6 +165,10 @@ def _draft_digest(draft: dict) -> str:
         parts += [draft["answer_to"]]
     if draft.get("todo"):
         parts += [draft["todo"]]
+    if draft.get("private_to"):
+        parts += [draft["private_to"], draft["source_groups"]]
+    if is_flagged(draft):
+        parts += [draft["topic_check"]]
     return _digest(parts)
 
 
@@ -182,8 +189,14 @@ def _notice_lines(notices: dict, profile: CoworkerProfile) -> list[str]:
     ]
 
 
-def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[str]:
-    lines = [f"目标群：{group_name(draft['group_id'])}", f"起草人：{draft['created_by']}"]
+def _draft_lines(draft: dict, group_name: Callable[[str], str] = str, outdated: bool = False) -> list[str]:
+    private = bool(draft.get("private_to"))
+    lines = [*confirmation_lines(draft, outdated),
+             "在私聊里问的，批准后只私聊发给提问人" if private else f"目标群：{group_name(draft['group_id'])}",
+             f"起草人：{draft['created_by']}"]
+    if private:
+        groups = "、".join(map(group_name, draft["source_groups"])) or "（没有）"
+        lines.append(f"起草时可以用到这些群的内容（提问人都在群里）：{groups}；另有没标来源群的团队记忆")
     if draft.get("practice_note"):
         lines.append(f"参考做法：{draft['practice_note']}")
     if draft.get("document_note"):
@@ -201,7 +214,7 @@ def _draft_lines(draft: dict, group_name: Callable[[str], str] = str) -> list[st
             person = draft.get("answer_person")
             lines.append("注意：用到了限定范围的资料，批准后只私聊发给提问人"
                          f"{'「' + person['name'] + '」' if person else ''}，不发到群里")
-        lines += [f"原问题（群成员所写）：{draft['question']}", "以下为 AI 生成的回复："]
+        lines += [f"原问题（{'提问人' if private else '群成员'}所写）：{draft['question']}", "以下为 AI 生成的回复："]
     if draft.get("todo"):
         lines += [f"任务提醒：{draft['todo']['note']}",
                   "发出前会再核对一次，已经办完、改期或叫停的不会发。要发的内容："]
@@ -505,6 +518,14 @@ def _profile_lines(profile: CoworkerProfile) -> list[str]:
             "内部群的内容和未标注来源群的团队记忆，不用敏感群和外部群的；提问人的姓名会发给上述模型服务："
             f"{joined(profile.private_chat_users)}"
         )
+    if profile.confirm_topics:
+        lines.append(
+            "注意：上面说的直接回复和私聊提问，涉及下面这些话题时先不发，把问题、提问人和准备的回答私聊发给确认人（包括用到的限定范围的资料和"
+            "提问人所在群的内容），他批准后才发；24 小时没有处理就不发。涉及几个人的话题或没能判断的，由直属上级确认。"
+            "为判断话题，问题和回答会再发一次给上述模型服务。判断靠关键词和模型，会有漏的，真正不能说的内容不要放进它能用的资料：")
+        lines += [f"「{t.name}」包括：{t.about}；确认人：{t.confirmer}"
+                  + (f"；出现这些词就要确认：{joined(list(t.keywords))}" if t.keywords else "")
+                  for t in profile.confirm_topics]
     if profile.documents:
         lines.append(
             "注意：在下面写明的群里被 @ 提问时，它会读取这些飞书文档和表格，内容会发给上述模型服务。除了写明限定的，"
@@ -660,6 +681,7 @@ class Approvals:
             KIND_WORK: [profile.supervisor],
         }[kind]
         if draft is not None:
+            names = confirmers(profile, draft) or names
             authors = (draft["created_by"].strip(), profile.name)
             names = [name for name in names if name not in authors]
             if not names:
@@ -677,6 +699,13 @@ class Approvals:
             raise ValueError(f"审批人 {'、'.join(names)} 尚未绑定飞书账号或绑定已失效")
         return people
 
+    def _authorize_draft(self, onboarding: Onboarding, draft: dict) -> Decision:
+        """能否批准这条草稿。私聊提问的只有涉及要先确认的话题才送审。"""
+        if draft.get("private_to"):
+            return authorize_private_reply(
+                onboarding, self.people.find_active(person_id=draft["private_to"]), draft)
+        return authorize_draft(onboarding, draft)
+
     # ---- 创建 ----
 
     def create_draft(self, draft_id: str, actor: str) -> Ticket:
@@ -685,13 +714,15 @@ class Approvals:
         if draft["status"] != DRAFT_PENDING:
             raise ValueError(f"草稿 {draft_id} 已是 {draft['status']}，无需审批")
         onboarding = self.coworker.load()
-        decision = authorize_draft(onboarding, draft)
+        decision = self._authorize_draft(onboarding, draft)
         if not decision.allowed:
             raise ValueError(decision.reason)
         approvers = self._approvers(KIND_DRAFT, onboarding, draft)
-        return self._create(
-            KIND_DRAFT, draft_id, _draft_digest(draft), _draft_lines(draft, self._group_name), approvers, actor
+        ticket = self._create(
+            KIND_DRAFT, draft_id, _draft_digest(draft),
+            _draft_lines(draft, self._group_name, is_outdated(onboarding.profile, draft)), approvers, actor
         )
+        return replace(ticket, person_open_id=draft["topic_check"]["asker_open_id"]) if is_flagged(draft) else ticket
 
     def create_memory(self, proposal_id: str, actor: str) -> Ticket:
         """为群里提出的记忆创建请求，只由直属上级审批。可用来重发。"""
@@ -1005,7 +1036,7 @@ class Approvals:
         onboarding = self.coworker.load()
         self._check_current(request, person, onboarding, draft)
         if decision == APPROVE:
-            allowed = authorize_draft(onboarding, draft)
+            allowed = self._authorize_draft(onboarding, draft)
             if not allowed.allowed:
                 raise ValueError(allowed.reason)
             self.drafts.approve(draft["id"], person["name"], **identity)

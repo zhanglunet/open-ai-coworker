@@ -98,6 +98,13 @@ _DIRECT = {
     "timing": "",
 }
 
+# 有哪些话题不告诉模型：话题名称本身就可能不能说
+_CONFIRMED = {
+    "delivery": "写好后一般会直接发到群里，发出前没有人检查；涉及少数话题的，程序会先请负责人确认",
+    "sending": "在这个群里，你的回复一般不经人逐条审批，直接发出；涉及少数话题的要先经负责人确认，你不知道是哪些话题",
+    "timing": "回复可能隔一阵才发出，",
+}
+
 # 任务要求由管理员设定，放在系统指令里；群消息仍是引用材料
 _SCHEDULED_INSTRUCTIONS = """你是{name}，{department}的 AI 同事。现在到了一个定时任务的时间，\
 请按任务要求为工作群起草一条消息，由人审批后才会发出。
@@ -555,7 +562,8 @@ def generate_reply(
     messages = [
         {"role": "system", "content": instructions.format(
             abilities=_ABILITY_RULE, ability_list=ability_list,
-            **(_DIRECT if group_id in profile.auto_reply_groups else _REVIEWED),
+            **(_REVIEWED if group_id not in profile.auto_reply_groups
+               else _CONFIRMED if profile.confirm_topics else _DIRECT),
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),

@@ -34,6 +34,7 @@ def known_names(store, profile: CoworkerProfile) -> set[str]:
              *profile.private_chat_users}
     names.update(name for doc in profile.documents for name in doc.askers)
     names.update(name for box in profile.mailboxes for name in box.readers)
+    names.update(topic.confirmer for topic in profile.confirm_topics)
     names.update(person["name"] for person in store.people.list())
     names.update(item["proposer"] for item in [*store.proposals.list(), *store.practices.list()])
     names.update(source["speaker"] for note in store.learned.list(include_old=True) for source in note["sources"])

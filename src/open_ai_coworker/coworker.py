@@ -27,10 +27,11 @@ from .profile import CoworkerProfile
 from .requirements import RequirementStore
 from .search_service import HOST as SEARCH_HOST
 from .storage import file_lock, write_json
+from .topics import Topic, edit_topics
 
 
 def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
-    """把档案里各审批人、可私聊提问的人、资料限定能问的人和能问邮箱的人固定为名册人员 ID（写入 profile.approver_ids）。
+    """把档案里各审批人、可私聊提问的人、资料限定能问的人、能问邮箱的人和话题的确认人固定为名册人员 ID（写入 profile.approver_ids）。
 
     固定之后按 ID 认人：审批人换账号须重新固定并重新走入职审批，
     不能靠停用后用同名绑定新账号来悄悄换人。
@@ -42,15 +43,20 @@ def pin_approvers(profile: CoworkerProfile, people: PeopleStore) -> None:
         raise ValueError(f"AI 同事 {profile.name} 不能担任审批人")
     found = {name: people.find_active(name=name) for name in [
         *names, *profile.private_chat_users, *(name for doc in profile.documents for name in doc.askers),
-        *(name for mailbox in profile.mailboxes for name in mailbox.readers)]}
+        *(name for mailbox in profile.mailboxes for name in mailbox.readers),
+        *(topic.confirmer for topic in profile.confirm_topics)]}
     missing = [name for name, person in found.items() if person is None]
     if missing:
-        raise ValueError(f"以下审批人、可私聊提问的人、资料限定能问的人或能问邮箱的人尚未绑定飞书账号：{missing}，先运行 people invite")
+        raise ValueError(f"以下审批人、可私聊提问的人、资料限定能问的人、能问邮箱的人或话题的确认人尚未绑定飞书账号：{missing}，先运行 people invite")
     profile.approver_ids = {name: person["id"] for name, person in found.items()}
 
 
 def _exempt(profile: CoworkerProfile) -> str:
     return ";".join(f"{group}:{','.join(kinds)}" for group, kinds in profile.exemptions.items()) or "-"
+
+
+def _topics(profile: CoworkerProfile) -> str:
+    return ",".join(f"{topic.name}:{topic.confirmer}" for topic in profile.confirm_topics) or "-"
 
 
 def _circles(profile: CoworkerProfile) -> str:
@@ -81,6 +87,8 @@ def _handover_profile(
     exemptions: dict[str, list[str]] | None = None, search_groups: list[str] | None = None,
     make_groups: list[str] | None = None,
     minutes_groups: list[str] | None = None,
+    add_topics: list[Topic] | None = None, remove_topics: list[str] | None = None,
+    topic_keywords: list[tuple[str, list[str]]] | None = None,
 ) -> CoworkerProfile:
     """换人换部门后的档案；None 表示不变，其余字段原样保留。"""
     data = old.to_dict()
@@ -153,13 +161,18 @@ def _handover_profile(
     if add_mailboxes or remove_mailboxes:
         data["mailboxes"] = [
             m.to_dict() for m in edit_mailboxes(old.mailboxes, remove_mailboxes or [], add_mailboxes or [])]
+    # 原上级不留下确认权，改由新上级确认；这次另外写明的以写明的为准
+    kept = [Topic.create(t.name, t.about, data["supervisor"], t.keywords)
+            if t.confirmer == old.supervisor else t for t in old.confirm_topics]
+    data["confirm_topics"] = [
+        t.to_dict() for t in edit_topics(kept, remove_topics or [], add_topics or [], topic_keywords or [])]
     new = CoworkerProfile.from_dict(data)
     if new.name in (new.supervisor, new.department_approver, *new.draft_approvers):
         raise ValueError(f"AI 同事 {new.name} 不能担任审批人")
     fields = ("supervisor", "department", "department_approver", "draft_approvers",
               "auto_reply_groups", "auto_learn", "private_chat_users", "documents", "task_groups",
               "file_groups", "meeting_groups", "approval_types", "mailboxes", "memory_circles", "exemptions",
-              "search_host", "search_groups", "make_groups", "minutes_groups")
+              "search_host", "search_groups", "make_groups", "minutes_groups", "confirm_topics")
     if all(getattr(new, f) == getattr(old, f) for f in fields):
         raise ValueError("和现在的档案一样，没有要交接的")
     return new
@@ -244,8 +257,10 @@ class CoworkerStore:
         exemptions: dict[str, list[str]] | None = None, search_groups: list[str] | None = None,
         make_groups: list[str] | None = None,
         minutes_groups: list[str] | None = None,
+        add_topics: list[Topic] | None = None, remove_topics: list[str] | None = None,
+        topic_keywords: list[tuple[str, list[str]]] | None = None,
     ) -> Handover:
-        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件、约会议、上网搜索、做 PPT 和整理会议纪要的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群，并重新提交入职审批；群、授权、记忆等都保留。
+        """换上级、部门、审批人，或改直接回复的群、自动了解团队、可私聊提问的人、可以读和写的资料、可以建任务的群、可以读文件、约会议、上网搜索、做 PPT 和整理会议纪要的群、互通记忆的群、可以用的飞书审批、可以读的邮箱、免逐条审批的群、要先确认的话题，并重新提交入职审批；群、授权、记忆等都保留。
 
         请从 Approvals.handover 调用，它同时作废此前发出的卡片。
 
@@ -262,7 +277,7 @@ class CoworkerStore:
                 allow_same_approver, auto_reply_groups, auto_learn, private_chat_users,
                 add_documents, remove_documents, write_grants, task_groups, file_groups, meeting_groups,
                 approvals, asker_limits, own_rows, memory_circles, add_mailboxes, remove_mailboxes, exemptions,
-                search_groups, make_groups, minutes_groups)
+                search_groups, make_groups, minutes_groups, add_topics, remove_topics, topic_keywords)
             if current.auth_mode == AUTH_FEISHU:
                 pin_approvers(new, people)
             revoked = drafts.revoke_approvals(actor)
@@ -301,6 +316,7 @@ class CoworkerStore:
                 f"mailboxes={','.join(m.name for m in old.mailboxes) or '-'} -> "
                 f"{','.join(m.name for m in new.mailboxes) or '-'} "
                 f"exemptions={_exempt(old)} -> {_exempt(new)} "
+                f"confirm_topics={_topics(old)} -> {_topics(new)} "
                 f"status={current.status} revoked_drafts={revoked}",
             )
             if not suspended:

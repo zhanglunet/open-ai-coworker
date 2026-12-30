@@ -34,6 +34,7 @@ from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, 
 from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED, REJECTED, SENDABLE, SENT
 from .im import readable_mentions
 from .timings import duration
+from .topics import is_flagged
 from .usage import DAY, PRECHECK, PRIVATE, PURPOSE_NAMES, Call, Limit, UsageLog
 from .usage import MAIL as MAIL_PURPOSE
 from .work_content import KIND_NAMES
@@ -69,6 +70,7 @@ _CHANGE_STATUS = {
 _MEETING_ACTIONS = {meetings.CREATE: "约会议", meetings.MOVE: "改期", meetings.CANCEL: "取消会议"}
 
 HIDDEN_PRIVATE = "私聊提问，不显示问题和回答"
+HIDDEN_TOPIC = "涉及要先确认的话题，不显示问题和回答"
 HIDDEN_LIMITED = "用到了限定谁能问的资料，不显示问题和回答"
 HIDDEN_SENSITIVE = "敏感群，不显示内容"
 HIDDEN_UNKNOWN_GROUP = "这个群已不在档案里，不显示内容"
@@ -170,6 +172,8 @@ class View:
         """这份草稿的正文为什么不能显示；能显示时为空串。拿不准的按不能显示算。"""
         if draft.get("private_to"):
             return HIDDEN_PRIVATE
+        if is_flagged(draft):
+            return HIDDEN_TOPIC
         open_documents = {d.url for d in self.profile.documents if not d.restricted}
         if draft.get("answer_to") or not set(draft.get("documents") or ()) <= open_documents:
             return HIDDEN_LIMITED
