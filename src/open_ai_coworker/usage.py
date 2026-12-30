@@ -449,7 +449,7 @@ class UsageLog:
             "output_tokens": sum(c.output_tokens or 0 for c in calls),
             "unknown_tokens": sum(
                 c.result == "ok" and None in (c.input_tokens, c.output_tokens) for c in calls),
-            "cost": sum(costs) if costs else None,
+            "cost": math.fsum(costs) if costs else None,  # sum() 在 3.11 上会累积误差，显示的末位可能不同
             "uncosted": sum(
                 c.result == "ok" and (c.model not in self.prices
                                       or None in (c.input_tokens, c.output_tokens)) for c in calls),
