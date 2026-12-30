@@ -41,6 +41,16 @@ jobs:
       - name: Knowledge base up to date
         run: python3 scripts/build_kb.py --check
 
+  test-min-python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"  # lowest supported version, see README
+      - name: Unit tests
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+
   ontology:
     runs-on: ubuntu-latest
     steps:
