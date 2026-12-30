@@ -66,6 +66,7 @@ FILING = "filing"
 PRECHECK = "precheck"
 MAIL = "mail"
 SEARCH = "search"
+MINUTES = "minutes"
 MAKING = "making"
 SCHEDULE = "schedule"
 PATROL = "patrol"
@@ -74,7 +75,7 @@ TRY = "try"
 UNLABELED = "unlabeled"  # 记录用途之前的旧记录
 PURPOSE_NAMES = {
     QUESTION: "群里提问", PRIVATE: "私聊提问", WRITE: "写资料", TODO: "建任务", MEETING: "会议", FILING: "代拟审批", PRECHECK: "审批预审",
-    MAIL: "邮件", SEARCH: "上网搜索", MAKING: "做 PPT 和图片",
+    MAIL: "邮件", SEARCH: "上网搜索", MAKING: "做 PPT 和图片", MINUTES: "整理会议纪要",
     SCHEDULE: "定时任务", PATROL: "巡检", LEARNING: "自动了解团队", TRY: "命令行试用",
     UNLABELED: "未分类（旧记录）",
 }

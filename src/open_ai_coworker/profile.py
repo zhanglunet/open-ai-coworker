@@ -99,6 +99,8 @@ class CoworkerProfile:
         不能是有外部人员的群（见 file_reader）。
     search_host / search_groups: 允许调用的搜索服务主机名，和可以请它上网搜索的群（见 search_service）。群须已在
         model_groups 里，不能是敏感群或有外部人员的群。
+    minutes_groups: 可以请它读妙记、整理结论和待办的群（见 minutes）。群须已在 model_groups 里，不能是敏感群或
+        有外部人员的群；只有妙记的所有者能提，写成的回复一律逐条批准。
     make_groups: 可以提出做 PPT 和信息图的群，须已在 model_groups 里，不能是敏感群或有外部人员的群；
         每一份仍须直属上级看过文件再批准，才发到群里（见 making）。
     approval_types: 可以用的飞书审批（见 approval_types）。各自写明可以在哪些群里查进度和代拟，群的限制与
@@ -141,6 +143,7 @@ class CoworkerProfile:
     exemptions: dict[str, list[str]] = field(default_factory=dict)
     search_host: str = ""
     search_groups: list[str] = field(default_factory=list)
+    minutes_groups: list[str] = field(default_factory=list)
     make_groups: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -230,6 +233,12 @@ class CoworkerProfile:
         if guarded := [g for g in self.search_groups
                        if g in self.sensitive_groups or g in self.external_groups]:
             raise ValueError(f"敏感群和有外部人员的群不能上网搜索: {guarded}")
+        self.minutes_groups = _clean_list(self.minutes_groups, "minutes_groups")
+        if unknown := [g for g in self.minutes_groups if g not in self.model_groups]:
+            raise ValueError(f"整理会议纪要的群须先允许发给模型: {unknown}")
+        if guarded := [g for g in self.minutes_groups
+                       if g in self.sensitive_groups or g in self.external_groups]:
+            raise ValueError(f"敏感群和有外部人员的群不能整理会议纪要: {guarded}")
         self.make_groups = _clean_list(self.make_groups, "make_groups")
         if unknown := [g for g in self.make_groups if g not in self.model_groups]:
             raise ValueError(f"做 PPT 和图片的群须先允许发给模型: {unknown}")
@@ -322,6 +331,7 @@ class CoworkerProfile:
             **({"exemptions": {g: list(k) for g, k in self.exemptions.items()}} if self.exemptions else {}),
             **({"search_host": self.search_host, "search_groups": list(self.search_groups)}
                if self.search_groups else {}),
+            **({"minutes_groups": list(self.minutes_groups)} if self.minutes_groups else {}),
             **({"make_groups": list(self.make_groups)} if self.make_groups else {}),
         }
 
@@ -362,5 +372,6 @@ class CoworkerProfile:
             exemptions=data.get("exemptions", {}),
             search_host=data.get("search_host", ""),
             search_groups=data.get("search_groups", []),
+            minutes_groups=data.get("minutes_groups", []),
             make_groups=data.get("make_groups", []),
         )

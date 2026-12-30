@@ -33,6 +33,7 @@ from .feishu import ApprovalTask
 from .im import TEXT_TYPES, InboundMessage, remove_mention
 from .making import Making
 from .mailing import Mailing
+from .minutes import MinutesError
 from .model import ModelError
 from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
@@ -214,6 +215,7 @@ class JobQueue:
         self, message: InboundMessage, question: str, private_to: str = "", write_to: str = "",
         requester_name: str = "", todo: bool = False, files_from: Collection[str] = (),
         meeting: bool = False, filing: bool = False, mail: bool = False, search: bool = False,
+        minutes: bool = False,
         work: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
@@ -226,6 +228,7 @@ class JobQueue:
         filing 为真时是查审批进度或代拟审批单的要求，mail 为真时是私聊里查邮件、拟回信的要求。
         work 为真时是做 PPT 或信息图的要求。
         search 为真时 question 是「上网查：……」（见 search_answer），照常建草稿。
+        minutes 为真时 question 里有妙记链接（见 minutes），也照常建草稿，但一律送审。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
         """
         now = self._clock()
@@ -236,6 +239,8 @@ class JobQueue:
             extra.update(thread_id=message.thread_id, root_id=message.root_id)
         if search:
             extra["search"] = True
+        if minutes:
+            extra["minutes"] = True
         if files_from:
             extra["files_from"] = list(files_from)
         if write_to:
@@ -682,7 +687,7 @@ class AutoDrafter:
             return NOT_SENT_NOTE if direct else NOT_SUBMITTED_NOTE
         if isinstance(error, TooLate):
             return STALE_NOTE
-        if isinstance(error, (QuotaExceeded, QueryRefused, SearchError)):
+        if isinstance(error, (QuotaExceeded, QueryRefused, SearchError, MinutesError)):
             return error.notice
         return FAILED_NOTE
 

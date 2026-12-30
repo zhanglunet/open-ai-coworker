@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Collection
 
-from .abilities import FILES, FILINGS, MEETINGS, MAKING, ON, READ_DOCS, SEARCH, TASKS, WRITE_DOCS, abilities
+from .abilities import FILES, FILINGS, MEETINGS, MAKING, MINUTES, ON, READ_DOCS, SEARCH, TASKS, WRITE_DOCS, abilities
 from .approval_types import types_for
 from .audit import AuditLog
 from .coworker import CoworkerStore
@@ -28,9 +28,9 @@ from .storage import file_lock, write_json
 DIRECT_REPLY = "直接回答提问"
 _DIRECT_USAGE = "@ 我直接问，我的回答会直接发出，不用再等负责人批准。"
 # 自动了解团队进群时另有说明（learning.NOTICE）；互通记忆不说是哪些群，这里也不通知
-FEATURES = (DIRECT_REPLY, READ_DOCS, WRITE_DOCS, FILES, TASKS, MEETINGS, FILINGS, SEARCH, MAKING)
+FEATURES = (DIRECT_REPLY, READ_DOCS, WRITE_DOCS, FILES, TASKS, MEETINGS, FILINGS, SEARCH, MAKING, MINUTES)
 
-# 各功能要用到的飞书应用权限，与 docs/FEISHU.md 第 13 到 18 节、第 20 节一致；资料的按种类另算
+# 各功能要用到的飞书应用权限，与 docs/FEISHU.md 第 13 到 18 节、第 20、21 节一致；资料的按种类另算
 _MEMBERS = "im:chat:readonly"
 _SCOPES = {
     TASKS: ("task:task:writeonly", "task:task:read", _MEMBERS),
@@ -38,6 +38,7 @@ _SCOPES = {
                "calendar:calendar.event:update", "calendar:calendar.event:read",
                "calendar:calendar.event:delete", _MEMBERS),
     FILINGS: ("approval:approval:readonly", "approval:approval.list:readonly", "approval:instance", _MEMBERS),
+    MINUTES: ("minutes:minutes.basic:read", "minutes:minutes.transcript:export"),
     MAKING: ("im:resource", _MEMBERS),
 }
 

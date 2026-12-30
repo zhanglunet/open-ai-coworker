@@ -39,9 +39,10 @@ LEARN, READ, WRITE = "自动了解团队", "根据登记的飞书云文档、多
 FILES, TASKS, MEETINGS = "读群里的文件和图片", "建飞书任务并跟进", "查忙闲、约会议"
 APPROVALS, SCHEDULE = "查飞书审批进度、代拟审批单", "按时起草消息"
 SEARCH = "上网查公开资料"
+MINUTES = "读妙记，整理会议结论和待办"
 MAKING = "做 PPT 和信息图"
 EVERYTHING = {ANSWER, REMEMBER, PRACTICE, LEARN, READ, WRITE, FILES, TASKS, MEETINGS, APPROVALS, SCHEDULE,
-              SEARCH, MAKING}
+              SEARCH, MAKING, MINUTES}
 
 
 def task(name="晨报", group="g1", **kwargs):
@@ -58,7 +59,7 @@ def full(**kwargs):
         "documents": [Document.create("产品手册", URL + "abc", ["g1"], ["g1"]),
                       Document.create("薪酬表", URL + "def", ["g1", "g2"], askers=["李小明"])],
         "task_groups": ["g1"], "file_groups": ["g1"], "meeting_groups": ["g1", "g-out"],
-        "search_groups": ["g1"], "search_host": "s.example.com", "make_groups": ["g1"],
+        "search_groups": ["g1"], "search_host": "s.example.com", "make_groups": ["g1"], "minutes_groups": ["g1"],
         "approval_types": [ApprovalType.create("请假", "CODE-12345", ["g1"])],
     }
     return CoworkerProfile("小同", "产品部", "王经理", **{**base, **kwargs})
@@ -85,20 +86,20 @@ class ListTest(unittest.TestCase):
         self.assertIn("直接发出", listed("g1")[ANSWER].usage)
 
     def test_guarded_groups_are_not_told_to_ask_the_admin(self):
-        self.assertEqual(in_state(listed("g-secret"), NEVER), {WRITE, TASKS, MEETINGS, APPROVALS, SEARCH, MAKING})
+        self.assertEqual(in_state(listed("g-secret"), NEVER), {WRITE, TASKS, MEETINGS, APPROVALS, SEARCH, MAKING, MINUTES})
         outside = listed("g-out")
         self.assertEqual(in_state(outside, NEVER), {PRACTICE, LEARN, READ, WRITE, FILES, TASKS, APPROVALS, SEARCH,
-                                                    MAKING})
+                                                    MAKING, MINUTES})
         self.assertIn("只有本公司的同事", outside[MEETINGS].usage)
 
     def test_never_matches_what_the_profile_refuses(self):
         """说「不能开通」的，档案确实不让授权；说「还没开通」的，确实能授权。"""
         for group in ("g-secret", "g-out"):
             found = listed(group, meeting_groups=[], task_groups=[], file_groups=[], documents=[], approval_types=[],
-                           search_groups=[], search_host="", make_groups=[])
+                           search_groups=[], search_host="", make_groups=[], minutes_groups=[])
             for name, grant in {
                 TASKS: {"task_groups": [group]}, MEETINGS: {"meeting_groups": [group]},
-                FILES: {"file_groups": [group]}, SEARCH: {"search_groups": [group]},
+                FILES: {"file_groups": [group]}, SEARCH: {"search_groups": [group]}, MINUTES: {"minutes_groups": [group]},
                 MAKING: {"make_groups": [group]},
                 READ: {"documents": [Document.create("甲", URL + "a", [group])]},
                 WRITE: {"documents": [Document.create("甲", URL + "a", [group], [group])]},
@@ -176,7 +177,7 @@ class ListTest(unittest.TestCase):
         """档案多了授权项时在这里失败：先想好要不要写进功能清单，再加进来。"""
         in_list = {"external_groups", "sensitive_groups", "patrol_groups", "auto_reply_groups", "auto_learn",
                    "documents", "task_groups", "file_groups", "meeting_groups", "approval_types",
-                   "memory_circles", "exemptions", "search_groups", "search_host", "make_groups"}
+                   "memory_circles", "exemptions", "search_groups", "search_host", "make_groups", "minutes_groups"}
         not_in_list = {"name", "department", "supervisor", "collaborators", "scopes", "group_allowlist",
                        "department_approver", "draft_approvers", "allow_same_approver", "approver_ids", "model_host",
                        "model_name", "model_groups", "allow_sensitive_model",
