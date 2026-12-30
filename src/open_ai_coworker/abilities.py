@@ -69,7 +69,8 @@ def abilities(
         return f"负责人批准后{then}"
 
     add("回答问题", True, "@ 我直接问。"
-        + ("我的回答会直接发出。" if group_id in profile.auto_reply_groups else "回答要经负责人批准才会发出。"))
+        + ("回答要经负责人批准才会发出。" if group_id not in profile.auto_reply_groups
+           else "我的回答一般会直接发出，涉及少数话题的要先经负责人确认。" if profile.confirm_topics else "我的回答会直接发出。"))
     if service is not None:
         add("记住团队的规则、方法和事实", service.teach, "@ 我说「记住：要记的内容」，负责人批准后才会记住。")
         add("学一套做法", service.teach and not external,

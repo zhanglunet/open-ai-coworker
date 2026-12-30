@@ -6,7 +6,8 @@
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 查审批进度、代拟审批单（见 applying）和审批预审（见 prechecking）同样排队，结果只私聊。
 私聊查邮件、拟回信（见 mailing）也在这里排队，结果只给提出的人。
-私聊提问（见 private_chat）只对档案点名的人开放，直接回复，从不送审。
+私聊提问（见 private_chat）只对档案点名的人开放，直接回复。
+本来会直接发的回答，发出前先判断是否涉及档案登记的话题（见 screening），涉及的改送确认人，批准才发。
 任务存 jobs.json，按消息 ID（定时任务按运行编号）去重；处理完即删掉问题原文。
 """
 from __future__ import annotations
@@ -38,11 +39,12 @@ from .model import ModelError
 from .onboarding import Onboarding
 from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_group_action
 from .prechecking import Prechecking
-from .private_chat import FAILED_NOTE, PrivateChat
+from .private_chat import CONFIRM_NOTE, FAILED_NOTE, PrivateChat
 from .search_service import QueryRefused, SearchError
 from .schedules import MAX_LATE_SECONDS, run_id
 from .storage import file_lock, write_json
 from .tasking import RESEND_SECONDS, Tasking
+from .topics import needs_confirmation
 from .usage import ALERT_FULL, CALLS, DAY, QuotaExceeded, RateLimited, UsageLog
 from .writing import Writing
 
@@ -420,6 +422,8 @@ class AutoDrafter:
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
+    screen(任务, 回答, 随草稿保存的参数) 判断一条要直接发的回答是否涉及要先确认的话题，返回要一起保存的结果；不给则不判断，
+    此时登记了话题的，一律送审。
     exempter 给定时，免审的群里定时起草的消息直接发，并每天汇总给直属上级。
     """
 
@@ -453,9 +457,11 @@ class AutoDrafter:
         mailing: Mailing | None = None,
         exempter: Exempter | None = None,
         making: Making | None = None,
+        screen: Callable[[dict, str, dict], dict] | None = None,
     ):
         self._exempter = exempter
         self._making = making
+        self._screen = screen
         self.queue = queue
         self.coworker = coworker
         self.drafts = drafts
@@ -646,7 +652,7 @@ class AutoDrafter:
                 status, reason, error = SKIPPED, RECALLED_REASON, Recalled(RECALLED_REASON)
         if draft_id and status != DONE and not isinstance(error, Recalled):
             status = FAILED
-            reason = (f"私聊回复没有发出：{reason}" if is_private(job) else
+            reason = (f"私聊回复没有发出：{reason}" if is_private(job) and direct else
                       f"直接{'发送' if is_scheduled(job) else '回复'}没有发出，请先到群里确认，没收到再运行 feishu send-draft 重试：{reason}"
                       if direct else
                       f"草稿已生成但审批卡片未发出，可运行 feishu request-approval 重发：{reason}")
@@ -663,7 +669,7 @@ class AutoDrafter:
             with self._tally:
                 self._track(status)
         if not isinstance(error, Recalled):
-            self._report_private(job, status, error)
+            self._report_private(job, status, error, draft_id, direct)
             self._report_request(job, status, error)
             self._report_group(job, self._group_note(status, draft_id, direct, error))
         with self._tally:
@@ -744,6 +750,9 @@ class AutoDrafter:
             content, practice = self._private.generate(job)
         else:
             content, practice = self._generate(job)
+        if self._screen is not None and self._would_send(job, practice):
+            self._stop_if_recalled(job)
+            practice = {**practice, **self._screen(job, content, practice)}
         with self.coworker.locked():  # 生成期间可能被停用或移出白名单
             onboarding = self.coworker.load()
             decision = (self._private.authorize(onboarding, job["private_to"]) if is_private(job)
@@ -759,6 +768,13 @@ class AutoDrafter:
                 question=job["question"], external=external, about=about,
                 **practice, **source,
             )
+
+    def _would_send(self, job: dict, practice: dict) -> bool:
+        """这条回答是不是本来会不经人看就发出。逐条送审的不用判断话题。"""
+        if is_scheduled(job) or self._send is None:
+            return False
+        return is_private(job) or (not practice.get("minutes_note")
+                                   and job["group_id"] in self.coworker.load().profile.auto_reply_groups)
 
     @staticmethod
     def _run_name(job: dict) -> str:
@@ -788,8 +804,10 @@ class AutoDrafter:
             onboarding = self.coworker.load()
             if is_private(job):
                 decision = self._private.authorize_reply(onboarding, draft)
-                if not decision.allowed:  # 私聊从不送审，直接作罢
+                if not decision.allowed:  # 不能发给他的，送审也没有用，直接作罢
                     raise ValueError(decision.reason)
+                if needs_confirmation(onboarding.profile, draft):
+                    return False
             elif not authorize_auto_reply(onboarding, draft).allowed:
                 return False
             self.drafts.approve_auto(
@@ -816,9 +834,18 @@ class AutoDrafter:
         if is_scheduled(job) and status != DONE:
             self._alert(f"定时任务{self._run_name(job)} 这次没有完成：{reason}")
 
-    def _report_private(self, job: dict, status: str, error: Exception | None = None) -> None:
-        """私聊里只有提问人在等，没答成就告诉本人。"""
-        if is_private(job) and status != DONE and self._private is not None:
+    def _report_private(
+        self, job: dict, status: str, error: Exception | None = None, draft_id: str = "", direct: bool = False,
+    ) -> None:
+        """私聊里只有提问人在等，没答成、或要等人确认，就告诉本人。"""
+        if not is_private(job) or self._private is None:
+            return
+        if status == DONE:
+            if draft_id and self.drafts.get(draft_id)["status"] == PENDING and self.queue.take_notice(job["message_id"]):
+                self._private.tell(job, CONFIRM_NOTE)
+        elif draft_id and not direct:
+            self._private.tell(job, NOT_SUBMITTED_NOTE)
+        else:
             self._private.report_failure(job, error)
 
     def _check_usage(self) -> None:

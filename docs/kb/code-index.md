@@ -91,7 +91,7 @@
 - `src/open_ai_coworker/people.py` — 人员名册：把审批人的姓名绑定到飞书 open_id（方案见 docs/AUTH-DESIGN.md）。
   - `PeopleStore`
 - `src/open_ai_coworker/permissions.py` — 权限判定：群白名单、敏感群与外部群隔离、写操作审批、scope 检查。
-  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_search(profile, draft)`, `check_draft_minutes(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_making(onboarding, group_id)`, `authorize_search(onboarding, group_id, host)`, `authorize_minutes(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
+  - `Decision`, `PermissionPolicy`, `authorize_group_action(onboarding, group_id, scope)`, `check_external_mark(profile, draft)`, `may_ask(profile, document, person)`, `check_draft_documents(profile, draft)`, `check_draft_files(profile, draft)`, `check_draft_search(profile, draft)`, `check_draft_minutes(profile, draft)`, `check_draft_memories(profile, draft)`, `check_draft_content(profile, draft)`, `authorize_write(onboarding, group_id, url)`, `authorize_todo(onboarding, group_id)`, `authorize_meeting(onboarding, group_id)`, `authorize_making(onboarding, group_id)`, `authorize_search(onboarding, group_id, host)`, `authorize_minutes(onboarding, group_id)`, `authorize_filing(onboarding, group_id, code)`, `authorize_precheck(onboarding, code, host, model)`, `authorize_draft(onboarding, draft)`, `authorize_auto_reply(onboarding, draft)`, `authorize_exemption(onboarding, group_id, kind, item)`, `private_chat_groups(profile)`, `authorize_private_chat(onboarding, person)`, `readable_mailboxes(onboarding, person)`, `authorize_mail(onboarding, person, name, host, model)`, `authorize_private_reply(onboarding, person, draft)`, `authorize_private_auto(onboarding, person, draft)`, `authorize_model_use(onboarding, group_id, host, model)`, `authorize_patrol(onboarding, group_id, host, model)`, `authorize_learning(onboarding, group_id, host, model)`
 - `src/open_ai_coworker/practices.py` — 可复用的做法：群成员教 AI 同事某类事情分几步写，直属上级批准后启用。
   - `PracticeChanged`, `PracticeStore`, `parse_practice(text)`, `check_practice(name, when, steps)`
 - `src/open_ai_coworker/prechecking.py` — 审批预审：审批单到了审批人手里，按档案登记的清单逐条检查，把意见私聊给这位审批人（见 docs/MODEL-DESIGN.md）。
@@ -110,6 +110,8 @@
   - `_NoRedirect`, `build_opener(use_proxy)`
 - `src/open_ai_coworker/schedules.py` — 定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
   - `ScheduleStore`, `parse_time(text)`, `parse_days(text)`, `describe(task)`, `due_times(task, after, until)`, `next_time(task, now)`, `run_id(task, due)`
+- `src/open_ai_coworker/screening.py` — 发出前判断一条回答是否涉及要先确认的话题（见 topics 和 docs/MODEL-DESIGN.md）。
+  - `judge(topics, question, answer, references, complete)`, `find_hits(topics, question, answer, references, complete)`, `screen(load_onboarding, group_id, question, answer, references, connect, usage, message_id, asker, private)`
 - `src/open_ai_coworker/search_answer.py` — 根据搜索结果回答「上网查：……」（方案见 docs/MODEL-DESIGN.md）。
   - `SearchReply`, `compose(text, query, pages)`, `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
 - `src/open_ai_coworker/search_service.py` — 上网搜索：认出「上网查：……」、检查搜索词能不能发出去、调用博查搜索（方案见 docs/MODEL-DESIGN.md）。
@@ -126,6 +128,8 @@
   - `model_calls(records)`, `stages(job, call, draft)`, `duration(seconds)`, `describe(found, draft)`, `summarize(all_stages)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
   - `TodoStore`, `parse_create(text)`, `parse_command(text)`, `parse_due(text)`, `due_day(due)`, `is_past(due, now)`, `due_text(due)`, `to_feishu_due(due)`, `from_feishu_due(due)`, `reminder_times(due)`, `due_reminder(todo, now)`
+- `src/open_ai_coworker/topics.py` — 要先确认的话题：档案里登记哪些话题、由谁确认，和按判断结果决定一条草稿能不能直接发（见 docs/MODEL-DESIGN.md）。
+  - `Topic`, `check_topics(topics)`, `edit_topics(topics, remove, add, keywords)`, `describe_topics(topics)`, `plain(text)`, `keyword_hits(topics, text)`, `rules_digest(topics)`, `is_flagged(draft)`, `needs_confirmation(profile, draft)`, `confirmers(profile, draft)`, `confirmation_lines(draft)`
 - `src/open_ai_coworker/usage.py` — 模型用量与限额：usage.jsonl，每次调用记一条 start 和一条 end。
   - `QuotaExceeded`, `RateLimited`, `Limit`, `Alert`, `Price`, `Call`, `_Running`, `UsageLog`
 - `src/open_ai_coworker/web.py` — 只读后台的网页服务，见 docs/WEB-DESIGN.md。
@@ -211,6 +215,7 @@
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
+- `tests/test_topics.py`：`TopicTest`, `GateTest`, `JudgeTest`, `EndToEndTest`, `UsageTest`, `CaseScriptTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 - `tests/test_usage.py`：`LimitTest`, `RecordTest`, `UsageCommandTest`
 - `tests/test_web.py`：`LoginCodesTest`, `PrivateCommandTest`, `LoginTest`, `RequestTest`, `SettingsTest`, `ContentTest`, `NumbersTest`

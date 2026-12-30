@@ -9,6 +9,7 @@ from .approval_types import ApprovalType, check_types
 from .documents import Document, check_documents
 from .exemption_rules import KINDS, MEETING, NAMES, REMINDER, TODO, WRITE
 from .mailboxes import Mailbox, check_mailboxes
+from .topics import Topic, check_topics
 
 
 def _clean_list(values, field_name: str) -> list[str]:
@@ -111,6 +112,8 @@ class CoworkerProfile:
         启用飞书认证时与审批人一起固定人员 ID。
     exemptions: 免逐条审批的群和种类（见 exemption_rules）。各种操作须已另外授权给该群；敏感群和有外部人员的群
         不能开。有每日上限，直属上级可以随时暂停（见 exemptions）。
+    confirm_topics: 要先确认的话题，各写明包括什么、由谁确认（见 topics）。直接回复的群和私聊提问里，涉及的回答先送
+        确认人，批准才发。靠关键词和模型判断，会漏，不是权限隔离。启用飞书认证时与审批人一起固定人员 ID。
     """
 
     name: str
@@ -145,6 +148,7 @@ class CoworkerProfile:
     search_groups: list[str] = field(default_factory=list)
     minutes_groups: list[str] = field(default_factory=list)
     make_groups: list[str] = field(default_factory=list)
+    confirm_topics: list[Topic] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for fname in ("name", "department", "supervisor"):
@@ -274,6 +278,11 @@ class CoworkerProfile:
             if sensitive := [g for g in doc.write_groups if g in self.sensitive_groups]:
                 raise ValueError(f"敏感群不能写资料「{doc.name}」: {sensitive}")
         self._check_exemptions()
+        check_topics(self.confirm_topics)
+        if self.confirm_topics and not self.model_host:
+            raise ValueError("登记要先确认的话题须写明模型主机名和模型名")
+        if own := [t.name for t in self.confirm_topics if t.confirmer == self.name]:
+            raise ValueError(f"AI 同事 {self.name} 不能担任话题的确认人: {own}")
 
     def _check_exemptions(self) -> None:
         self.exemptions = _clean_exemptions(self.exemptions)
@@ -333,6 +342,7 @@ class CoworkerProfile:
                if self.search_groups else {}),
             **({"minutes_groups": list(self.minutes_groups)} if self.minutes_groups else {}),
             **({"make_groups": list(self.make_groups)} if self.make_groups else {}),
+            **({"confirm_topics": [t.to_dict() for t in self.confirm_topics]} if self.confirm_topics else {}),
         }
 
     @classmethod
@@ -374,4 +384,5 @@ class CoworkerProfile:
             search_groups=data.get("search_groups", []),
             minutes_groups=data.get("minutes_groups", []),
             make_groups=data.get("make_groups", []),
+            confirm_topics=[Topic.from_dict(item) for item in data.get("confirm_topics", [])],
         )

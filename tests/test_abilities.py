@@ -177,7 +177,8 @@ class ListTest(unittest.TestCase):
         """档案多了授权项时在这里失败：先想好要不要写进功能清单，再加进来。"""
         in_list = {"external_groups", "sensitive_groups", "patrol_groups", "auto_reply_groups", "auto_learn",
                    "documents", "task_groups", "file_groups", "meeting_groups", "approval_types",
-                   "memory_circles", "exemptions", "search_groups", "search_host", "make_groups", "minutes_groups"}
+                   "memory_circles", "exemptions", "search_groups", "search_host", "make_groups", "minutes_groups",
+                   "confirm_topics"}  # 只说有些话题要先确认，不说是哪些
         not_in_list = {"name", "department", "supervisor", "collaborators", "scopes", "group_allowlist",
                        "department_approver", "draft_approvers", "allow_same_approver", "approver_ids", "model_host",
                        "model_name", "model_groups", "allow_sensitive_model",

@@ -67,6 +67,7 @@ class DraftQueue:
         own_columns: dict[str, str] | None = None,
         memory_groups: Collection[str] = (),
         asked_at: float = 0.0,
+        topic_check: dict | None = None,
     ) -> dict:
         """新增待审批草稿。默认去掉 @ 标签，以免误 @ 或被诱导 @所有人；
         allow_mentions 只供人工明确要求时使用。
@@ -89,6 +90,7 @@ class DraftQueue:
         minutes_note 是读了哪份妙记的说明，同样据此核对授权；有它的一律逐条批准。
         memory_groups 是起草时用到了哪些别的群的记忆，批准和发送时据此核对是否仍互通。
         todo 是任务提醒对应的任务和第几次提醒（见 tasking），发送前据此核对任务还没办完。
+        topic_check 是发出前对「要先确认的话题」的判断（见 topics），只有原本会直接发的才有。
         external 表示起草时该群已标为外部群，批准和发送时据此核对
         （见 permissions.check_draft_content）。
         """
@@ -124,6 +126,7 @@ class DraftQueue:
             "document_note": document_note,
             **({"asked_at": asked_at} if asked_at else {}),
             **({"todo": todo} if todo else {}),
+            **({"topic_check": topic_check} if topic_check else {}),
             **({"file_note": file_note} if file_note else {}),
             **({"search_note": search_note} if search_note else {}),
             **({"minutes_note": minutes_note} if minutes_note else {}),
@@ -177,7 +180,7 @@ class DraftQueue:
 
     def approve_auto(self, draft_id: str, detail: str, actor: str = AUTO_REPLY) -> dict:
         """按档案的授权放行。调用方须先通过 permissions.authorize_auto_reply
-        （私聊为 authorize_private_reply；定时消息和任务提醒由 exemptions 核对，actor 为 EXEMPT）。
+        （私聊为 authorize_private_auto；定时消息和任务提醒由 exemptions 核对，actor 为 EXEMPT）。
 
         裁决人记为 AUTO_REPLY 或 EXEMPT 而不是某个人，以免看上去像有人看过这一条。
         """

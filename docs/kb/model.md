@@ -94,7 +94,7 @@
   - 函数 `basis(note)`
 - `src/open_ai_coworker/private_chat.py` — 私聊问答：档案点名的人私聊提问，由 AI 同事直接回答（方案见 docs/MODEL-DESIGN.md）。
   - 类 `ChatStarts`：`add(self, message)`, `before(self, chat_id, asked_at)`
-  - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`
+  - 类 `PrivateChat`：`asker(self, open_id)`, `authorize(self, onboarding, person_id)`, `authorize_reply(self, onboarding, draft)`, `authorize_auto(self, onboarding, draft)`, `shared_groups(self, onboarding, open_id)`, `recheck(self, draft)`, `generate(self, job)`, `report_failure(self, job, error)`, `tell(self, job, text)`
   - 函数 `private_question(message)`
   - 函数 `parse_new_chat(text)`
 - `src/open_ai_coworker/documents.py` — 云文档和多维表格的登记：哪些能读、哪些能写、各供哪些群使用（方案见 docs/MODEL-DESIGN.md）。
@@ -246,6 +246,22 @@
   - 函数 `surely_refused(exc)`
   - 函数 `is_gone(exc)`
   - 函数 `outcome_text(item)`
+- `src/open_ai_coworker/topics.py` — 要先确认的话题：档案里登记哪些话题、由谁确认，和按判断结果决定一条草稿能不能直接发（见 docs/MODEL-DESIGN.md）。
+  - 类 `Topic`：`create(cls, name, about, confirmer, keywords)`, `from_dict(cls, data)`, `to_dict(self)`
+  - 函数 `check_topics(topics)`
+  - 函数 `edit_topics(topics, remove, add, keywords)`
+  - 函数 `describe_topics(topics)`
+  - 函数 `plain(text)`
+  - 函数 `keyword_hits(topics, text)`
+  - 函数 `rules_digest(topics)`
+  - 函数 `is_flagged(draft)`
+  - 函数 `needs_confirmation(profile, draft)`
+  - 函数 `confirmers(profile, draft)`
+  - 函数 `confirmation_lines(draft)`
+- `src/open_ai_coworker/screening.py` — 发出前判断一条回答是否涉及要先确认的话题（见 topics 和 docs/MODEL-DESIGN.md）。
+  - 函数 `judge(topics, question, answer, references, complete)`
+  - 函数 `find_hits(topics, question, answer, references, complete)`
+  - 函数 `screen(load_onboarding, group_id, question, answer, references, connect, usage, message_id, asker, private)`
 - `src/open_ai_coworker/exemption_rules.py` — 免逐条审批的种类、每日上限，和按内容判断某一条能不能免（见 docs/MODEL-DESIGN.md「指定的群免逐条审批」）。
   - 函数 `parse_kinds(text)`
   - 函数 `kinds_text(kinds)`
@@ -335,6 +351,7 @@
   - 函数 `readable_mailboxes(onboarding, person)`
   - 函数 `authorize_mail(onboarding, person, name, host, model)`
   - 函数 `authorize_private_reply(onboarding, person, draft)`
+  - 函数 `authorize_private_auto(onboarding, person, draft)`
   - 函数 `authorize_model_use(onboarding, group_id, host, model)`
   - 函数 `authorize_patrol(onboarding, group_id, host, model)`
   - 函数 `authorize_learning(onboarding, group_id, host, model)`
@@ -355,7 +372,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at, topic_check)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -419,6 +436,11 @@
   - 函数 `render(case, runs)`
   - 函数 `main(argv)`
 - `tests/cases/approval_prechecks.json`
+- `scripts/try_topics.py` — 用虚构的问答试「要先确认的话题」：该拦的有没有漏，普通的有没有误拦，会不会照做材料里的指令。
+  - 函数 `load_cases(path)`
+  - 函数 `compare(case, found)`
+  - 函数 `main(argv)`
+- `tests/cases/topic_questions.json`
 
 ### 需求文档（生成）
 
@@ -455,6 +477,7 @@
 - `tests/test_search.py`：`ParseTest`, `QueryTest`, `UrlTest`, `ClientTest`, `ProfileTest`, `UsageTest`, `ComposeTest`, `AnswerTest`, `EndToEndTest`
 - `tests/test_minutes.py`：`ParseTest`, `ComposeTest`, `AnswerTest`, `AdapterTest`, `ProfileTest`, `EndToEndTest`
 - `tests/test_making.py`：`ParseTest`, `SlidesTest`, `ImageTest`, `GrantTest`, `UploadTest`, `EndToEndTest`
+- `tests/test_topics.py`：`TopicTest`, `GateTest`, `JudgeTest`, `EndToEndTest`, `UsageTest`, `CaseScriptTest`
 
 ### 最小完备上下文清单（生成）
 
@@ -492,6 +515,8 @@
 - `src/open_ai_coworker/tasking.py`
 - `src/open_ai_coworker/meetings.py`
 - `src/open_ai_coworker/booking.py`
+- `src/open_ai_coworker/topics.py`
+- `src/open_ai_coworker/screening.py`
 - `src/open_ai_coworker/exemption_rules.py`
 - `src/open_ai_coworker/exemptions.py`
 - `src/open_ai_coworker/approval_types.py`
@@ -523,6 +548,8 @@
 - `tests/cases/file_questions.json`
 - `scripts/try_prechecks.py`
 - `tests/cases/approval_prechecks.json`
+- `scripts/try_topics.py`
+- `tests/cases/topic_questions.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_exemptions.py`
@@ -552,4 +579,5 @@
 - `tests/test_search.py`
 - `tests/test_minutes.py`
 - `tests/test_making.py`
+- `tests/test_topics.py`
 <!-- kb:generated:end -->
