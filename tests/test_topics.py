@@ -268,6 +268,17 @@ class EndToEndTest(AutoDraftEndToEnd):
             post("", payload=self.click(approve))
         self.assertEqual(self.replies, [("om_p", "钱文在做")])
 
+    def test_private_approval_after_restart_without_auto_draft(self):
+        """重启后没开自动起草，之前发出的卡片仍能批准并发给提问人。"""
+        self.grant(reply("钱文在做"), reply(verdicts("涉及")))
+        with self.asked(self.private()):
+            self.wait_for(lambda: len(self.sent) == 2)
+        self.sent.pop()
+        approve, _ = self.pop_card("ou_wang")
+        with self.running_server() as post:
+            post("", payload=self.click(approve))
+        self.assertEqual(self.replies, [("om_p", "钱文在做")])
+
     def test_private_asker_left_the_group_before_approval(self):
         self.grant(reply("钱文在做"), reply(verdicts("涉及")))
         with self.asked(self.private()) as post:

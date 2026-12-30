@@ -1745,7 +1745,7 @@ def cmd_feishu(store: Store, args: argparse.Namespace) -> int:
         try:
             draft = send_draft(
                 store.drafts, args.draft_id, adapter,
-                authorize=lambda d: _authorize_send(store, tasking, d, _private_chat(store, adapter, [])),
+                authorize=lambda d: _authorize_send(store, tasking, d, adapter, []),
                 actor=args.by,
             )
         except (ValueError, KeyError) as exc:
@@ -1791,14 +1791,17 @@ def _private_chat(store: Store, adapter: FeishuAdapter, only: list[str]) -> Priv
         store.chat_starts)
 
 
-def _authorize_send(store: Store, tasking: Tasking, draft: dict, private: PrivateChat | None = None) -> Decision:
+def _authorize_send(
+    store: Store, tasking: Tasking, draft: dict, adapter: FeishuAdapter, only: list[str],
+) -> Decision:
     """发送前的授权检查；任务提醒另外核对任务还没办完，私聊的另外核对提问人还在用到的群里。"""
     onboarding = store.load_onboarding()
     if draft["decided_by"] == AUTO_REPLY and needs_confirmation(onboarding.profile, draft):
         return Decision(False, "放行之后登记或改过要先确认的话题，请重新提问")
     if draft.get("private_to"):
-        if private is None or draft["decided_by"] == AUTO_REPLY:
+        if draft["decided_by"] == AUTO_REPLY:
             return Decision(False, "私聊回答没有发出的，请提问人重新问一次")
+        private = _private_chat(store, adapter, only)  # 没开自动起草时，之前发出的卡片仍可能被批准
         private.recheck(draft)
         return private.authorize_reply(onboarding, draft)
     decision = _check_recipient(store, draft, authorize_draft(onboarding, draft))
@@ -1853,7 +1856,7 @@ def _tasking(
     def send_reminder(draft_id: str) -> None:
         def authorize(draft: dict) -> Decision:
             decision = exempter.authorize_send(draft)
-            return _authorize_send(store, tasking, draft) if decision.allowed else decision
+            return _authorize_send(store, tasking, draft, adapter, only or []) if decision.allowed else decision
 
         send_draft(store.drafts, draft_id, adapter, authorize=authorize, actor=EXEMPT, via="auto")
 
@@ -2594,7 +2597,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
 
         def authorize(draft: dict) -> Decision:
             nonlocal stopped
-            decision = _authorize_send(store, tasking, draft, private)
+            decision = _authorize_send(store, tasking, draft, adapter, only)
             if draft.get("todo") and not decision.allowed:
                 stopped = f"{draft['todo']['note']}的提醒没有发送：{decision.reason}。"
             return decision
