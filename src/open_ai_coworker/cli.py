@@ -131,6 +131,7 @@ from .prechecking import Prechecking, summary
 from .prechecks import PrecheckStore
 from .private_chat import NEW_CHAT_NOTE, ChatStarts, PrivateChat, parse_new_chat, private_question
 from .profile import CoworkerProfile
+from .progress import progress_notes
 from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals, name_mentions, parse_remember
 from .requirements import CLEAR, SHOW, RequirementStore, parse_command
@@ -1289,6 +1290,7 @@ def _try_model(
             purpose=SCHEDULE if scheduled else TRY,
             learned=store.learned.for_model,
             documents=DocumentReader(FeishuAdapter.from_env, store.audit),
+            progress=progress_notes(store.changes, store.todos, store.meetings),
         )
         result = (f"ok messages={reply.message_count} memories={reply.memory_count} "
                   f"learned={reply.learned_count} documents={len(reply.documents)}")
@@ -1595,11 +1597,15 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
 
 def _patrol(store: Store, client: ModelClient, inbox: Inbox, usage: UsageLog,
             group_id: str, now: float, job: str = "") -> PatrolResult:
-    """巡检一次。AI 同事回复过的、以前起草过提醒的（不论批没批准）都不再提。"""
+    """巡检一次。AI 同事回复过的、以前起草过提醒的（不论批没批准）都不再提。
+
+    请它写资料、建任务、约会议的，办没办成都私聊告诉提出人，群里看不到，也算回复过。
+    """
     drafts = store.drafts.list()
+    handled = {item["message_id"] for item in (*store.changes.list(), *store.todos.list(), *store.meetings.list())}
     return run_patrol(
         store.coworker.load, group_id, client, inbox, usage,
-        answered={d["reply_to"] for d in drafts if d["status"] == DRAFT_SENT and d.get("reply_to")},
+        answered=handled | {d["reply_to"] for d in drafts if d["status"] == DRAFT_SENT and d.get("reply_to")},
         reminded={message_id for d in drafts for message_id in d.get("about", [])},
         now=now, job=job)
 
@@ -2020,6 +2026,7 @@ def _auto_drafter(
             asker=asker, asker_person=person,
             thread_id=job.get("thread_id", ""), root_id=job.get("root_id", ""),
             service=Service(teach, store.schedules.list() if schedule else []),
+            progress=progress_notes(store.changes, store.todos, store.meetings, bot_id()),
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,

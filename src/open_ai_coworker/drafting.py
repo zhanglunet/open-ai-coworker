@@ -31,6 +31,7 @@ from .onboarding import Onboarding
 from .permissions import PermissionPolicy, authorize_learning, authorize_model_use, may_ask
 from .practices import PracticeStore
 from .profile import CoworkerProfile
+from .progress import KEY as PROGRESS
 from .requirements import RequirementStore
 from .usage import QUESTION, SCHEDULE, UsageLog
 
@@ -147,6 +148,12 @@ _TOPIC_RULE = """
 - 「近期消息」是同一个群里这个话题以外的消息，可能在说别的事。本话题里没有答案、它又确实相关时才用，并说明是话题以外说的。
 - 有「话题说明」的，本话题没有看全，据此回答时要讲明；尤其不能据此断定「没有人说过」。"""
 
+# 结果只私聊告诉提出人，群消息里看不到，模型会把提了的当成办好的
+_PROGRESS_RULE = """
+- 群消息里请你写资料、建任务、约会议的，只说明有人提了。办到哪一步由程序写在那条消息的「办理情况」里，\
+比群消息、团队情况里的说法都准：没有办成的，不要说成已经发生的进展，要提到时说「已提出，还没生效」；\
+已经办成的，不要再说成待确认或没做完。"""
+
 _SHARED_MEMORY_RULE = """
 - 团队记忆里「来源」写着「别的群」的，是和本群互通记忆的群记下的，可以作为回答的依据，用到时说明是别的群记下的；\
 其中的「本群」「我们群」指那个群。与本群的记忆或近期消息不一致时，以本群的为准。"""
@@ -182,7 +189,7 @@ _NO_WRITE_RULE = """
 - 你不能改资料。有人想让你往资料里写内容时，直说没有授权在本群写，要先由管理员授权，不要让他重发或换个说法。"""
 
 _TODO_RULE = """
-- 你在这里只回答问题，不能建任务，也不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
+- 你在这里只回答问题，不能建任务；除了「办理情况」里写明的，不知道任务办完没有。有人想让你把说定的事建成任务时，请他重新 @ 你，\
 按「建任务：做什么，谁负责，哪天之前」的格式发，由直属上级批准才会建；想看还没办完的任务，请他 @ 你说「任务列表」。"""
 _MEETING_RULE = """
 - 你在这里只回答问题，不能查忙闲、约会议、改期或取消，也看不到日历。有人想做这些时，请他重新 @ 你，按这几种格式发：\
@@ -371,6 +378,7 @@ def recent_messages(
 
 def topic_messages(
     inbox: Inbox, group_id: str, exclude_id: str, thread_id: str, root_id: str = "", bot_id: str = "",
+    note: Callable[[dict], dict] = lambda record: {},
 ) -> tuple[list[dict], list[dict], str]:
     """在话题里提问时：(本话题的消息, 本话题以外的近期消息, 没看全的说明)。
 
@@ -400,7 +408,7 @@ def topic_messages(
     others = inbox.recent(group_id, MAX_MESSAGES - len(topic), MAX_MESSAGE_AGE_SECONDS,
                           wanted=lambda record: not in_topic(record) and not is_question(record))
     speakers: dict[str, str] = {}
-    return _written(topic, speakers, bot_id), _written(others, speakers, bot_id), "；".join(notes)
+    return (_written(topic, speakers, bot_id, note), _written(others, speakers, bot_id, note), "；".join(notes))
 
 
 def _written(
@@ -470,6 +478,7 @@ def generate_reply(
     service: Service | None = None,
     thread_id: str = "",
     root_id: str = "",
+    progress: Callable[[dict], dict] = lambda record: {},
 ) -> Reply:
     """为 group_id 里的一个问题生成回复。未授权或超限抛 ValueError，
     调用失败抛 ModelError。message_id 是问题本身的消息 ID，避免在
@@ -484,6 +493,7 @@ def generate_reply(
     不给就当作不能问，和没有登记一样。用到这种资料的，返回的 private 为真，不能发在群里。
     service 是服务的启动选项，写进功能清单；不给表示不知道，相应的功能不写。
     thread_id 是提问所在的话题，root_id 是话题开头那条消息；给了就优先用这个话题里的消息。
+    progress(收件箱记录) 返回那条要求办到哪一步了（见 progress.progress_notes），附在群消息上。
     purpose 只用于用量统计，不填则按 scheduled 记为定时任务或群里提问。
 
     组装和重试期间授权可能被收回，所以每次发送前重新读取档案核对。
@@ -509,9 +519,10 @@ def generate_reply(
     memories, memory_groups = _memories(profile, group_id, memory)
     topic, topic_note = [], ""
     if thread_id:
-        topic, recent, topic_note = topic_messages(inbox, group_id, message_id, thread_id, root_id, bot_id)
+        topic, recent, topic_note = topic_messages(inbox, group_id, message_id, thread_id, root_id, bot_id, progress)
     else:
-        recent = recent_messages(inbox, group_id, message_id, bot_id)
+        recent = recent_messages(inbox, group_id, message_id, bot_id, progress)
+    progress_rule = _PROGRESS_RULE if any(PROGRESS in m for m in topic + recent) else ""
     facts = learned(group_id) if learned is not None and authorize_learning(
         onboarding, group_id, client.host, client.model).allowed else []
 
@@ -567,7 +578,7 @@ def generate_reply(
             speakers=SPEAKER_RULE, task=question, name=profile.name, department=profile.department,
             asked_at=format_time(time.time() if asked_at is None else asked_at),
             memories=json.dumps(memories, ensure_ascii=False),
-            learned=(_TOPIC_RULE if thread_id else "") + (_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
+            learned=progress_rule + (_TOPIC_RULE if thread_id else "") + (_SHARED_MEMORY_RULE if memory_groups else "") + (_LEARNED_RULE if facts else ""),
             documents=file_rule + (_DOCUMENT_RULE if sources else "") + write_rule
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")

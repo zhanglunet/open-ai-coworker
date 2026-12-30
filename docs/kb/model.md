@@ -28,8 +28,8 @@
   - 函数 `pick_memories(entries)`
   - 函数 `split_practice(text, names)`
   - 函数 `recent_messages(inbox, group_id, exclude_id, bot_id, note)`
-  - 函数 `topic_messages(inbox, group_id, exclude_id, thread_id, root_id, bot_id)`
-  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service, thread_id, root_id)`
+  - 函数 `topic_messages(inbox, group_id, exclude_id, thread_id, root_id, bot_id, note)`
+  - 函数 `generate_reply(load_onboarding, group_id, question, client, inbox, memory, usage, message_id, asked_at, scheduled, requirements, practices, bot_id, learned, documents, files, files_from, purpose, asker, asker_person, service, thread_id, root_id, progress)`
 - `src/open_ai_coworker/abilities.py` — 功能清单：按本群现在的授权和服务的启动选项，列出能用什么、怎么用、哪些没开通（见 drafting）。
   - 类 `Service`
   - 类 `Ability`
@@ -206,6 +206,9 @@
   - 函数 `parse_plan(text, ids, is_table)`
   - 函数 `refusal(name)`
   - 函数 `outcome_text(change)`
+- `src/open_ai_coworker/progress.py` — 群里向它提过的写资料、建任务、约会议的要求，办到哪一步了。
+  - 函数 `asked_text(record, bot_id)`
+  - 函数 `progress_notes(change_store, todo_store, meeting_store, bot_id)`
 - `src/open_ai_coworker/todos.py` — 飞书任务的提议和跟进状态：群成员 @ 机器人提出，直属上级批准后才建，之后跟到办完。
   - 类 `TodoStore`：`creating(self)`, `list(self, status, group_id)`, `get(self, todo_id)`, `by_number(self, number, group_id)`, `find_message(self, message_id)`, `similar(self, group_id, source_ids, assignee, due)`, `add(self, content)`, `decide(self, todo_id, approved, actor, **identity)`, `begin(self, todo_id)`, `created(self, todo_id, guid, url)`, `not_created(self, todo_id, status, reason)`, `close(self, todo_id, status, actor, **identity)`, `mute(self, todo_id, reason, actor, **identity)`, `rescheduled(self, todo_id, due)`, `mark_reminded(self, todo_id, key)`, `recover(self)`
   - 函数 `parse_create(text)`
@@ -512,6 +515,7 @@
 - `src/open_ai_coworker/changes.py`
 - `src/open_ai_coworker/document_writer.py`
 - `src/open_ai_coworker/writing.py`
+- `src/open_ai_coworker/progress.py`
 - `src/open_ai_coworker/todos.py`
 - `src/open_ai_coworker/tasking.py`
 - `src/open_ai_coworker/meetings.py`

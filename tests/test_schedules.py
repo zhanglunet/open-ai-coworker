@@ -586,6 +586,18 @@ class ScheduledPatrolTest(FeishuCase, FakeServerCase):
         self.assertIn("没有发现", job["reason"])
         self.assertEqual((self.store.drafts.list(), self.sent, self.alerts), ([], [], []))
 
+    def test_requests_it_handled_are_not_unanswered(self):
+        """请它写资料的，结果私聊告诉了提出人，群里看不到，不算没人回答。"""
+        self.start(self.FOUND)
+        source = {"message_id": "om_1", "group_id": "g1", "requester_open_id": "ou_a", "requester": "赵一", "request": "x",
+                  "document": "需求表", "url": "u"}
+        self.store.changes.add(source, {key: "" for key in (
+            "action", "kind", "token", "table", "record_id", "wanted", "content", "values", "cells", "row", "tail",
+            "baseline")})
+        self.assertEqual(self.run_once()["draft_id"], "")
+        sent = json.loads(json.loads(self.calls[0][2])["messages"][1]["content"])["群消息"]
+        self.assertTrue(sent[0]["已答复"])
+
     def test_same_message_reminded_once_even_if_rejected(self):
         self.start(self.FOUND)
         draft_id = self.run_once()["draft_id"]

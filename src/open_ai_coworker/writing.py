@@ -45,11 +45,12 @@ from .drafting import MAX_QUESTION_CHARS, SPEAKER_RULE, clip, format_time, recen
 from .exemption_rules import WRITE as EXEMPT_WRITE
 from .exemptions import Exempter, confirm_exempt
 from .feishu import FeishuError
-from .im import readable_mentions, remove_mention, strip_mentions
+from .im import readable_mentions, strip_mentions
 from .inbox import Inbox
 from .model import ModelClient, ModelError
 from .onboarding import Onboarding
 from .permissions import authorize_model_use, authorize_write
+from .progress import asked_text
 from .usage import WRITE, QuotaExceeded, UsageLog
 
 ACTION_NAMES = {ADD_RECORD: "新增一行", UPDATE_RECORD: "更新一行", APPEND: "在末尾追加一段内容"}
@@ -284,16 +285,13 @@ class Writing:
         bot_id, unsettled = self._bot_id(), []
 
         def note(record: dict) -> dict:
-            text, mentions = record["text"], record.get("mentions") or []
-            for key, mentioned in zip(record.get("mention_keys") or [], mentions):
-                if mentioned == bot_id:
-                    text = remove_mention(text, key)
+            text = asked_text(record, bot_id)
             change = latest.get(record.get("message_id"))
-            if change is None and not (bot_id and bot_id in mentions and parse_request(text)):
+            if change is None and not parse_request(text):
                 return {}
             state = _PROGRESS.get(change["status"], _NOT_WRITTEN) if change else _NOT_WRITTEN
             if change is None or change["status"] != DONE:
-                said = " ".join(strip_mentions(readable_mentions(text)).split())
+                said = " ".join(strip_mentions(readable_mentions(text or record["text"])).split())
                 unsettled.append(f"「{clip(said, MAX_UNSETTLED_CHARS)}」（{state}）")
             return {"写入情况": state}
 
