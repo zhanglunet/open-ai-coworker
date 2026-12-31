@@ -6,7 +6,7 @@ inbox.jsonl（收到的群消息）、people.json（人员名册）、
 approvals.json（卡片审批请求）、memory_proposals.json（群里提出的记忆）、requirements.json（工作要求）、practices.json（做法）、
 usage.jsonl（模型用量）、
 learned.json（自动整理的团队情况）、
-jobs.json（自动起草任务）、schedules.json（定时任务）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、works.json（PPT 和图片的提议，办完即清空内容）、filings.json（代拟的审批单，办完即清空内容）、prechecks.json（审批预审的结论，不含审批内容）、tasknet.json（领单幂等与处理状态）、imports.json（待批准和已处理的导入），
+jobs.json（自动起草任务）、schedules.json（定时任务）、timers.json（群里提出的定时消息）、changes.json（写资料的提议）、todos.json（飞书任务的提议和跟进状态）、meetings.json（会议的提议和状态）、works.json（PPT 和图片的提议，办完即清空内容）、filings.json（代拟的审批单，办完即清空内容）、prechecks.json（审批预审的结论，不含审批内容）、tasknet.json（领单幂等与处理状态）、imports.json（待批准和已处理的导入），
 以及各状态文件的 .lock 锁文件。
 """
 from __future__ import annotations
@@ -34,6 +34,7 @@ from .approvals import (
     KIND_PRACTICE,
     KIND_REQUIREMENTS,
     KIND_SUPERVISOR,
+    KIND_TIMER,
     KIND_TODO,
     KIND_WORK,
     Approvals,
@@ -59,7 +60,7 @@ from .documents import Document, for_group, grant_write, restrict, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
-from .drafts import AUTO_REPLY, EXEMPT, RECALLED, DraftQueue, send_draft
+from .drafts import AUTO_REPLY, EXEMPT, PRESET, RECALLED, DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
@@ -122,6 +123,7 @@ from .permissions import (
     authorize_auto_reply,
     authorize_draft,
     authorize_group_action,
+    authorize_scheduling,
     check_draft_content,
 )
 from .practices import ACTIVE as PRACTICE_ACTIVE
@@ -137,6 +139,7 @@ from .proposals import MemoryProposals, name_mentions, parse_remember
 from .requirements import CLEAR, SHOW, RequirementStore, parse_command
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .schedules import ScheduleStore, describe, next_time
+from .scheduling import Scheduling
 from .storage import private_opener, tighten
 from .tasking import Tasking, todo_line
 from .tasknet import (
@@ -149,6 +152,10 @@ from .tasknet import (
 from .timings import describe as describe_stages
 from .timings import model_calls, stages, summarize
 from .todos import OPEN as TODO_OPEN
+from .timers import PENDING as TIMER_PENDING
+from .timers import TimerStore, timer_name
+from .timers import parse_command as parse_timer_command
+from .timers import parse_request as parse_timer_request
 from .todos import PENDING as TODO_PENDING
 from .todos import STATUS_NAMES, TodoStore, parse_create
 from .todos import parse_command as parse_todo_command
@@ -181,6 +188,7 @@ STATE_FILES = (
     "learned.json", "changes.json", "todos.json", "meetings.json",
     "filings.json", "prechecks.json", "web_codes.json", "chat_names.json", "exemptions.json",
     "notices.json", "imports.json", "private_chats.json", "works.json",
+    "timers.json",
 )
 WEBHOOK_IDLE_SECONDS = 15  # 连上却不发数据的连接到时断开，不长期占用线程
 RESEND_MAX_AGE_SECONDS = 7 * 86400  # 更早的草稿多半已过时，交接后不自动补发卡片
@@ -196,6 +204,7 @@ CARD_TEXT = {
     KIND_TODO: ("待审批：AI 同事要建飞书任务", "批准并建任务"),
     KIND_MEETING: ("待审批：AI 同事要约会议或改动会议", "批准并执行"),
     KIND_WORK: ("待审批：AI 同事做好了 PPT 或图片", "批准并发到群里"),
+    KIND_TIMER: ("待审批：AI 同事要设一条定时消息", "批准并设上"),
     KIND_FILING: ("请你本人确认：AI 同事代拟的审批单", "确认提交"),
     KIND_IMPORT: ("待审批：导入别处积累的内容", "全部批准并使用"),
     KIND_REQUIREMENTS: ("待确认：修改 AI 同事的工作要求", "批准并生效"),
@@ -309,6 +318,7 @@ class Store:
         self.people = PeopleStore(self.dir / "people.json", audit=self.audit)
         self.task_state = TaskStateStore(self.dir / "tasknet.json")
         self.schedules = ScheduleStore(self.dir / "schedules.json", self.audit)
+        self.timers = TimerStore(self.dir / "timers.json", self.schedules, self.audit)
         self.proposals = MemoryProposals(
             self.dir / "memory_proposals.json", self.memory, self.audit)
         self.requirements = RequirementStore(self.dir / "requirements.json", self.audit)
@@ -331,7 +341,7 @@ class Store:
         self.approvals = Approvals(
             self.dir / "approvals.json", self.coworker, self.drafts, self.people, self.audit,
             self.proposals, self.requirements, self.practices, self.changes, self.todos,
-            self.meetings, self.filings, self.works, self.prechecks, self.notices, self.imports,
+            self.meetings, self.filings, self.works, self.prechecks, self.notices, self.imports, self.timers,
             group_name=self.group_name,
         )
 
@@ -656,6 +666,8 @@ def _resend_pending(store: Store, actor: str) -> int:
     store.works.purge()
     items += [(f"{WORK_NAMES[w['kind']]} [{w['id']}]", store.approvals.create_work, (w["id"],))
               for w in store.works.list(WORK_PENDING)]
+    items += [(f"定时 {t['number']}", store.approvals.create_timer, (t["id"],))
+              for t in store.timers.list(TIMER_PENDING)]
     store.filings.purge()
     items += [(f"审批单 [{f['id']}]（{f['type']}）", store.approvals.create_filing, (f["id"],))
               for f in store.filings.list(FILING_PENDING)]
@@ -851,11 +863,12 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
 def _draft_counts(drafts: list[dict], unit: str) -> str:
     """按结果计数。直接回复的没有人逐条看过，不能算进批准。"""
     counts = Counter(
-        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, EXEMPT, RECALLED) else d["status"] for d in drafts)
+        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, EXEMPT, PRESET, RECALLED) else d["status"] for d in drafts)
     return (f"{len(drafts)} {unit}批准 {counts['sendable'] + counts['sent']}、"
             f"拒绝 {counts['rejected']}、待审批 {counts['pending']}"
             + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else "")
             + (f"、免审发出 {counts[EXEMPT]}" if counts[EXEMPT] else "")
+            + (f"、定时照发 {counts[PRESET]}" if counts[PRESET] else "")
             + (f"、提问撤回 {counts[RECALLED]}" if counts[RECALLED] else ""))
 
 
@@ -1141,6 +1154,7 @@ def cmd_draft(store: Store, args: argparse.Namespace) -> int:
                   f"{'（私聊）' if draft.get('private_to') else ''}"
                   f"{'（直接回复）' if draft.get('decided_by') == AUTO_REPLY else ''}"
                   f"{'（免审）' if draft.get('decided_by') == EXEMPT else ''}"
+                  f"{'（定时照发）' if draft.get('decided_by') == PRESET else ''}"
                   f"{draft['content']}")
         return 0
     try:
@@ -1290,7 +1304,7 @@ def _try_model(
             purpose=SCHEDULE if scheduled else TRY,
             learned=store.learned.for_model,
             documents=DocumentReader(FeishuAdapter.from_env, store.audit),
-            progress=progress_notes(store.changes, store.todos, store.meetings),
+            progress=progress_notes(store.changes, store.todos, store.meetings, timer_store=store.timers),
         )
         result = (f"ok messages={reply.message_count} memories={reply.memory_count} "
                   f"learned={reply.learned_count} documents={len(reply.documents)}")
@@ -1549,7 +1563,8 @@ def cmd_approval(store: Store, args: argparse.Namespace) -> int:
 
 
 def _print_schedule(task: dict) -> None:
-    state = f"下次 {format_time(next_time(task, time.time()))}" if task["enabled"] else "已暂停"
+    at = next_time(task, time.time())
+    state = "已过，不会再运行" if at is None else f"下次 {format_time(at)}" if task["enabled"] else "已暂停"
     print(f"[{task['id']}] {task['name']} group={task['group_id']} {describe(task)} {state}")
 
 
@@ -1562,7 +1577,8 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
                 print("（没有定时任务）")
             for task in tasks:
                 _print_schedule(task)
-                print("  群内巡检" if task.get("patrol") else f"  任务要求：{task['prompt']}")
+                print("  群内巡检" if task.get("patrol") else f"  到点照发：{task['text']}" if task.get("text")
+                      else f"  任务要求：{task['prompt']}")
         elif action == "add":
             profile = store.load_onboarding().profile
             if args.group not in profile.model_groups:
@@ -1581,15 +1597,24 @@ def cmd_schedule(store: Store, args: argparse.Namespace) -> int:
             task = store.schedules.get(args.schedule_id)
             if task.get("patrol"):
                 return _try_patrol(store, task["group_id"], args.actor)
+            if task.get("text"):
+                print(f"到点照原文发，不调用模型：\n{task['text']}")
+                return 0
             return _try_model(store, task["group_id"], task["prompt"], args.actor,
                               UsageLog.from_env(store.dir / "usage.jsonl"), scheduled=True)
+        elif action == "request-approval":
+            timer = store.timers.by_number(args.number)
+            if timer is None:
+                raise ValueError(f"没有定时 {args.number}")
+            names = _deliver(store, FeishuAdapter.from_env(), store.approvals.create_timer(timer["id"], args.actor))
+            print(f"{timer_name(timer)}审批卡片已私聊发给 {names}，24 小时内有效")
         elif action == "remove":
             task = store.schedules.remove(args.schedule_id, args.actor)
             print(f"[{task['id']}] {task['name']} 已删除")
         else:
             _print_schedule(store.schedules.set_enabled(
                 args.schedule_id, action == "resume", args.actor))
-    except (ValueError, KeyError, ModelError) as exc:
+    except (ValueError, KeyError, ModelError, FeishuError, OSError) as exc:
         print(f"定时任务操作失败：{exc.args[0] if exc.args else exc}", file=sys.stderr)
         return 1
     return 0
@@ -1599,10 +1624,11 @@ def _patrol(store: Store, client: ModelClient, inbox: Inbox, usage: UsageLog,
             group_id: str, now: float, job: str = "") -> PatrolResult:
     """巡检一次。AI 同事回复过的、以前起草过提醒的（不论批没批准）都不再提。
 
-    请它写资料、建任务、约会议的，办没办成都私聊告诉提出人，群里看不到，也算回复过。
+    请它写资料、建任务、约会议、设定时消息的，办没办成都私聊告诉提出人，群里看不到，也算回复过。
     """
     drafts = store.drafts.list()
-    handled = {item["message_id"] for item in (*store.changes.list(), *store.todos.list(), *store.meetings.list())}
+    handled = {item["message_id"] for item in (
+        *store.changes.list(), *store.todos.list(), *store.meetings.list(), *store.timers.list())}
     return run_patrol(
         store.coworker.load, group_id, client, inbox, usage,
         answered=handled | {d["reply_to"] for d in drafts if d["status"] == DRAFT_SENT and d.get("reply_to")},
@@ -1926,6 +1952,18 @@ def _making(
         lambda text: _alert(store, notify, text), bot_id)
 
 
+def _scheduling(
+    store: Store, adapter: FeishuAdapter, inbox: Inbox, notify, bot_id: Callable[[], str] = str,
+) -> Scheduling:
+    return Scheduling(
+        store.timers, store.coworker, store.drafts, adapter, inbox,
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
+        lambda timer: _deliver(store, adapter, store.approvals.create_timer(
+            timer["id"], timer["requester"] or timer["requester_open_id"])),
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text), bot_id)
+
+
 def _prechecking(store: Store, adapter: FeishuAdapter, notify) -> Prechecking:
     def send(open_id: str, title: str, lines: list[str], record: dict | None) -> None:
         if record is None:
@@ -1989,6 +2027,7 @@ def _auto_drafter(
     booking: Booking | None = None, applying: Applying | None = None,
     prechecking: Prechecking | None = None, mailing: Mailing | None = None, teach: bool = False,
     exempter: Exempter | None = None, making: Making | None = None,
+    scheduling: Scheduling | None = None,
 ) -> AutoDrafter:
     """建自动起草线程。配置不全时抛错，不带病启动。"""
     profile = store.load_onboarding().profile
@@ -2002,6 +2041,9 @@ def _auto_drafter(
         current = store.coworker.load().profile  # 档案可能已改，每次重新读取
         if not current.model_host:
             raise ValueError("档案未授权使用模型")
+        if job.get("fixed"):
+            task = store.schedules.get(job["schedule_id"])
+            return task["text"], {}
         if job.get("search"):
             found = _search(store, job["group_id"], job["question"], ModelClient.from_env(current.model_name),
                             usage, job["message_id"], job["asked_at"])
@@ -2025,8 +2067,8 @@ def _auto_drafter(
             files=FileReader(lambda: adapter, store.audit), files_from=job.get("files_from"),
             asker=asker, asker_person=person,
             thread_id=job.get("thread_id", ""), root_id=job.get("root_id", ""),
-            service=Service(teach, store.schedules.list() if schedule else []),
-            progress=progress_notes(store.changes, store.todos, store.meetings, bot_id()),
+            service=Service(teach, store.schedules.list() if schedule else [], schedule and questions),
+            progress=progress_notes(store.changes, store.todos, store.meetings, bot_id(), store.timers),
         )
         return reply.completion.text, {
             "practice_ids": reply.practice_ids, "practice_note": reply.practice_note,
@@ -2058,6 +2100,8 @@ def _auto_drafter(
         def authorize(draft: dict) -> Decision:
             if draft["decided_by"] == EXEMPT:
                 return exempter.authorize_send(draft)
+            if draft["decided_by"] == PRESET:
+                return scheduling.authorize_send(draft)
             check = private.authorize_auto if draft.get("private_to") else authorize_auto_reply
             return _check_recipient(store, draft, check(store.load_onboarding(), draft))
 
@@ -2088,12 +2132,12 @@ def _auto_drafter(
         send, private, writing,
         lambda proposal_id: any(
             store.approvals.requested(kind, proposal_id) for kind in (
-                KIND_CHANGE, KIND_TODO, KIND_MEETING, KIND_FILING, KIND_WORK)),
+                KIND_CHANGE, KIND_TODO, KIND_MEETING, KIND_FILING, KIND_WORK, KIND_TIMER)),
         tasking, booking, store.group_name,
         lambda job, text: adapter.send_text(
             job["group_id"], text, dedup_key=note_key(job["message_id"]), reply_to=job["message_id"]),
         lambda message_id: _withdraw_recalled(store, message_id), parallel_from_env(),
-        applying, prechecking, mailing, exempter, making, screen,
+        applying, prechecking, mailing, exempter, making, screen, scheduling,
     )
 
 
@@ -2149,7 +2193,7 @@ def _withdraw_recalled(store: Store, message_id: str) -> None:
     """消息被撤回：作废由它而来的、还没发出的草稿和还没批准的提议。已经批准的照办。"""
     if store.drafts.withdraw(message_id):
         print(f"[recall] {message_id} 已撤回，草稿作废")
-    for proposals in (store.changes, store.todos, store.meetings, store.filings, store.works):
+    for proposals in (store.changes, store.todos, store.meetings, store.filings, store.works, store.timers):
         item = proposals.find_message(message_id)
         if item is None or item["status"] not in (PROPOSAL_PENDING, MEETING_CHOOSING):
             continue
@@ -2335,6 +2379,31 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter.wake()
         return True
 
+    def about_timer(message, told: list, queued: list) -> bool:
+        """「@机器人 明天早上 9 点提醒大家……」排队整理；「取消定时 3」「定时列表」当场处理，响应飞书后私聊告知。
+
+        没开 --schedule，或群不能设的，当普通提问。
+        """
+        if not args.schedule or not authorize_scheduling(store.coworker.load(), message.chat_id).allowed:
+            return False
+        text = name_mentions(question_for(message, bot_id), message)
+        person = store.people.find_active(open_id=message.sender_id)
+        if command := parse_timer_command(text):
+            try:
+                supervisor = person is not None and store.approvals.supervisor()["id"] == person["id"]
+            except ValueError:
+                supervisor = False
+            told.append((message.sender_id, None, scheduling.command(
+                *command, message.chat_id, message.sender_id, supervisor,
+                via="feishu_message", auth=VERIFIED, actor_id=person["id"] if person else "")))
+            return True
+        if not parse_timer_request(text):
+            return False
+        if drafter.queue.add(message, text, timer=True, requester_name=person["name"] if person else ""):
+            queued.append(message)
+            drafter.wake()
+        return True
+
     def about_approval(message, queued: list) -> bool:
         """「@机器人 我的审批」「提交审批「请假」：……」这类：排队处理，结果私聊告知。群没有授权的，当普通提问。"""
         types = types_for(store.coworker.load().profile.approval_types, message.chat_id)
@@ -2372,7 +2441,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             if (not mail_in_group(message, taught, is_new) and not about_todo(message, taught, queued) and not about_meeting(message, queued)
                     and not about_search(message, queued) and not about_approval(message, queued)
                     and not ask_to_write(message, taught, is_new, queued) and not about_making(message, queued)
-                    and not about_minutes(message, queued)
+                    and not about_minutes(message, queued) and not about_timer(message, taught, queued)
                     and drafter.queue.add(message, question, files_from=files_from(message))):
                 queued.append(message)
                 drafter.wake()
@@ -2385,7 +2454,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         return [*([message.reply_to] if message.reply_to else []), *own]
 
     def is_command(message) -> bool:
-        """群里对它下的指令：记住、教做法、写资料、建任务和任务指令、会议和审批的各种要求、做 PPT 和图片。这些另有审批或记录，自动了解团队时不整理。"""
+        """群里对它下的指令：记住、教做法、写资料、建任务和任务指令、会议和审批的各种要求、做 PPT 和图片、设定时消息。这些另有审批或记录，自动了解团队时不整理。"""
         text = question_for(message, bot_id)
         if args.teach and parse_remember(text) is not None:  # 教做法也以「记住」开头
             return True
@@ -2397,6 +2466,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         if message.chat_id in profile.search_groups and parse_search_request(text):
             return True
         if message.chat_id in profile.make_groups and parse_making_request(text):
+            return True
+        if (args.schedule and authorize_scheduling(store.coworker.load(), message.chat_id).allowed
+                and (parse_timer_command(text) or parse_timer_request(text))):
             return True
         types = types_for(profile.approval_types, message.chat_id)
         if types and parse_filing_request(text, [t.name for t in types]):
@@ -2561,6 +2633,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     applying = _applying(store, adapter, inbox, notify, lambda: bot_id)
     prechecking = _prechecking(store, adapter, notify)
     making = _making(store, adapter, inbox, notify, lambda: bot_id)
+    scheduling = _scheduling(store, adapter, inbox, notify, lambda: bot_id)
     mailing = _mailing(store, adapter)
     if args.teach:
         try:
@@ -2575,7 +2648,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             drafter = _auto_drafter(
                 store, adapter, inbox, notify, args.auto_draft, args.schedule, only, private,
                 lambda: bot_id, writing, tasking, booking, applying, prechecking, mailing, args.teach, exempter,
-                making)
+                making, scheduling)
             schedules = store.schedules.list()  # 文件损坏时在这里就拒绝启动
             if args.auto_draft:
                 bot_id = bot_id or adapter.bot_open_id()
@@ -2675,6 +2748,9 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
             else:
                 booking.report_rejected(item_id, open_id)
             return
+        if kind == KIND_TIMER:
+            scheduling.report_decided(outcome.request["target"], outcome.person["open_id"])
+            return
         if kind == KIND_WORK:
             item_id, open_id = outcome.request["target"], outcome.person["open_id"]
             if outcome.approved:
@@ -2751,6 +2827,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
                 (KIND_TODO, False): "不会建任务。",
                 (KIND_MEETING, True): "正在办，结果会私聊告诉你。",
                 (KIND_MEETING, False): "不会办。",
+                (KIND_TIMER, True): "已设上。",
+                (KIND_TIMER, False): "不会设。",
                 (KIND_WORK, True): "正在发到群里，发送失败时会另行通知。",
                 (KIND_WORK, False): "不会发到群里，内容也不再保留。",
                 (KIND_FILING, True): "正在提交，结果会私聊告诉你。",
@@ -2919,6 +2997,8 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     if args.schedule:
         print(f"定时任务已启用：到点时把所在群的近期消息发给 {profile.model_host}"
               f"（{profile.model_name}）起草，批准后才发到群里（免审的群除外）")
+        if args.auto_draft:
+            print("群成员可以 @ 它设定时消息（敏感群和外部群除外），每条由直属上级批准后才设上")
         for task in schedules:
             _print_schedule(task)
             if only and task["group_id"] not in only:
@@ -3419,7 +3499,11 @@ def build_parser() -> argparse.ArgumentParser:
         p = schedule_sub.add_parser(verb, help=text)
         p.add_argument("schedule_id")
         p.add_argument("--actor", default="admin", help="操作人（记审计）")
-    p_sched_add.add_argument("--actor", default="admin", help="操作人（记审计）")
+    p_sched_request = schedule_sub.add_parser(
+        "request-approval", help="把群里提出、待审批的定时消息以卡片私聊发给直属上级（重复运行即重发）")
+    p_sched_request.add_argument("number", type=int, help="定时编号")
+    for p in (p_sched_add, p_sched_request):
+        p.add_argument("--actor", default="admin", help="操作人（记审计）")
     p_schedule.set_defaults(func=cmd_schedule)
 
     p_patrol = sub.add_parser(

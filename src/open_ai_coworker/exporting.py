@@ -83,13 +83,18 @@ def collect(
     for item in store.practices.list(ACTIVE):
         found.append((f"做法 [{item['id']}]", item["group_id"],
                       {"type": PRACTICE, **{key: item[key] for key in ("name", "when", "steps")}}, False))
+    once = []
     for task in store.schedules.list():
+        if task.get("date") or task.get("text"):  # 内容包里没有这两种写法
+            if (not only or SCHEDULE in only) and (not groups or task["group_id"] in groups):
+                once.append((f"定时任务 [{task['id']}]（群 {task['group_id']}）", "是在群里设的一次性或固定内容的消息，不导出"))
+            continue
         found.append((f"定时任务 [{task['id']}]", task["group_id"], {
             "type": SCHEDULE, **{key: task[key] for key in ("name", "time", "days", "prompt")},
             "patrol": bool(task.get("patrol"))}, False))
 
     names = known_names(store, profile)
-    result, labels = Export(), {}
+    result, labels = Export(withheld=once), {}
     for label, group, item, about_person in found:
         if (only and item["type"] not in only) or (groups and (group or GENERAL) not in groups):
             continue

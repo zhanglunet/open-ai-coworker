@@ -1,7 +1,8 @@
 """自动起草：被 @ 的消息和到点的定时任务排队，后台起草并送审（方案见 docs/MODEL-DESIGN.md）。
 
 结果都先存为草稿。档案授权直接回复的群，被 @ 提问的草稿随即发出；其余（未授权的群、
-定时任务、巡检）送审，批准后才发；定时任务所在的群开了免审的除外（见 exemptions）。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
+定时任务、巡检）送审，批准后才发；定时任务所在的群开了免审的除外（见 exemptions），
+设定时已批准过原文的固定内容也除外（见 scheduling）。在等人批准或没答成时，群里回提问人一句固定说明，同一条提问最多一句。
 提问被撤回的，排队的取消，还没发出的不再发。不同的群同时处理，同一个群按先后顺序。
 请它写资料、建任务、约会议的要求（见 writing、tasking、booking）也在这里排队整理，另走自己的审批，不建草稿。
 查审批进度、代拟审批单（见 applying）和审批预审（见 prechecking）同样排队，结果只私聊。
@@ -27,7 +28,7 @@ from .applying import Applying
 from .audit import AuditLog
 from .booking import Booking
 from .coworker import CoworkerStore
-from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED, SENDABLE, DraftQueue, SENT
+from .drafts import AUTO_REPLY, EXEMPT, PENDING, PRESET, RECALLED, SENDABLE, DraftQueue, SENT
 from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
 from .exemptions import Exempter
 from .feishu import ApprovalTask
@@ -41,7 +42,8 @@ from .permissions import DRAFT_REPLY_SCOPE, authorize_auto_reply, authorize_grou
 from .prechecking import Prechecking
 from .private_chat import CONFIRM_NOTE, FAILED_NOTE, PrivateChat
 from .search_service import QueryRefused, SearchError
-from .schedules import MAX_LATE_SECONDS, run_id
+from .schedules import late_limit, run_id
+from .scheduling import Scheduling
 from .storage import file_lock, write_json
 from .tasking import RESEND_SECONDS, Tasking
 from .topics import needs_confirmation
@@ -154,6 +156,10 @@ def is_work(job: dict) -> bool:
     return bool(job.get("work"))
 
 
+def is_timer(job: dict) -> bool:
+    return bool(job.get("timer"))
+
+
 def is_mail(job: dict) -> bool:
     return bool(job.get("mail"))
 
@@ -219,6 +225,7 @@ class JobQueue:
         meeting: bool = False, filing: bool = False, mail: bool = False, search: bool = False,
         minutes: bool = False,
         work: bool = False,
+        timer: bool = False,
     ) -> bool:
         """排入一条任务；同一条消息已有任务时返回 False。
 
@@ -228,7 +235,7 @@ class JobQueue:
         名册里的姓名，不在名册里则留空。
         todo 为真时 question 是建任务的要求，meeting 为真时是查忙闲、约会议、改期或取消的要求，
         filing 为真时是查审批进度或代拟审批单的要求，mail 为真时是私聊里查邮件、拟回信的要求。
-        work 为真时是做 PPT 或信息图的要求。
+        work 为真时是做 PPT 或信息图的要求，timer 为真时是设定时消息的要求。
         search 为真时 question 是「上网查：……」（见 search_answer），照常建草稿。
         minutes 为真时 question 里有妙记链接（见 minutes），也照常建草稿，但一律送审。
         files_from 是要读其中文件和图片的消息 ID（见 file_reader），只用于群里的提问。
@@ -248,7 +255,7 @@ class JobQueue:
         if write_to:
             extra = {"write_to": write_to, "requester": message.sender_id,
                      "requester_name": requester_name}
-        if kind := "todo" if todo else "meeting" if meeting else "filing" if filing else "mail" if mail else "work" if work else "":
+        if kind := "todo" if todo else "meeting" if meeting else "filing" if filing else "mail" if mail else "work" if work else "timer" if timer else "":
             extra = {kind: True, "requester": message.sender_id, "requester_name": requester_name,
                      "mentions": list(message.mentions), "reply_to": message.reply_to}
         return self._add(message.message_id, message.chat_id, question, asked_at, **extra)
@@ -258,6 +265,7 @@ class JobQueue:
         return self._add(
             run_id(task, due), task["group_id"], task["prompt"], due,
             schedule_id=task["id"], schedule=task["name"], patrol=task.get("patrol", False),
+            **({"fixed": True} if task.get("text") else {}),
         )
 
     def add_precheck(self, task: ApprovalTask) -> bool:
@@ -400,7 +408,7 @@ class JobQueue:
         return False
 
     def is_stale(self, job: dict) -> bool:
-        limit = (MAX_LATE_SECONDS if is_scheduled(job) else PRECHECK_MAX_AGE_SECONDS if is_precheck(job)
+        limit = (late_limit(bool(job.get("fixed"))) if is_scheduled(job) else PRECHECK_MAX_AGE_SECONDS if is_precheck(job)
                  else MAX_AGE_SECONDS)
         return self._clock() - job["asked_at"] > limit
 
@@ -418,7 +426,8 @@ class AutoDrafter:
     存下的草稿前调用，任务已不该继续时抛 ValueError。
     private 给定时才处理私聊提问；groups 对它的限制由它自己处理。
     writing 给定时才处理写资料的要求，tasking 给定时才处理建任务的，booking 给定时才处理会议的，
-    applying 给定时才处理查审批和代拟的，prechecking 给定时才预审，mailing 给定时才处理邮件的，making 给定时才处理做 PPT 和图片的；submitted(提议 ID)
+    applying 给定时才处理查审批和代拟的，prechecking 给定时才预审，mailing 给定时才处理邮件的，making 给定时才处理做 PPT 和图片的，
+    scheduling 给定时才处理设定时消息的，并让固定内容到点照发；submitted(提议 ID)
     表示卡片已经发过。group_name(群 ID) 返回给上级看的群名。
     reply_note(任务, 文字) 在群里的提问下面回一句固定说明，不给则不说。withdraw(消息 ID) 作废这条消息
     已有的、还没发出的草稿和还没批准的提议。
@@ -458,7 +467,9 @@ class AutoDrafter:
         exempter: Exempter | None = None,
         making: Making | None = None,
         screen: Callable[[dict, str, dict], dict] | None = None,
+        scheduling: Scheduling | None = None,
     ):
+        self._scheduling = scheduling
         self._exempter = exempter
         self._making = making
         self._screen = screen
@@ -539,6 +550,8 @@ class AutoDrafter:
                     self._applying.filings.purge()
                 if self._making is not None:
                     self._making.works.purge()
+                if self._scheduling is not None:
+                    self._scheduling.expire()
                 if self._exempter is not None:
                     self._exempter.report()
             except Exception as exc:  # 磁盘等故障不能让线程退出
@@ -582,10 +595,10 @@ class AutoDrafter:
 
     @staticmethod
     def _is_request(job: dict) -> bool:
-        return any(kind(job) for kind in (is_write, is_todo, is_meeting, is_filing, is_precheck, is_mail, is_work))
+        return any(kind(job) for kind in (is_write, is_todo, is_meeting, is_filing, is_precheck, is_mail, is_work, is_timer))
 
-    def _handler(self, job: dict) -> Writing | Tasking | Booking | Applying | Prechecking | Mailing | Making | None:
-        """处理写资料、建任务、会议、审批、邮件、PPT 和图片的，都不建草稿，另走各自的流程；普通提问返回 None。"""
+    def _handler(self, job: dict) -> Writing | Tasking | Booking | Applying | Prechecking | Mailing | Making | Scheduling | None:
+        """处理写资料、建任务、会议、审批、邮件、PPT 和图片、设定时消息的，都不建草稿，另走各自的流程；普通提问返回 None。"""
         if is_filing(job):
             return self._applying
         if is_precheck(job):
@@ -594,6 +607,8 @@ class AutoDrafter:
             return self._mailing
         if is_work(job):
             return self._making
+        if is_timer(job):
+            return self._scheduling
         if is_meeting(job):
             return self._booking
         return self._writing if is_write(job) else self._tasking if is_todo(job) else None
@@ -714,7 +729,7 @@ class AutoDrafter:
             return
         self.audit.append("auto-draft", "notice.send", job["message_id"], f"group={job['group_id']}", via="auto")
 
-    def _propose(self, handler: Writing | Tasking | Booking | Applying | Prechecking | Mailing | Making, job: dict) -> None:
+    def _propose(self, handler: Writing | Tasking | Booking | Applying | Prechecking | Mailing | Making | Scheduling, job: dict) -> None:
         if self.queue.is_stale(job):
             raise TooLate("消息已过时，不再处理")
         handler.propose(job, self._submitted, lambda: self._stop_if_recalled(job))
@@ -782,7 +797,7 @@ class AutoDrafter:
 
     @staticmethod
     def _is_released(draft: dict) -> bool:
-        return draft["status"] == SENDABLE and draft["decided_by"] in (AUTO_REPLY, EXEMPT)
+        return draft["status"] == SENDABLE and draft["decided_by"] in (AUTO_REPLY, EXEMPT, PRESET)
 
     def _release(self, job: dict, draft: dict) -> bool:
         """档案授权直接回复时放行草稿，返回是否应直接发送。"""
@@ -792,6 +807,11 @@ class AutoDrafter:
             if self._is_released(draft):  # 上次放行之后、发出之前中断了
                 if time.time() - datetime.fromisoformat(draft["decided_at"]).timestamp() > RESEND_SECONDS:
                     raise ValueError("上次中断时可能已经发出，请先到群里看一下")
+                return True
+            if job.get("fixed"):  # 批准的就是这段原文；不能照发时这次作罢，不改成送审
+                if self._scheduling is None:
+                    raise ValueError("服务没有启用在群里设定时消息")
+                self._scheduling.release(draft)
                 return True
             return (draft["status"] == PENDING and self._exempter is not None and not job.get("patrol")
                     and self._exempter.release(EXEMPT_SCHEDULE, draft["id"]).released)

@@ -41,8 +41,9 @@ APPROVALS, SCHEDULE = "查飞书审批进度、代拟审批单", "按时起草�
 SEARCH = "上网查公开资料"
 MINUTES = "读妙记，整理会议结论和待办"
 MAKING = "做 PPT 和信息图"
+TIMERS = "定时在群里发消息"
 EVERYTHING = {ANSWER, REMEMBER, PRACTICE, LEARN, READ, WRITE, FILES, TASKS, MEETINGS, APPROVALS, SCHEDULE,
-              SEARCH, MAKING, MINUTES}
+              SEARCH, MAKING, MINUTES, TIMERS}
 
 
 def task(name="晨报", group="g1", **kwargs):
@@ -65,7 +66,7 @@ def full(**kwargs):
     return CoworkerProfile("小同", "产品部", "王经理", **{**base, **kwargs})
 
 
-def listed(group, service=Service(True, [task()]), images=True, **kwargs):
+def listed(group, service=Service(True, [task()], True), images=True, **kwargs):
     return {a.name: a for a in abilities(
         Onboarding(full(**kwargs), status=ACTIVE), group, "h", "m", images, service)}
 
@@ -80,16 +81,17 @@ class ListTest(unittest.TestCase):
 
     def test_only_what_is_granted_here(self):
         found = listed("g2")
-        self.assertEqual(in_state(found, ON), {ANSWER, REMEMBER, PRACTICE, LEARN})
+        self.assertEqual(in_state(found, ON), {ANSWER, REMEMBER, PRACTICE, LEARN, TIMERS})
         self.assertEqual(in_state(found, OFF), EVERYTHING - in_state(found, ON))
         self.assertIn("要经负责人批准", found[ANSWER].usage)
         self.assertIn("直接发出", listed("g1")[ANSWER].usage)
 
     def test_guarded_groups_are_not_told_to_ask_the_admin(self):
-        self.assertEqual(in_state(listed("g-secret"), NEVER), {WRITE, TASKS, MEETINGS, APPROVALS, SEARCH, MAKING, MINUTES})
+        self.assertEqual(in_state(listed("g-secret"), NEVER), {WRITE, TASKS, MEETINGS, APPROVALS, SEARCH, MAKING, MINUTES,
+                                                                TIMERS})
         outside = listed("g-out")
         self.assertEqual(in_state(outside, NEVER), {PRACTICE, LEARN, READ, WRITE, FILES, TASKS, APPROVALS, SEARCH,
-                                                    MAKING, MINUTES})
+                                                    MAKING, MINUTES, TIMERS})
         self.assertIn("只有本公司的同事", outside[MEETINGS].usage)
 
     def test_never_matches_what_the_profile_refuses(self):
@@ -138,12 +140,13 @@ class ListTest(unittest.TestCase):
 
     def test_startup_options(self):
         off = listed("g1", Service())
-        self.assertEqual(in_state(off, OFF), {REMEMBER, PRACTICE, SCHEDULE})
+        self.assertEqual(in_state(off, OFF), {REMEMBER, PRACTICE, SCHEDULE, TIMERS})
         unknown = listed("g1", None)
-        self.assertEqual(set(unknown), EVERYTHING - {REMEMBER, PRACTICE, SCHEDULE})
+        self.assertEqual(set(unknown), EVERYTHING - {REMEMBER, PRACTICE, SCHEDULE, TIMERS})
 
     def test_only_tasks_that_will_run_here(self):
-        for item in (task(group="g2"), task(enabled=False), task(patrol=True)):  # 没授权巡检
+        for item in (task(group="g2"), task(enabled=False), task(patrol=True),  # 没授权巡检
+                     task(text="早"), task(date="2026-01-05")):  # 固定内容不是起草；一次性的已经过了
             self.assertEqual(listed("g1", Service(True, [item]))[SCHEDULE].state, OFF)
         self.assertIn("找遗漏（周一、周二 09:00）", listed(
             "g1", Service(True, [task("找遗漏", patrol=True)]), patrol_groups=["g1"])[SCHEDULE].usage)

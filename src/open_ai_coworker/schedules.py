@@ -1,12 +1,13 @@
 """定时任务：到点让模型按固定要求起草一条群消息，或做一次群内巡检（见 patrol）。
-两种都仍须人工批准后才发送。
+两种都仍须人工批准后才发送。群里提出的（见 scheduling）另有一种固定内容：设定时直属上级已经
+批准过原文，到点照原文发，不再送审。
 
 任务存 schedules.json，到点后排入自动起草队列（见 autodraft）。时间按
-服务器本地时区，每个任务每天至多一次。
+服务器本地时区，每个任务每天至多一次；写了 date 的只在那一天运行一次，过后自动清掉。
 
 不重复、不漏跑：先排队再记进度，排队按「任务 + 日期」去重，在两步之间
 中断也不会重复；服务中断错过的，MAX_LATE_SECONDS 内补跑最近一次，更早的
-不补，但写审计并通知直属上级。
+不补，但写审计并通知直属上级。固定内容多是到点提醒，超过 MAX_LATE_FIXED_SECONDS 就不补。
 """
 from __future__ import annotations
 
@@ -24,7 +25,10 @@ from .storage import file_lock, write_json
 
 MAX_NAME_CHARS = 30
 MAX_PROMPT_CHARS = 1000
+MAX_TEXT_CHARS = 500
 MAX_LATE_SECONDS = 3 * 3600
+MAX_LATE_FIXED_SECONDS = 15 * 60
+KEEP_FINISHED_SECONDS = 86400  # 一次性的过后再留这么久：当天的运行还要核对它在不在
 MAX_LOOKBACK_DAYS = 31  # 长期停机后最多统计这么久以内错过的次数
 
 _WEEKDAYS = "一二三四五六日"
@@ -50,10 +54,21 @@ def parse_days(text: str) -> list[int]:
 
 
 def describe(task: dict) -> str:
-    """「每天 09:00」或「周一、周三 09:00」。"""
+    """「每天 09:00」「周一、周三 09:00」或「2026-01-09 周五 09:00，只发一次」。"""
     days = task["days"]
+    if task.get("date"):
+        return f"{task['date']} 周{_WEEKDAYS[days[0] - 1]} {task['time']}，只发一次"
     when = "每天" if len(days) == 7 else "、".join(f"周{_WEEKDAYS[d - 1]}" for d in days)
     return f"{when} {task['time']}"
+
+
+def late_limit(fixed: bool) -> int:
+    """晚了多久就不再补跑。fixed 是照原文发的固定内容。"""
+    return MAX_LATE_FIXED_SECONDS if fixed else MAX_LATE_SECONDS
+
+
+def _runs_on(task: dict, day: date) -> bool:
+    return day.isoformat() == task["date"] if task.get("date") else day.isoweekday() in task["days"]
 
 
 def _moment(task: dict, day: date) -> float:
@@ -67,14 +82,17 @@ def due_times(task: dict, after: float, until: float) -> list[float]:
     day = max(datetime.fromtimestamp(after).date(), last - timedelta(days=MAX_LOOKBACK_DAYS))
     found = []
     while day <= last:
-        if day.isoweekday() in task["days"] and after < (at := _moment(task, day)) <= until:
+        if _runs_on(task, day) and after < (at := _moment(task, day)) <= until:
             found.append(at)
         day += timedelta(days=1)
     return found
 
 
-def next_time(task: dict, now: float) -> float:
-    """now 之后的下一次触发时刻。"""
+def next_time(task: dict, now: float) -> float | None:
+    """now 之后的下一次触发时刻；只运行一次的已经过了，返回 None。"""
+    if task.get("date"):
+        at = _moment(task, date.fromisoformat(task["date"]))
+        return at if at > now else None
     today = datetime.fromtimestamp(now).date()
     return next(
         at for offset in range(9)  # 最多隔一周；多看一天以防夏令时切换
@@ -119,16 +137,23 @@ class ScheduleStore:
 
     def add(
         self, name: str, group_id: str, at: str, days: str, prompt: str, actor: str,
-        patrol: bool = False, enabled: bool = True, key: str = "", **fields,
+        patrol: bool = False, enabled: bool = True, key: str = "", text: str = "", on: str = "",
+        number: int = 0, **fields,
     ) -> dict:
         """新建任务。从现在起算，今天已过的时刻不补跑。patrol 为真是巡检，没有任务要求。
 
-        key 给定时，同一个 key 只建一次（导入时用）。fields 原样写入审计。
+        text 是到点照发的固定内容，此时没有任务要求；on 是只运行一次的日期（YYYY-MM-DD），此时 days 不用。
+        这两种只来自群里提出、直属上级批准过的，number 是给群成员看的编号。
+        key 给定时，同一个 key 只建一次（导入和群里提出的用）。fields 原样写入审计。
         """
-        name, prompt = " ".join(name.split()), prompt.strip()
+        name, prompt, text = " ".join(name.split()), prompt.strip(), text.strip()
         if patrol and prompt:
             raise ValueError("巡检不接受任务要求")
-        if not name or not (prompt or patrol) or not actor.strip():
+        if text and (prompt or patrol):
+            raise ValueError("固定内容不能再写任务要求")
+        if len(text) > MAX_TEXT_CHARS:
+            raise ValueError(f"内容超过 {MAX_TEXT_CHARS} 字")
+        if not name or not (prompt or patrol or text) or not actor.strip():
             raise ValueError("名称、任务要求与操作人不能为空")
         if len(name) > MAX_NAME_CHARS:
             raise ValueError(f"名称超过 {MAX_NAME_CHARS} 字")
@@ -139,7 +164,7 @@ class ScheduleStore:
             "name": name,
             "group_id": group_id,
             "time": parse_time(at),
-            "days": parse_days(days),
+            "days": [date.fromisoformat(on).isoweekday()] if on else parse_days(days),
             "prompt": prompt,
             "patrol": patrol,
             "enabled": enabled,
@@ -147,8 +172,8 @@ class ScheduleStore:
             "created_at": utc_now_iso(),
             "handled_until": self._clock(),  # 此刻及以前的触发时刻都已处理
         }
-        if key:
-            task["import_key"] = key
+        task.update({name: value for name, value in (
+            ("import_key", key), ("text", text), ("date", on), ("number", number)) if value})
         with file_lock(self.path):
             tasks = self._load()
             if key and (old := next((t for t in tasks if t.get("import_key") == key), None)):
@@ -184,11 +209,19 @@ class ScheduleStore:
         self._record(actor, "schedule.remove", task)
         return task
 
+    def _is_over(self, task: dict) -> bool:
+        """只运行一次的，运行过（或错过并报告过）、暂停着到期了，隔一天就清掉。"""
+        if not task.get("date"):
+            return False
+        at = _moment(task, date.fromisoformat(task["date"]))
+        return self._clock() - at > KEEP_FINISHED_SECONDS and (at <= task["handled_until"] or not task["enabled"])
+
     def _record(self, actor: str, action: str, task: dict, detail: str = "", **fields) -> None:
-        """任务要求的正文不进审计。"""
+        """任务要求的正文不进审计；群里提出的，名称由模型从正文概括，也只记编号。"""
+        name = f"number={task['number']}" if task.get("number") else f"name={task['name']}"
         self.audit.append(
             actor, action, task["id"],
-            f"name={task['name']} group={task['group_id']} {detail}".rstrip(), **fields,
+            f"{name} group={task['group_id']} {detail}".rstrip(), **fields,
         )
 
     def collect(
@@ -205,7 +238,11 @@ class ScheduleStore:
         notes = []
         with file_lock(self.path):
             tasks = self._load()
-            for task in tasks:
+            for task in list(tasks):
+                if self._is_over(task):
+                    tasks.remove(task)
+                    write_json(self.path, tasks)
+                    continue
                 if not task["enabled"] or (groups and task["group_id"] not in groups):
                     continue
                 now = self._clock()
@@ -213,7 +250,7 @@ class ScheduleStore:
                 if not due:
                     continue
                 missed = due
-                if active and now - due[-1] <= MAX_LATE_SECONDS:
+                if active and now - due[-1] <= late_limit(bool(task.get("text"))):
                     enqueue(task, due[-1])
                     missed = due[:-1]
                 task["handled_until"] = due[-1]

@@ -38,6 +38,7 @@ notices.json
 imports.json
 private_chats.json
 works.json
+timers.json
 !ontology/aliases.json
 !tests/fixtures/**
 

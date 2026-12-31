@@ -220,7 +220,7 @@ class Imports:
         for old in schedules:
             if old["group_id"] != item["group_id"]:
                 continue
-            same = all(old[key] == item[key] for key in ("time", "days", "prompt")) \
+            same = not old.get("date") and all(old[key] == item[key] for key in ("time", "days", "prompt")) \
                 and bool(old.get("patrol")) == item["patrol"]
             if same:
                 row.update(status=DUPLICATE, note=f"已经有了一样的：「{old['name']}」")

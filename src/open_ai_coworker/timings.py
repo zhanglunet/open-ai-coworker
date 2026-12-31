@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Iterable
 
-from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED
+from .drafts import AUTO_REPLY, EXEMPT, PENDING, PRESET, RECALLED
 from .usage import Call
 
 QUEUE = "排队"  # 从消息发出算起，含平台推送的延迟
@@ -45,7 +45,7 @@ def stages(job: dict, call: tuple[float, float] | None, draft: dict | None) -> d
         found[PREPARE] = min(call[0] - started, total)
         found[MODEL] = min(call[1], total - found[PREPARE])
         found[DELIVER] = total - found[PREPARE] - found[MODEL]
-    if draft and draft["decided_at"] and draft["decided_by"] not in (AUTO_REPLY, EXEMPT, RECALLED):
+    if draft and draft["decided_at"] and draft["decided_by"] not in (AUTO_REPLY, EXEMPT, PRESET, RECALLED):
         found[APPROVAL] = max(_timestamp(draft["decided_at"]) - _timestamp(draft["created_at"]), 0)
     return found
 
