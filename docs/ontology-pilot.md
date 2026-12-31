@@ -108,9 +108,10 @@ are reported as unverified until an identity list is mapped as `core:Person` /
 
 ## Running the acceptance probes
 
-CI runs the three questions in `ontology/probes.json` with ontology-core's
-acceptance gate over `tests/fixtures/ontology_memory/memory.json`, a fictional
-sample that a unit test keeps identical to what `MemoryStore` writes:
+CI uses ontology-core's ready-made GitHub check. It validates `ontology/`, then
+checks and runs the three questions in `ontology/probes.json` over
+`tests/fixtures/ontology_memory/memory.json`, a fictional sample that a unit
+test keeps identical to what `MemoryStore` writes. To run the questions locally:
 
 ```bash
 python3 <ontology-core>/tools/accept.py tests/fixtures/ontology_memory --ontology ontology
@@ -129,12 +130,14 @@ python3 <ontology-core>/tools/accept.py /tmp/memory-check --ontology ontology --
 
 ## Upgrading ontology-core
 
-The commands above need ontology-core v0.2.0; an older copy refuses this
-directory. In an existing clone, run `git fetch --tags && git checkout v0.2.0`.
+CI uses v0.7.0. The files here are written for core 0.2.0, so the commands
+above work with any copy from v0.2.0 on; an older copy refuses this directory.
+In an existing clone, run `git fetch --tags && git checkout v0.7.0`.
 
 To move to a newer version, read ontology-core's `CHANGELOG.md`, change the
-commit pinned in `.github/workflows/ci.yml`, run the checks, then raise
-`core_version` in `ontology/manifest.json` and the versions in this document.
+commit pinned in `.github/workflows/ci.yml`, run the checks and update the
+versions in this document. Raise `core_version` in `ontology/manifest.json`
+only when the files start to use something the new version added.
 
 ## Desensitization boundary
 

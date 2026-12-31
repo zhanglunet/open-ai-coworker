@@ -55,23 +55,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: zhanglunet/ontology-core
-          ref: 89e1801865b0a7a17332f3424fb1d4a44740450a  # v0.2.0; pinned, upgrade deliberately
-          path: ontology-core
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Ontology format
-        run: python3 ontology-core/tools/validate.py ontology
-      - name: Acceptance probes on fictional memory
-        run: python3 ontology-core/tools/accept.py tests/fixtures/ontology_memory --ontology ontology
+      - name: Ontology format, data checks and acceptance probes on fictional memory
+        id: ontology
+        uses: zhanglunet/ontology-core@2d65f4b5d08c117a723d4348adede940c856308f  # v0.7.0; pinned, upgrade deliberately
+        with:
+          data: tests/fixtures/ontology_memory
       - name: Identity registry export resolves in team memory
+        env:
+          TOOLS: ${{ steps.ontology.outputs.tools }}
         run: |
           data=$(mktemp -d)
-          python3 ontology-core/tools/identity.py aliases \
-            ontology-core/examples/fictional-identity/identity.json \
+          python3 "$TOOLS/identity.py" aliases \
+            "$TOOLS/../examples/fictional-identity/identity.json" \
             --type Person --type Project > "$data/aliases.json"
           export PYTHONPATH=src
           run="python3 -m open_ai_coworker --data-dir $data memory"
