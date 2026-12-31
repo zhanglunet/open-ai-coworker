@@ -221,7 +221,7 @@
 - `tests/test_site.py`：`SiteTest`
 - `tests/test_tasking.py`：`ParseTest`, `DueTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_tasknet.py`：`TaskValidationTest`, `DeploymentConfigTest`, `RunOnceTest`, `MockServerEndToEndTest`
-- `tests/test_timers.py`：`ParseTest`, `GrantTest`, `OnceTest`, `EndToEndTest`
+- `tests/test_timers.py`：`ParseTest`, `GrantTest`, `OnceTest`, `LimitTest`, `EndToEndTest`
 - `tests/test_topics.py`：`TopicTest`, `GateTest`, `JudgeTest`, `EndToEndTest`, `UsageTest`, `CaseScriptTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 - `tests/test_usage.py`：`LimitTest`, `RecordTest`, `UsageCommandTest`

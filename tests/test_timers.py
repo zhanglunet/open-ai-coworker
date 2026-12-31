@@ -21,7 +21,7 @@ from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_scheduling  # noqa: E402
 from open_ai_coworker.schedules import ScheduleStore, describe, due_times, next_time  # noqa: E402
 from open_ai_coworker.scheduling import parse_plan  # noqa: E402
-from open_ai_coworker.timers import parse_command, parse_request  # noqa: E402
+from open_ai_coworker.timers import TimerStore, parse_command, parse_request  # noqa: E402
 from test_documents import MODEL, profile  # noqa: E402
 from test_governance import TempDirCase  # noqa: E402
 import test_tasking  # noqa: E402  不直接导入用例类，免得重跑它的用例
@@ -141,6 +141,25 @@ class OnceTest(TempDirCase):
     def test_text_and_prompt_are_exclusive(self):
         with self.assertRaises(ValueError):
             self.add(prompt="汇总")
+
+
+class LimitTest(TempDirCase):
+    def test_group_limit_counts_old_pending(self):
+        audit, now = AuditLog(self.dir / "audit.jsonl"), time.time()
+        store = TimerStore(self.dir / "timers.json", ScheduleStore(self.dir / "schedules.json", audit), audit,
+                           lambda: now)
+
+        def add(number, group="g1"):
+            return store.add({"message_id": f"om_{number}", "group_id": group, "requester_open_id": "ou_a", "requester": "赵一",
+                              "request": "每天九点说早", "name": "早", "mode": "fixed", "content": "早", "date": "",
+                              "days": [1], "time": "09:00"})
+
+        for number in range(20):
+            add(number)
+        now += 2 * 86400  # 卡片放着没点，隔天仍算
+        with self.assertRaisesRegex(ValueError, "已有 20 条"):
+            add(20)
+        add(21, "g2")
 
 
 class EndToEndTest(test_tasking.EndToEndTest):

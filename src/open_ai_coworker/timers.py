@@ -162,11 +162,12 @@ class TimerStore:
             timers = self._load()
             if old := next((t for t in timers if t["message_id"] == timer["message_id"]), None):
                 return old
-            fresh = [t for t in timers if t["status"] == PENDING and self._clock()
+            waiting = [t for t in timers if t["status"] == PENDING]
+            fresh = [t for t in waiting if self._clock()
                      - datetime.fromisoformat(t["created_at"]).timestamp() < 86400]
             if len(fresh) >= MAX_PENDING_PER_DAY:
                 raise ValueError("待审批的定时要求太多，请等上级处理后再提")
-            if len(running) + sum(t["group_id"] == timer["group_id"] for t in fresh) >= MAX_PER_GROUP:
+            if len(running) + sum(t["group_id"] == timer["group_id"] for t in waiting) >= MAX_PER_GROUP:
                 raise ValueError(f"这个群的定时消息已有 {MAX_PER_GROUP} 条，请先取消不用的")
             timer["number"] = max((t["number"] for t in timers), default=0) + 1
             timers.append(timer)

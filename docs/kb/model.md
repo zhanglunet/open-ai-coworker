@@ -475,7 +475,7 @@
 - `tests/test_private_chat.py`：`PolicyTest`, `EndToEndTest`
 - `tests/test_learning.py`：`LearnerTest`, `ScopeTest`, `FeishuReadTest`, `EndToEndTest`
 - `tests/test_schedules.py`：`TimesTest`, `CollectTest`, `ScheduledWorkerTest`, `ScheduleEndToEndTest`, `ScheduledPatrolTest`
-- `tests/test_timers.py`：`ParseTest`, `GrantTest`, `OnceTest`, `EndToEndTest`
+- `tests/test_timers.py`：`ParseTest`, `GrantTest`, `OnceTest`, `LimitTest`, `EndToEndTest`
 - `tests/test_requirements.py`：`ParseTest`, `LocalTest`, `CardTest`, `FeishuTest`, `DraftingTest`
 - `tests/test_typical_cases.py`：`CaseFileTest`, `CaseRunTest`
 - `tests/test_patrol.py`：`AuthorizationTest`, `MaterialTest`, `CheckTest`, `ReminderTest`, `TryCommandTest`
