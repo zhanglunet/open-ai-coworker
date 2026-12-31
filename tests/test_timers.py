@@ -130,10 +130,13 @@ class OnceTest(TempDirCase):
         self.assertEqual((self.collect("2027-01-01T02:59"), len(self.queued)), ([], 1))
 
     def test_long_outage_is_reported_before_removal(self):
-        self.add()
-        self.assertEqual(len(self.collect("2027-01-05T00:00")), 1)
-        self.collect("2027-01-05T00:01")
-        self.assertEqual(self.store.list(), [])
+        for restarted in ("2027-01-05", "2027-03-05"):  # 超过定时任务往回看的天数也一样
+            with self.subTest(restarted):
+                self.now = at("2026-12-31T19:04")
+                self.add()
+                self.assertEqual(len(self.collect(f"{restarted}T00:00")), 1)
+                self.collect(f"{restarted}T00:01")
+                self.assertEqual(self.store.list(), [])
 
     def test_text_and_prompt_are_exclusive(self):
         with self.assertRaises(ValueError):

@@ -67,10 +67,6 @@ def late_limit(fixed: bool) -> int:
     return MAX_LATE_FIXED_SECONDS if fixed else MAX_LATE_SECONDS
 
 
-def _runs_on(task: dict, day: date) -> bool:
-    return day.isoformat() == task["date"] if task.get("date") else day.isoweekday() in task["days"]
-
-
 def _moment(task: dict, day: date) -> float:
     """任务在某天的触发时刻。夏令时跳过的时刻顺延，重复的时刻只取第一次。"""
     return datetime.combine(day, clock_time.fromisoformat(task["time"])).timestamp()
@@ -78,11 +74,14 @@ def _moment(task: dict, day: date) -> float:
 
 def due_times(task: dict, after: float, until: float) -> list[float]:
     """(after, until] 内的全部触发时刻，从早到晚。"""
+    if task.get("date"):  # 只有一次，停机再久也要算到
+        at = _moment(task, date.fromisoformat(task["date"]))
+        return [at] if after < at <= until else []
     last = datetime.fromtimestamp(until).date()
     day = max(datetime.fromtimestamp(after).date(), last - timedelta(days=MAX_LOOKBACK_DAYS))
     found = []
     while day <= last:
-        if _runs_on(task, day) and after < (at := _moment(task, day)) <= until:
+        if day.isoweekday() in task["days"] and after < (at := _moment(task, day)) <= until:
             found.append(at)
         day += timedelta(days=1)
     return found
