@@ -1,1 +1,56 @@
-{"entities":{"MemoryEntry":{"attributes":{"about_person_unresolved":{"type":"boolean"},"about_project_unresolved":{"type":"boolean"},"content":{"type":"string"},"kind":{"enum":["rule","skill","fact"]},"proposal_id":{"type":"string"},"status":{"enum":["active","superseded","withdrawn"]}},"relations":{"about_person":"core:Person","about_project":"core:Project","evidenced_by":"core:Evidence","governed_by":"core:Permission","superseded_by":"MemoryEntry","supersedes":"MemoryEntry"}}},"notes":"Team memory entries (rule/skill/fact) link to core Person/Project by stable ID. Corrections supersede, never delete. Sensitive-group isolation is the data_scope carried by core:Permission. Raw source text stays in about_person_ref/about_project_ref until identity resolution links it; unlinked references are reported with a link-rate denominator, never fabricated."}
+{
+  "entities": {
+    "MemoryEntry": {
+      "attributes": {
+        "about_person_unresolved": {
+          "type": "boolean"
+        },
+        "about_project_unresolved": {
+          "type": "boolean"
+        },
+        "content": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "rule",
+            "skill",
+            "fact"
+          ],
+          "meanings": {
+            "rule": "规则：以后要照着做的规定，包括被人纠正过的。",
+            "skill": "方法：验证过的做法。",
+            "fact": "事实。"
+          },
+          "notes": "在群里说「记住……」没写明类型时，记为 fact；写「记住规则：」「记住方法：」可以指定。"
+        },
+        "proposal_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "superseded",
+            "withdrawn"
+          ],
+          "meanings": {
+            "active": "有效，正在使用。",
+            "superseded": "被纠正后的新版本替代，superseded_by 指向新版本。",
+            "withdrawn": "已撤回，不再使用，没有替代它的新版本。"
+          },
+          "notes": "默认只查得到 active。后两种都不删除，查历史时才出现。"
+        }
+      },
+      "relations": {
+        "about_person": "core:Person",
+        "about_project": "core:Project",
+        "evidenced_by": "core:Evidence",
+        "governed_by": "core:Permission",
+        "superseded_by": "MemoryEntry",
+        "supersedes": "MemoryEntry"
+      },
+      "notes": "AI 同事的团队记忆。标了来源群的，默认只在那个群使用；档案写明互通的群之间也能用，敏感群和外部群除外。没标来源群的，各内部群都能用，外部群不能用。群里说「记住……」提出的和批量导入的，要直属上级批准才写入；管理员用命令行 memory add 录入的直接写入，不用批准。"
+    }
+  },
+  "notes": "Team memory entries (rule/skill/fact) link to core Person/Project by stable ID. Corrections supersede, never delete. Sensitive-group isolation is the data_scope carried by core:Permission. Raw source text stays in about_person_ref/about_project_ref until identity resolution links it; unlinked references are reported with a link-rate denominator, never fabricated."
+}
