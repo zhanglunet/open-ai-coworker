@@ -1954,6 +1954,7 @@ def _making(
 
 def _scheduling(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify, bot_id: Callable[[], str] = str,
+    exempter: Exempter | None = None,
 ) -> Scheduling:
     return Scheduling(
         store.timers, store.coworker, store.drafts, adapter, inbox,
@@ -1961,7 +1962,7 @@ def _scheduling(
         lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
         lambda timer: _deliver(store, adapter, store.approvals.create_timer(
             timer["id"], timer["requester"] or timer["requester_open_id"])),
-        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text), bot_id)
+        lambda open_id, text: notify({"name": open_id, "open_id": open_id}, text), bot_id, exempter=exempter)
 
 
 def _prechecking(store: Store, adapter: FeishuAdapter, notify) -> Prechecking:
@@ -2006,7 +2007,8 @@ def _exempter(store: Store, adapter: FeishuAdapter, notify) -> Exempter:
         return next((c.get("external") for c in adapter.joined_chats() if c.get("chat_id") == group_id), None) is False
 
     return Exempter(
-        store.exemptions, store.coworker, store.todos, store.meetings, store.changes, store.drafts, is_internal,
+        store.exemptions, store.coworker, store.todos, store.meetings, store.changes, store.drafts,
+        store.timers, is_internal,
         lambda text: _alert(store, notify, text), store.exempt_notes.__setitem__,
         store.group_name)
 
@@ -2633,7 +2635,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
     applying = _applying(store, adapter, inbox, notify, lambda: bot_id)
     prechecking = _prechecking(store, adapter, notify)
     making = _making(store, adapter, inbox, notify, lambda: bot_id)
-    scheduling = _scheduling(store, adapter, inbox, notify, lambda: bot_id)
+    scheduling = _scheduling(store, adapter, inbox, notify, lambda: bot_id, exempter)
     mailing = _mailing(store, adapter)
     if args.teach:
         try:
@@ -2998,7 +3000,7 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         print(f"定时任务已启用：到点时把所在群的近期消息发给 {profile.model_host}"
               f"（{profile.model_name}）起草，批准后才发到群里（免审的群除外）")
         if args.auto_draft:
-            print("群成员可以 @ 它设定时消息（敏感群和外部群除外），每条由直属上级批准后才设上")
+            print("群成员可以 @ 它设定时消息（敏感群和外部群除外），每条由直属上级批准后才设上（开了定时消息免审的群，符合条件的直接设上）")
         for task in schedules:
             _print_schedule(task)
             if only and task["group_id"] not in only:

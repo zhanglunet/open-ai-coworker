@@ -1,9 +1,10 @@
 """让群成员在群里设定时消息（见 docs/MODEL-DESIGN.md「在群里设定时消息」）。
 
 模型只把要求整理成什么时候、发什么，返回 JSON；由程序核对时间在原话里说过、还没过去，做成卡片给直属上级
-批准，批准后写进定时任务。只把提出人自己的话和他回复的那条消息给模型，群里别的消息左右不了。
+批准，批准后写进定时任务。开了定时消息免审的群，符合条件的不发卡片，直接设上（见 exemptions）。只把提出人自己的话和他回复的那条消息给模型，群里别的消息左右不了。
 
-内容分两种：能现在写定的写成原文，批准设定就是批准原文，到点照发，不再问；要看到时候群里情况的（如每天汇总
+内容分两种：能现在写定的写成原文，批准设定就是批准原文，到点照发，不再问；免审设上的没有人看过原文，
+到点再按免审核对一次，不符合的送审。要看到时候群里情况的（如每天汇总
 进展）只记要求，到点再起草，每次仍按定时任务的规矩送审或免审。
 """
 from __future__ import annotations
@@ -15,8 +16,10 @@ from typing import Callable
 from .coworker import CoworkerStore
 from .drafting import MAX_QUESTION_CHARS, clip, format_time, one_author_note
 from .drafts import PENDING as DRAFT_PENDING
-from .drafts import PRESET, DraftQueue
+from .drafts import EXEMPT, PRESET, DraftQueue
 from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
+from .exemption_rules import TIMER as EXEMPT_TIMER
+from .exemptions import Exempter
 from .feishu import FeishuAdapter, FeishuError
 from .im import strip_mentions
 from .inbox import Inbox
@@ -103,15 +106,17 @@ def parse_plan(text: str) -> dict:
 
 
 class Scheduling:
-    """deliver(提议) 把审批卡片发给直属上级并返回姓名；notify(open_id, text) 私聊发固定文案。"""
+    """deliver(提议) 把审批卡片发给直属上级并返回姓名；notify(open_id, text) 私聊发固定文案。
+    exempter 给定时，免审的群里符合条件的不送审，直接设上。"""
 
     def __init__(
         self, timers: TimerStore, coworker: CoworkerStore, drafts: DraftQueue, adapter: FeishuAdapter, inbox: Inbox,
         client: Callable[[], ModelClient], usage: Callable[[], UsageLog], deliver: Callable[[dict], str],
         notify: Callable[[str, str], object], bot_id: Callable[[], str] = str,
-        clock: Callable[[], float] = time.time,
+        clock: Callable[[], float] = time.time, exempter: Exempter | None = None,
     ):
         self.timers = timers
+        self._exempter = exempter
         self._coworker = coworker
         self._drafts = drafts
         self._adapter = adapter
@@ -140,6 +145,9 @@ class Scheduling:
         timer = self.timers.find_message(job["message_id"]) or self._draft(job)
         if timer["status"] == PENDING and not delivered(timer["id"]):
             check()
+            if self._exempter is not None and self._exempter.release(EXEMPT_TIMER, timer["id"]).released:
+                self.report_decided(timer["id"], "")
+                return self.timers.get(timer["id"])
             names = self._deliver(timer)
             print(f"[timer] 定时 {timer['number']} [{timer['id']}] 审批卡片已发给 {names}")
             self._notify(timer["requester_open_id"],
@@ -214,11 +222,16 @@ class Scheduling:
 
     def _set_text(self, timer: dict) -> str:
         exempt = EXEMPT_SCHEDULE in self._coworker.load().profile.exemptions.get(timer["group_id"], ())
-        then = ("到点会照批准的原文发到群里" if timer["mode"] == FIXED
+        unseen = timer["decided_by"] == EXEMPT  # 没有人看过，把内容告诉提出人核对
+        then = ("到点会照批准的原文发到群里" if timer["mode"] == FIXED and not unseen
+                else "到点会照原文发到群里，个别不符合免审条件的要先经负责人批准" if timer["mode"] == FIXED
                 else "到点会起草并发到群里，个别不符合免审条件的要先经负责人批准" if exempt
                 else "到点会起草，每次经负责人批准后才发到群里")
-        return (f"{timer_name(timer)}已设好：{describe(timer)}。{then}。"
-                f"不要了，在群里 @我 说「取消定时 {timer['number']}」。")
+        content = ""
+        if unseen:
+            content = ("\n到点会发：" if timer["mode"] == FIXED else "\n起草要求：") + timer["content"] + "\n"
+        return (f"{timer_name(timer)}已设好：{describe(timer)}。{then}。{content}"
+                f"{'不对或' if unseen else ''}不要了，在群里 @我 说「取消定时 {timer['number']}」。")
 
     def expire(self) -> None:
         """只发一次、到点还没获批的，告诉提出人没有发。"""
@@ -287,8 +300,9 @@ class Scheduling:
             return Decision(False, "内容和批准的原文不一致")
         return authorize_draft(onboarding, draft)
 
-    def release(self, draft: dict) -> None:
-        """放行一条固定内容；不能放行时抛 ValueError，这次就不发了。"""
+    def release(self, draft: dict) -> bool:
+        """放行一条固定内容；不能放行时抛 ValueError，这次就不发了。免审设上的原文没有人看过，返回 False，
+        由调用方再按免审核对，不符合的送审。"""
         with self._coworker.locked():
             decision = self.authorize_send(draft)
             if not decision.allowed:
@@ -296,4 +310,7 @@ class Scheduling:
             if draft["status"] != DRAFT_PENDING:
                 raise ValueError("这一条已经处理过")
             task = self._fixed(draft)
+            if task["created_by"] == EXEMPT:
+                return False
             self._drafts.approve_auto(draft["id"], f"approved_by={task['created_by']} schedule={task['id']}", PRESET)
+            return True

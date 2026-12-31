@@ -16,13 +16,15 @@ REMINDER = "reminder"
 MEETING = "meeting"
 WRITE = "write"
 SCHEDULE = "schedule"
+TIMER = "timer"  # 在群里设定时消息。不单独授权，开了定时消息免审的群就能直接设
 
-NAMES = {TODO: "建任务", REMINDER: "任务提醒", MEETING: "约会议", WRITE: "写资料", SCHEDULE: "定时消息"}
-KINDS = tuple(NAMES)
+NAMES = {TODO: "建任务", REMINDER: "任务提醒", MEETING: "约会议", WRITE: "写资料", SCHEDULE: "定时消息",
+         TIMER: "设定时消息"}
+KINDS = (TODO, REMINDER, MEETING, WRITE, SCHEDULE)  # 能在档案里授权的
 
 # 超过的那几条改为逐条审批。审批卡片上写明，所以改大须让各实例重新审批
-GROUP_DAILY = {TODO: 10, REMINDER: 20, MEETING: 5, WRITE: 10, SCHEDULE: 5}
-PERSON_DAILY = {TODO: 3, MEETING: 3, WRITE: 5}
+GROUP_DAILY = {TODO: 10, REMINDER: 20, MEETING: 5, WRITE: 10, SCHEDULE: 5, TIMER: 10}
+PERSON_DAILY = {TODO: 3, MEETING: 3, WRITE: 5, TIMER: 3}
 MAX_ATTENDEES = 10
 
 # 资料中的日期由程序校验过格式，原话里多半是「下周三」这类说法，没法逐字比对
@@ -35,7 +37,7 @@ def parse_kinds(text: str) -> list[str]:
     names = [part.strip() for part in re.split(r"[,，、]", text) if part.strip()]
     if names == ["全部"]:
         return list(KINDS)
-    by_name = {name: kind for kind, name in NAMES.items()}
+    by_name = {NAMES[kind]: kind for kind in KINDS}
     if unknown := [name for name in names if name not in by_name]:
         raise ValueError(f"不能免审：{'、'.join(unknown)}；可以写：{'、'.join(by_name)}，或「全部」")
     return [by_name[name] for name in dict.fromkeys(names)]
@@ -88,6 +90,8 @@ def objection(kind: str, item: dict, meeting: dict | None = None) -> str:
             return "要追加的内容和提出人的原话不同"
         if names := _unsaid(item):
             return f"「{'」「'.join(names)}」填的内容不在提出人的原话里"
+    if kind == TIMER and _LINK.search(item["content"]):
+        return "内容里有链接"
     if kind == SCHEDULE:
         if item.get("about") or item.get("todo") or not item.get("run_id"):
             return "只有定时起草的消息可以免审"

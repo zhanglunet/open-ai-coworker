@@ -115,13 +115,13 @@ def abilities(
     if service is not None:
         add("定时在群里发消息", service.scheduling and authorize_scheduling(onboarding, group_id).allowed,
             "@ 我说「明天早上 9 点提醒大家交周报」「每个工作日 9 点汇总昨天的进展」，或「定时：什么时候，发什么」，"
-            "负责人批准后才设上；说「定时列表」看现在有哪些，说「取消定时 编号」取消。一条可以只发一次、每天或每周几发。", guarded)
+            f"{needs(SCHEDULE, '才设上')}；说「定时列表」看现在有哪些，说「取消定时 编号」取消。一条可以只发一次、每天或每周几发。", guarded)
         tasks = [task for task in service.schedules if task["group_id"] == group_id and task["enabled"]
                  and not task.get("text") and next_time(task, time.time()) is not None
                  and (not task.get("patrol") or group_id in profile.patrol_groups)]
         # 任务名称是内部起的，不告诉外部人员
         listed = "" if external else "现在有：" + "、".join(f"{t['name']}（{describe(t)}）" for t in tasks) + "。"
-        add("按时起草消息", bool(tasks), f"由管理员设定，或在群里提出、负责人批准，{needs(SCHEDULE, '才发到群里')}。{listed}")
+        add("按时起草消息", bool(tasks), f"由管理员设定，或在群里提出，起草好的{needs(SCHEDULE, '才发到群里')}。{listed}")
     return found
 
 

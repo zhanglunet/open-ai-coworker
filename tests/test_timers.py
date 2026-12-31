@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker.approvals import KIND_TIMER  # noqa: E402
 from open_ai_coworker.audit import AuditLog  # noqa: E402
+from open_ai_coworker.cli import _exempter  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_scheduling  # noqa: E402
@@ -299,6 +300,84 @@ class EndToEndTest(test_tasking.EndToEndTest):
             post("", payload={"header": {"event_type": "im.message.recalled_v1", "token": "verify-me"},
                               "event": {"message_id": "om_q", "chat_id": "g1"}})
             self.wait_for(lambda: self.states() == ["rejected"])
+
+    # ---- 开了定时消息免审的群 ----
+
+    def exempt(self, external=False):
+        chats = mock.patch("open_ai_coworker.feishu.FeishuAdapter.joined_chats",
+                           return_value=[{"chat_id": "g1", "external": external}])
+        chats.start()
+        self.addCleanup(chats.stop)
+        self.init(*MODEL, "--exempt", "g1", "定时消息", "--force")
+
+    def test_exempt_group_sets_and_sends_without_asking(self):
+        self.exempt()
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+            self.told("到点会发：新年快乐！")
+            self.assertEqual((self.states(), self.timers()[0]["decided_by"], self.cards()), (["active"], "exempt", []))
+            self.soon()
+            self.wait_for(self.group)
+        self.assertEqual((self.group(), self.cards()), (["新年快乐！"], []))
+        draft, = self.store.drafts.list()
+        self.assertEqual((draft["status"], draft["decided_by"]), ("sent", "exempt"))
+        entries = self.store.exemptions.entries()
+        self.assertEqual([e["kind"] for e in entries], ["timer", "schedule"])
+        exempter = _exempter(self.store, mock.Mock(), None)
+        self.assertRegex(exempter._line(entries[0]), "定时 1「新年祝福」（.*只发一次），到点发「新年快乐！」，.*提出，已设好")
+        self.assertIn("已发出", exempter._line(entries[1]))
+        self.assertNotIn("新年", (self.dir / "audit.jsonl").read_text(encoding="utf-8"))
+
+    def test_exempt_group_still_asks_when_not_qualified(self):
+        self.exempt()
+        for case, why in (("link", "内容里有链接"), ("paused", "免审已暂停"), ("full", "提出人今天免审的设定时消息已满 3 次")):
+            self.store.exemptions.set_paused(["g1"], case == "paused", "王经理")
+            if case == "full":
+                for n in range(3):
+                    self.store.exemptions.take("timer", "g1", "ou_a", f"t{n}")
+            answer = plan(内容="看 https://example.com") if case == "link" else plan()
+            with self.subTest(case), self.model(answer), self.running_server(*self.SERVE) as post:
+                self.ask(post, self.ASK, message_id=f"om_{case}")
+                self.assertIn(why, json.dumps(self.cards()[-1], ensure_ascii=False))
+        self.assertEqual((self.states(), self.store.schedules.list()), (["pending"] * 3, []))
+
+    def test_external_people_in_the_group(self):
+        self.exempt(external=True)
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+        self.assertIn("外部人员", json.dumps(self.cards()[0], ensure_ascii=False))
+        self.assertEqual(self.states(), ["pending"])
+
+    def test_text_nobody_saw_is_asked_after_exemption_is_paused(self):
+        """免审设上的，关闭免审后到点先送审；人批准过原文的不受影响。"""
+        self.exempt()
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+            self.told("已设好")
+            self.store.exemptions.set_paused(["g1"], True, "王经理")
+            self.soon()
+            self.wait_for(self.cards)
+            card = json.dumps(self.cards()[0], ensure_ascii=False)
+            self.assertIn("免审已暂停", card)
+            self.assertIn("新年快乐！", card)
+        self.assertEqual(self.group(), [])
+
+    def test_approved_text_is_sent_even_if_exemption_is_paused(self):
+        self.exempt()
+        self.store.exemptions.set_paused(["g1"], True, "王经理")
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+            post("", payload=self.click(self.buttons(self.cards()[0])[0]))
+            self.told("已设好")
+            self.soon()
+            self.wait_for(self.group)
+        self.assertEqual((self.group(), len(self.cards())), (["新年快乐！"], 1))
+
+    def test_other_exemptions_do_not_cover_timers(self):
+        self.init(*MODEL, "--task-groups", "g1", "--exempt", "g1", "建任务", "--force")
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+        self.assertEqual((self.states(), len(self.cards())), (["pending"], 1))
 
     def test_resend_card_and_cli_list(self):
         with self.model(plan()), self.running_server(*self.SERVE) as post:

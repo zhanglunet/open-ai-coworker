@@ -21,6 +21,7 @@ from .abilities import Service, abilities, render, sources as reference_sources
 from .approval_types import types_for
 from .document_reader import DocumentReader, Reading, summarize
 from .documents import choose, for_group, writable
+from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
 from .exemption_rules import kinds_text
 from .file_reader import FileReader, FileReading, summarize_files
 from .im import readable_mentions, remove_mention
@@ -201,7 +202,7 @@ _MAKING_RULE = """
 
 _SCHEDULING_RULE = """
 - 你在这里只回答问题，不能设、改或取消定时消息。有人想让你到某个时间在群里说什么、提醒什么时，请他重新 @ 你，\
-按「定时：什么时候，发什么」的格式发，由直属上级批准后设上；想看或取消，请他 @ 你说「定时列表」「取消定时 编号」。\
+按「定时：什么时候，发什么」的格式发，{how}；想看或取消，请他 @ 你说「定时列表」「取消定时 编号」。\
 不要说自己没有定时功能，也不要说已经设好。"""
 
 _EXEMPT_RULE = """
@@ -590,7 +591,9 @@ def generate_reply(
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
             + (_MAKING_RULE if not scheduled and group_id in profile.make_groups else "")
-            + (_SCHEDULING_RULE if can_schedule else "")
+            + (_SCHEDULING_RULE.format(
+                how="符合免审条件的直接设上，其余由直属上级批准后设上" if EXEMPT_SCHEDULE in profile.exemptions.get(group_id, ())
+                else "由直属上级批准后设上") if can_schedule else "")
             + (_EXEMPT_RULE.format(kinds=kinds_text(profile.exemptions[group_id]))
                if not scheduled and group_id in profile.exemptions else "")
             + (_FILING_RULE.format(names="、".join(f"「{t.name}」" for t in filing_types)) if filing_types else ""),

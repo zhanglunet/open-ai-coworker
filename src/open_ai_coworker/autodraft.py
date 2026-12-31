@@ -808,11 +808,12 @@ class AutoDrafter:
                 if time.time() - datetime.fromisoformat(draft["decided_at"]).timestamp() > RESEND_SECONDS:
                     raise ValueError("上次中断时可能已经发出，请先到群里看一下")
                 return True
-            if job.get("fixed"):  # 批准的就是这段原文；不能照发时这次作罢，不改成送审
+            # 批准的就是这段原文；取消了、内容变了的这次作罢，不改成送审
+            if job.get("fixed") and draft["status"] == PENDING:
                 if self._scheduling is None:
                     raise ValueError("服务没有启用在群里设定时消息")
-                self._scheduling.release(draft)
-                return True
+                if self._scheduling.release(draft):
+                    return True
             return (draft["status"] == PENDING and self._exempter is not None and not job.get("patrol")
                     and self._exempter.release(EXEMPT_SCHEDULE, draft["id"]).released)
         if self._is_released(draft):
