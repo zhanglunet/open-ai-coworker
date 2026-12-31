@@ -115,7 +115,7 @@
 - `src/open_ai_coworker/screening.py` — 发出前判断一条回答是否涉及要先确认的话题（见 topics 和 docs/MODEL-DESIGN.md）。
   - `judge(topics, question, answer, references, complete)`, `find_hits(topics, question, answer, references, complete)`, `screen(load_onboarding, group_id, question, answer, references, connect, usage, message_id, asker, private)`
 - `src/open_ai_coworker/search_answer.py` — 根据搜索结果回答「上网查：……」（方案见 docs/MODEL-DESIGN.md）。
-  - `SearchReply`, `compose(text, query, pages)`, `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
+  - `SearchReply`, `compose(text, query, pages, today)`, `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
 - `src/open_ai_coworker/search_service.py` — 上网搜索：认出「上网查：……」、检查搜索词能不能发出去、调用博查搜索（方案见 docs/MODEL-DESIGN.md）。
   - `SearchError`, `QueryRefused`, `_Busy`, `Page`, `SearchClient`, `parse_request(text)`, `blocked_words(env)`, `check_query(query, private)`, `safe_url(value)`
 - `src/open_ai_coworker/slides.py` — 把核对过的内容排成 .pptx（见 work_content、making）。只用标准库，按 OOXML 直接写文件。

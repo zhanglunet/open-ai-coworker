@@ -148,7 +148,7 @@
   - 函数 `safe_url(value)`
 - `src/open_ai_coworker/search_answer.py` — 根据搜索结果回答「上网查：……」（方案见 docs/MODEL-DESIGN.md）。
   - 类 `SearchReply`
-  - 函数 `compose(text, query, pages)`
+  - 函数 `compose(text, query, pages, today)`
   - 函数 `answer(load_onboarding, group_id, question, client, connect, usage, audit, private, message_id, asked_at)`
 - `src/open_ai_coworker/minutes.py` — 会后读飞书妙记的文字记录，整理结论和待办，或回答提问（方案见 docs/MODEL-DESIGN.md）。
   - 类 `MinutesError`

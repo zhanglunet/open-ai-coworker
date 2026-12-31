@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -19,7 +19,9 @@ from open_ai_coworker.model import ModelClient  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, SUSPENDED, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_draft, authorize_search  # noqa: E402
 from open_ai_coworker.profile import CoworkerProfile  # noqa: E402
-from open_ai_coworker.search_answer import NOT_FOUND, REMOVED_URL, answer, compose  # noqa: E402
+from open_ai_coworker.search_answer import (  # noqa: E402
+    NO_ANSWER, NO_ANSWER_NOTE, NOT_FOUND, REMOVED_URL, answer, compose,
+)
 from open_ai_coworker.search_service import (  # noqa: E402
     BLOCKED_NOTICE, FAILED_NOTICE, MAX_QUERY_CHARS, Page, QueryRefused, SearchClient, SearchError,
     blocked_words, check_query, parse_request, safe_url,
@@ -203,8 +205,10 @@ class UsageTest(TempDirCase):
 class ComposeTest(unittest.TestCase):
     PAGES = [Page("甲", "https://a.example.com/", "x", "示例网", "2026-12-01"), Page("乙 www.evil.com", "https://b.example.com/", "y")]
 
+    TODAY = date(2026, 12, 31)
+
     def test_urls_and_citations(self):
-        text = compose("答案[1]【9】，见 https://evil.example/x 或 evil.top/a。[1, 7]", "词", self.PAGES)
+        text = compose("答案[1]【9】，见 https://evil.example/x 或 evil.top/a。[1, 7]", "词", self.PAGES, self.TODAY)
         self.assertNotIn("evil", text)
         self.assertIn(f"答案[1]，见 {REMOVED_URL} 或 {REMOVED_URL}。[1]", text)
         self.assertIn("搜索词：词", text)
@@ -212,10 +216,33 @@ class ComposeTest(unittest.TestCase):
         self.assertNotIn("b.example.com", text)  # 没引用的不列
 
     def test_uncited_answer_says_so(self):
-        text = compose("答案", "词", self.PAGES)
+        text = compose("答案", "词", self.PAGES, self.TODAY)
         self.assertIn("没有标明出处", text)
         self.assertIn("https://b.example.com/", text)
         self.assertNotIn("evil", text)
+
+    def test_no_answer_lists_only_cited_pages(self):
+        text = compose(f"{NO_ANSWER}\n没有写票价。", "词", self.PAGES, self.TODAY)
+        self.assertEqual(text, f"没有写票价。\n{NO_ANSWER_NOTE}\n\n搜索词：词")
+        self.assertEqual(compose(NO_ANSWER, "词", self.PAGES, self.TODAY), f"{NO_ANSWER_NOTE}\n\n搜索词：词")
+        text = compose(f"{NO_ANSWER}没有票价，只有时间[1]", "词", self.PAGES, self.TODAY)
+        self.assertNotIn(NO_ANSWER, text)
+        self.assertIn("https://a.example.com/", text)
+        self.assertNotIn("b.example.com", text)
+
+    def test_old_pages_are_flagged(self):
+        def pages(*dates):
+            return [Page("甲", f"https://a.example.com/{n}", "x", "", day) for n, day in enumerate(dates)]
+
+        def flagged(text, *dates):
+            return "可能已经变了" in compose(text, "词", pages(*dates), self.TODAY)
+
+        self.assertIn("2025-10-07", compose("答案[1][2]", "词", pages("2025-05-01", "2025-10-07"), self.TODAY))
+        self.assertTrue(flagged("答案[1][2]", "2025-05-01", ""))
+        self.assertTrue(flagged("答案[1]", "2025-05-01", "2026-12-01"))  # 只看引用了的
+        self.assertFalse(flagged("答案[1][2]", "2025-05-01", "2026-12-01"))
+        for unknown in ("", "2026-99-99", "2027-05-01"):  # 没日期、日期不对、在未来
+            self.assertFalse(flagged("答案[1]", unknown))
 
 
 class AnswerTest(TempDirCase, FakeServerCase):
@@ -242,6 +269,8 @@ class AnswerTest(TempDirCase, FakeServerCase):
         self.assertEqual(set(material), {"搜索结果", "要回复的问题"})
         self.assertEqual(material["要回复的问题"], "公开假期安排")
         self.assertEqual(material["搜索结果"][0]["内容"], "长摘要1")
+        self.assertTrue(material["搜索结果"][0]["日期"].startswith("2026-12-01"))
+        self.assertIn(NO_ANSWER, system["content"])
         self.assertNotIn("长摘要1", system["content"])
         self.assertIn("公开假期安排", self.log())
         self.assertIn("https://news.example.com/1", self.log())
