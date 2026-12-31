@@ -32,7 +32,7 @@ from .approvals import (
 )
 from .approvals import PENDING as REQUEST_PENDING
 from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, JobQueue
-from .drafts import AUTO_REPLY, EXEMPT, PENDING, PRESET, RECALLED, REJECTED, SENDABLE, SENT
+from .drafts import AUTO_REPLY, CANCELLED, EXEMPT, PENDING, PRESET, RECALLED, REJECTED, SENDABLE, SENT
 from .im import readable_mentions
 from .timings import duration
 from .topics import is_flagged
@@ -415,6 +415,7 @@ class View:
                 "按档案授权直接回复，没有人逐条看过" if by == AUTO_REPLY
                 else "免审，由程序放行，没有人逐条看过" if by == EXEMPT
                 else "设定时已批准过原文，到点照发" if by == PRESET else RECALLED_REASON if by == RECALLED
+                else "定时消息已取消" if by == CANCELLED
                 else f"{scrub(by)} {'拒绝' if status == REJECTED else '批准'}")))
         if draft["sent_at"]:
             to = "私聊发给提问人" if draft.get("private_to") or draft.get("answer_to") else "发到群里"
@@ -422,7 +423,8 @@ class View:
         activity.result, activity.status = {
             PENDING: (R_WAITING, "等批准"), SENDABLE: (R_WAITING, "已批准，但没有发出"),
             SENT: (R_SENT, "已发出"),
-        }.get(status, (R_OTHER, RECALLED_REASON) if by == RECALLED else (R_REFUSED, "没有获批"))
+        }.get(status, (R_OTHER, RECALLED_REASON) if by == RECALLED
+           else (R_OTHER, "定时消息已取消") if by == CANCELLED else (R_REFUSED, "没有获批"))
 
     def _from_object(self, kind: str, item: dict) -> Activity:
         at = timestamp(item["created_at"])

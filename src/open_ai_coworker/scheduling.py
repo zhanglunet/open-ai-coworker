@@ -16,7 +16,7 @@ from typing import Callable
 from .coworker import CoworkerStore
 from .drafting import MAX_QUESTION_CHARS, clip, format_time, one_author_note
 from .drafts import PENDING as DRAFT_PENDING
-from .drafts import EXEMPT, PRESET, DraftQueue
+from .drafts import EXEMPT, PRESET, SENDABLE, SENT, DraftQueue
 from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
 from .exemption_rules import TIMER as EXEMPT_TIMER
 from .exemptions import Exempter
@@ -257,13 +257,20 @@ class Scheduling:
         name = timer_name(timer)
         if open_id != timer["requester_open_id"] and not is_supervisor:
             return f"{name}要由提出人或直属上级取消。"
-        if timer["status"] == ACTIVE and (
-                (task := self.timers.schedule(timer)) is None or next_time(task, self._clock()) is None):
-            return f"{name}已经不会再发了，不用取消。"
+        schedule_id, over = timer.get("schedule_id", ""), False
+        if timer["status"] == ACTIVE:
+            task, runs = self.timers.schedule(timer), self._drafts.of_schedule(schedule_id)
+            over = task is None or next_time(task, self._clock()) is None
+            # 到点了不等于发完了：可能还在排队，或者草稿还在等批准，这时仍能取消
+            if over and (runs or task is None) and not any(d["status"] in (DRAFT_PENDING, SENDABLE) for d in runs):
+                return f"{name}已经不会再发了，不用取消。"
         try:
             self.timers.cancel(timer["id"], open_id, **identity)
         except ValueError as exc:
             return f"{exc}，没有改动。"
+        # 先删定时任务再作废草稿：正在起草的，存下草稿后会再查一次任务还在不在（见 autodraft）
+        if any(d["status"] == SENT for d in self._drafts.cancel_schedule(schedule_id)) and over:
+            return f"{name}刚刚已经发出，来不及取消。"
         return f"{name}已取消，不会再发。"
 
     def _list_text(self, group_id: str) -> str:

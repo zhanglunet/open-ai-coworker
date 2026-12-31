@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker.approvals import KIND_TIMER  # noqa: E402
 from open_ai_coworker.audit import AuditLog  # noqa: E402
-from open_ai_coworker.cli import _exempter  # noqa: E402
+from open_ai_coworker.cli import _exempter, _scheduling  # noqa: E402
+from open_ai_coworker.drafts import DraftQueue  # noqa: E402
 from open_ai_coworker.model import ModelError  # noqa: E402
 from open_ai_coworker.onboarding import ACTIVE, Onboarding  # noqa: E402
 from open_ai_coworker.permissions import authorize_scheduling  # noqa: E402
@@ -249,6 +250,63 @@ class EndToEndTest(test_tasking.EndToEndTest):
             self.told("已取消，不会再发")
         self.assertEqual((self.states(), [t["name"] for t in self.store.schedules.list()]),
                          (["cancelled"], ["晨报", "别的群的"]))
+
+    def test_cancel_voids_draft_waiting_for_approval(self):
+        with self.model(plan(方式="起草", 内容="汇总昨天的进展"), "昨天没有新进展"), \
+                contextlib.redirect_stderr(io.StringIO()), self.running_server(*self.SERVE) as post:
+            self.ask(post, "@_user_1 零点汇总昨天的进展")
+            post("", payload=self.click(self.buttons(self.cards()[0])[0]))
+            self.told("已设好")
+            self.soon()  # 只发一次的，到点后草稿在等批准，仍能取消
+            self.wait_for(lambda: len(self.cards()) == 2)
+            self.say(post, "@_user_1 取消定时 1", message_id="om_c")
+            self.told("已取消，不会再发")
+            post("", payload=self.click(self.buttons(self.cards()[1])[0]))
+            self.say(post, "@_user_1 取消定时 1", message_id="om_c2")
+            self.told("现在的状态是「已取消」")
+        draft, = self.store.drafts.list()
+        self.assertEqual((draft["status"], draft["decided_by"], self.group()), ("rejected", "cancelled", []))
+
+    def cancel(self):
+        scheduling = _scheduling(self.store, None, None, None)
+        return scheduling.command("cancel", 1, "g1", "ou_a", False)
+
+    def due(self):
+        """一条已设好、到点、还没有起草的一次性消息。"""
+        with self.model(plan()), self.running_server(*self.SERVE) as post:
+            self.ask(post, self.ASK)
+            post("", payload=self.click(self.buttons(self.cards()[0])[0]))
+            self.told("已设好")
+        self.soon(60)
+        return self.store.schedules.list()[0]
+
+    def test_cancel_while_the_run_is_still_queued(self):
+        self.due()
+        self.assertIn("已取消，不会再发", self.cancel())
+        self.assertEqual((self.store.schedules.list(), self.states()), ([], ["cancelled"]))
+
+    def test_cancel_after_it_was_sent(self):
+        task = self.due()
+        draft = self.store.drafts.add("新年快乐！", "g1", "小同", run_id=f"schedule-{task['id']}-2027-01-01", schedule="祝福")
+        self.store.drafts.approve(draft["id"], "王经理")
+        self.store.drafts.mark_sent(draft["id"], "王经理")
+        self.assertIn("不用取消", self.cancel())
+        self.assertEqual(self.states(), ["active"])
+
+    def test_cancelled_while_drafting(self):
+        """起草期间取消的，写好的草稿作废，不发卡片也不发到群里。"""
+        self.due()
+        add = DraftQueue.add
+
+        def cancel_then_add(queue, *args, **kwargs):
+            self.assertIn("已取消", self.cancel())
+            return add(queue, *args, **kwargs)
+
+        with self.model(), mock.patch.object(DraftQueue, "add", cancel_then_add), \
+                contextlib.redirect_stderr(io.StringIO()), self.running_server(*self.SERVE):
+            self.wait_for(lambda: any("没有完成" in text for text in self.private("ou_wang")))
+        draft, = self.store.drafts.list()
+        self.assertEqual((draft["decided_by"], len(self.cards()), self.group()), ("cancelled", 1, []))
 
     def test_supervisor_cancels_pending(self):
         with self.model(plan()), self.running_server(*self.SERVE) as post:

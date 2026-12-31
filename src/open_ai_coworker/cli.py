@@ -60,7 +60,7 @@ from .documents import Document, for_group, grant_write, restrict, writable
 from .drafting import format_time, generate_reply
 from .drafts import PENDING as DRAFT_PENDING
 from .drafts import SENT as DRAFT_SENT
-from .drafts import AUTO_REPLY, EXEMPT, PRESET, RECALLED, DraftQueue, send_draft
+from .drafts import AUTO_REPLY, CANCELLED, EXEMPT, PRESET, RECALLED, DraftQueue, send_draft
 from .feishu import (
     FeishuAdapter,
     FeishuConfigError,
@@ -863,13 +863,14 @@ def cmd_memory(store: Store, args: argparse.Namespace) -> int:
 def _draft_counts(drafts: list[dict], unit: str) -> str:
     """按结果计数。直接回复的没有人逐条看过，不能算进批准。"""
     counts = Counter(
-        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, EXEMPT, PRESET, RECALLED) else d["status"] for d in drafts)
+        d["decided_by"] if d.get("decided_by") in (AUTO_REPLY, EXEMPT, PRESET, RECALLED, CANCELLED) else d["status"] for d in drafts)
     return (f"{len(drafts)} {unit}批准 {counts['sendable'] + counts['sent']}、"
             f"拒绝 {counts['rejected']}、待审批 {counts['pending']}"
             + (f"、直接回复 {counts[AUTO_REPLY]}" if counts[AUTO_REPLY] else "")
             + (f"、免审发出 {counts[EXEMPT]}" if counts[EXEMPT] else "")
             + (f"、定时照发 {counts[PRESET]}" if counts[PRESET] else "")
-            + (f"、提问撤回 {counts[RECALLED]}" if counts[RECALLED] else ""))
+            + (f"、提问撤回 {counts[RECALLED]}" if counts[RECALLED] else "")
+            + (f"、定时取消 {counts[CANCELLED]}" if counts[CANCELLED] else ""))
 
 
 def _practice_usage(store: Store, item: dict) -> str:

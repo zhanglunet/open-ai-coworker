@@ -778,11 +778,18 @@ class AutoDrafter:
                 source = {"run_id": job["message_id"], "schedule": self._run_name(job)}
             else:
                 source = {"reply_to": job["message_id"]}
-            return self.drafts.add(
+            draft = self.drafts.add(
                 content, job["group_id"], onboarding.profile.name,
                 question=job["question"], external=external, about=about,
                 **practice, **source,
             )
+        if is_scheduled(job):
+            try:
+                self._check(job)  # 起草期间可能被取消
+            except ValueError:
+                self.drafts.cancel_schedule(job["schedule_id"])
+                raise
+        return draft
 
     def _would_send(self, job: dict, practice: dict) -> bool:
         """这条回答是不是本来会不经人看就发出。逐条送审的不用判断话题。"""

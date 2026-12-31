@@ -196,10 +196,10 @@ class TimerStore:
                 if self.is_past(timer):
                     raise ValueError(f"原定的时间（{describe(timer)}）已经过了，请提出人重新提")
                 fixed = timer["mode"] == FIXED
-                self.schedules.add(
+                timer["schedule_id"] = self.schedules.add(
                     timer["name"], timer["group_id"], timer["time"], ",".join(map(str, timer["days"])),
                     "" if fixed else timer["content"], actor, key=self._key(timer),
-                    text=timer["content"] if fixed else "", on=timer["date"], number=timer["number"], **identity)
+                    text=timer["content"] if fixed else "", on=timer["date"], number=timer["number"], **identity)["id"]
             else:
                 self._unschedule(timer, actor)
             timer.update(status=ACTIVE if approved else REJECTED, decided_by=actor, decided_at=utc_now_iso())
