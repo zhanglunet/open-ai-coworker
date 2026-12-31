@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from open_ai_coworker import CoworkerProfile, MemoryStore, PermissionPolicy, entry_urn  # noqa: E402
 from open_ai_coworker.cli import Store, build_parser  # noqa: E402
-from open_ai_coworker.memory import AliasResolver  # noqa: E402
+from open_ai_coworker.memory import KINDS, AliasResolver  # noqa: E402
 
 PERSON = "urn:onto:core:Person:example-001"
 PROJECT = "urn:onto:core:Project:example-001"
@@ -146,6 +146,11 @@ class OntologyMemoryTest(unittest.TestCase):
             {e["status"] for e in self.store.list(include_superseded=True)},
             set(model["entities"]["MemoryEntry"]["attributes"]["status"]["enum"]),
         )
+        # 每个取值都要写明意思，智能体查定义时不用猜
+        for name in ("kind", "status"):
+            attribute = declared["attributes"][name]
+            self.assertEqual(set(attribute["meanings"]), set(attribute["enum"]))
+        self.assertEqual(set(declared["attributes"]["kind"]["enum"]), set(KINDS))
 
     def test_correct_inherits_or_relinks(self):
         old = self.store.add("rule", "周报周五交", source="s", about_person=PERSON)
