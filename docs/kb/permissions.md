@@ -25,6 +25,7 @@
   - 函数 `authorize_write(onboarding, group_id, url)`
   - 函数 `authorize_todo(onboarding, group_id)`
   - 函数 `authorize_meeting(onboarding, group_id)`
+  - 函数 `authorize_scheduling(onboarding, group_id)`
   - 函数 `authorize_making(onboarding, group_id)`
   - 函数 `authorize_search(onboarding, group_id, host)`
   - 函数 `authorize_minutes(onboarding, group_id)`

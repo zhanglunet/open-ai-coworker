@@ -6,6 +6,7 @@ permissions，与真正执行时是同一套判断。只写本群的情况，不
 """
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 
 from .approval_types import types_for
@@ -15,9 +16,9 @@ from .file_text import pdf_available
 from .infographic import image_available
 from .onboarding import Onboarding
 from .permissions import (
-    authorize_filing, authorize_learning, authorize_making, authorize_meeting, authorize_minutes, authorize_search, authorize_todo, authorize_write,
+    authorize_filing, authorize_learning, authorize_making, authorize_meeting, authorize_minutes, authorize_scheduling, authorize_search, authorize_todo, authorize_write,
 )
-from .schedules import describe
+from .schedules import describe, next_time
 
 ON, OFF, NEVER = "能用", "还没开通", "不能开通"
 
@@ -35,10 +36,12 @@ MAKING = "做 PPT 和信息图"
 
 @dataclass(frozen=True)
 class Service:
-    """服务的启动选项里，档案上看不出来的部分。schedules 是会按时运行的定时任务。"""
+    """服务的启动选项里，档案上看不出来的部分。schedules 是会按时运行的定时任务；
+    scheduling 是能不能在群里设定时消息。"""
 
     teach: bool = False
     schedules: list[dict] = field(default_factory=list)
+    scheduling: bool = False
 
 
 @dataclass(frozen=True)
@@ -110,11 +113,15 @@ def abilities(
         "@ 我说「我的审批」查进度，说「提交审批「审批名称」：要填的内容」代拟，申请人本人确认后才提交。"
         f"能提的审批有：{_names(types_for(profile.approval_types, group_id))}。", guarded)
     if service is not None:
+        add("定时在群里发消息", service.scheduling and authorize_scheduling(onboarding, group_id).allowed,
+            "@ 我说「明天早上 9 点提醒大家交周报」「每个工作日 9 点汇总昨天的进展」，或「定时：什么时候，发什么」，"
+            f"{needs(SCHEDULE, '才设上')}；说「定时列表」看现在有哪些，说「取消定时 编号」取消。一条可以只发一次、每天或每周几发。", guarded)
         tasks = [task for task in service.schedules if task["group_id"] == group_id and task["enabled"]
+                 and not task.get("text") and next_time(task, time.time()) is not None
                  and (not task.get("patrol") or group_id in profile.patrol_groups)]
         # 任务名称是内部起的，不告诉外部人员
         listed = "" if external else "现在有：" + "、".join(f"{t['name']}（{describe(t)}）" for t in tasks) + "。"
-        add("按时起草消息", bool(tasks), f"由管理员设定，{needs(SCHEDULE, '才发到群里')}。{listed}")
+        add("按时起草消息", bool(tasks), f"由管理员设定，或在群里提出，起草好的{needs(SCHEDULE, '才发到群里')}。{listed}")
     return found
 
 

@@ -21,6 +21,7 @@ from .abilities import Service, abilities, render, sources as reference_sources
 from .approval_types import types_for
 from .document_reader import DocumentReader, Reading, summarize
 from .documents import choose, for_group, writable
+from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
 from .exemption_rules import kinds_text
 from .file_reader import FileReader, FileReading, summarize_files
 from .im import readable_mentions, remove_mention
@@ -28,7 +29,7 @@ from .inbox import Inbox
 from .memory import MemoryStore
 from .model import Completion, ModelClient, ModelError
 from .onboarding import Onboarding
-from .permissions import PermissionPolicy, authorize_learning, authorize_model_use, may_ask
+from .permissions import PermissionPolicy, authorize_learning, authorize_model_use, authorize_scheduling, may_ask
 from .practices import PracticeStore
 from .profile import CoworkerProfile
 from .progress import KEY as PROGRESS
@@ -150,7 +151,7 @@ _TOPIC_RULE = """
 
 # 结果只私聊告诉提出人，群消息里看不到，模型会把提了的当成办好的
 _PROGRESS_RULE = """
-- 群消息里请你写资料、建任务、约会议的，只说明有人提了。办到哪一步由程序写在那条消息的「办理情况」里，\
+- 群消息里请你写资料、建任务、约会议、定时发消息的，只说明有人提了。办到哪一步由程序写在那条消息的「办理情况」里，\
 比群消息、团队情况里的说法都准：没有办成的，不要说成已经发生的进展，要提到时说「已提出，还没生效」；\
 已经办成的，不要再说成待确认或没做完。"""
 
@@ -198,6 +199,11 @@ _MEETING_RULE = """
 _MAKING_RULE = """
 - 你在这里只回答问题，不能做 PPT 和图片。有人想要时，请他重新 @ 你，按「做 PPT：主题和要点」或「做信息图：主题和要点」的格式发，\
 由直属上级看过批准后才会发到群里；想改已经做好的，请他把要改的地方写清楚，按同样的格式重新提。"""
+
+_SCHEDULING_RULE = """
+- 你在这里只回答问题，不能设、改或取消定时消息。有人想让你到某个时间在群里说什么、提醒什么时，请他重新 @ 你，\
+按「定时：什么时候，发什么」的格式发，{how}；想看或取消，请他 @ 你说「定时列表」「取消定时 编号」。\
+不要说自己没有定时功能，也不要说已经设好。"""
 
 _EXEMPT_RULE = """
 - 这个群的{kinds}开了免审：符合条件的由程序核对后直接办，不用等人批准；不符合条件或当天次数满了的，仍要直属上级批准。\
@@ -567,6 +573,8 @@ def generate_reply(
     if images := [r.image for r in file_readings if r.image]:
         content = [{"type": "text", "text": content},
                    *({"type": "image_url", "image_url": {"url": image}} for image in images)]
+    can_schedule = (not scheduled and service is not None and service.scheduling
+                    and authorize_scheduling(onboarding, group_id).allowed)
     ability_list = "" if scheduled else render(
         abilities(onboarding, group_id, client.host, client.model, client.images, service),
         reference_sources(onboarding, group_id, client.host, client.model))
@@ -583,6 +591,9 @@ def generate_reply(
             + (_TODO_RULE if not scheduled and group_id in profile.task_groups else "")
             + (_MEETING_RULE if not scheduled and group_id in profile.meeting_groups else "")
             + (_MAKING_RULE if not scheduled and group_id in profile.make_groups else "")
+            + (_SCHEDULING_RULE.format(
+                how="符合免审条件的直接设上，其余由直属上级批准后设上" if EXEMPT_SCHEDULE in profile.exemptions.get(group_id, ())
+                else "由直属上级批准后设上") if can_schedule else "")
             + (_EXEMPT_RULE.format(kinds=kinds_text(profile.exemptions[group_id]))
                if not scheduled and group_id in profile.exemptions else "")
             + (_FILING_RULE.format(names="、".join(f"「{t.name}」" for t in filing_types)) if filing_types else ""),

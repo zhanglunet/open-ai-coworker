@@ -6,7 +6,7 @@
 每次放行都记审计，decided_by 记为 EXEMPT 而不是某个人；每天汇总给直属上级一次。直属上级私聊一句话就能暂停，
 立即生效；恢复也只能由他来，且不会超出入职审批批准过的范围。
 
-加锁顺序：coworker → exemptions，coworker → todos、meetings、changes 或 drafts。
+加锁顺序：coworker → exemptions，coworker → todos、meetings、changes、timers 或 drafts。
 """
 from __future__ import annotations
 
@@ -19,25 +19,29 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from . import changes, meetings, todos
+from . import changes, meetings, timers, todos
 from .audit import AuditLog
 from .changes import ChangeStore
 from .coworker import CoworkerStore
 from .drafts import EXEMPT, PENDING, SENT, DraftQueue
 from .exemption_rules import (
-    GROUP_DAILY, KINDS, MEETING, NAMES, PERSON_DAILY, REMINDER, SCHEDULE, TODO, WRITE, kinds_text, objection,
+    GROUP_DAILY, KINDS, MEETING, NAMES, PERSON_DAILY, REMINDER, SCHEDULE, TIMER, TODO, WRITE, kinds_text,
+    objection,
 )
 from .feishu import FeishuError
 from .meetings import MeetingStore
 from .permissions import Decision, authorize_draft, authorize_exemption
 from .profile import CoworkerProfile
+from .schedules import describe
 from .storage import file_lock, write_json
+from .timers import TimerStore, timer_name
 from .todos import TodoStore
 
 KEEP_SECONDS = 31 * 86400
 REPORT_HOUR = 18
 REPORT_RETRY_SECONDS = 10 * 60
 MAX_LISTED = 30
+MAX_CONTENT_CHARS = 80
 
 SHOW, PAUSE, RESUME = "show", "pause", "resume"
 _COMMANDS = tuple((action, re.compile(pattern + r"\s*(?P<number>[0-9]{1,3})?\s*[。.!！]?")) for action, pattern in (
@@ -133,13 +137,14 @@ class Exempter:
 
     def __init__(
         self, store: ExemptionStore, coworker: CoworkerStore, todos: TodoStore, meetings: MeetingStore,
-        changes: ChangeStore, drafts: DraftQueue, is_internal: Callable[[str], bool],
+        changes: ChangeStore, drafts: DraftQueue, timers: TimerStore, is_internal: Callable[[str], bool],
         alert: Callable[[str], object], note: Callable[[str, str], None] = lambda target, reason: None,
         group_name: Callable[[str], str] = str, clock: Callable[[], float] = time.time,
     ):
         self.store = store
         self._coworker = coworker
-        self._items = {TODO: todos, MEETING: meetings, WRITE: changes, REMINDER: drafts, SCHEDULE: drafts}
+        self._items = {TODO: todos, MEETING: meetings, WRITE: changes, REMINDER: drafts, SCHEDULE: drafts,
+                       TIMER: timers}
         self._is_internal = is_internal
         self._note = note
         self.alert = alert
@@ -230,6 +235,12 @@ class Exempter:
         elif kind == WRITE:
             what = f"「{item['document']}」" + ("新增一行" if item["action"] == changes.ADD_RECORD else "末尾追加")
             state = {changes.DONE: "已写入", changes.UNKNOWN: "不知道写没写成"}.get(item["status"], "没有写入")
+        elif kind == TIMER:
+            content = " ".join(item["content"].split())
+            content = content[:MAX_CONTENT_CHARS] + ("……" if len(content) > MAX_CONTENT_CHARS else "")
+            what = (f"{timer_name(item)}（{describe(item)}），到点"
+                    + (f"发「{content}」" if item["mode"] == timers.FIXED else f"按「{content}」起草"))
+            state = timers.STATUS_NAMES[item["status"]]
         else:
             what = item["todo"]["note"] if kind == REMINDER else item["schedule"]
             state = "已发出" if item["status"] == SENT else "没有发出"
@@ -251,6 +262,7 @@ class Exempter:
         if not entries:
             return
         text = "\n".join([f"免审汇总：有 {len(entries)} 件没有逐条问你，已经直接办了。", *self._listing(entries),
+                          *(["不要的定时消息，在群里 @我 说「取消定时 编号」。"] if any(e["kind"] == TIMER for e in entries) else []),
                           "要关掉，私聊我说「关闭免审」，立即生效；说「免审」看现在开了哪些。"])
         if self.alert(text):
             self.store.reported(at)
@@ -296,6 +308,8 @@ def exemption_lines(profile: CoworkerProfile) -> list[str]:
     if not profile.exemptions:
         return []
     used = [kind for kind in KINDS if any(kind in kinds for kinds in profile.exemptions.values())]
+    if SCHEDULE in used:
+        used.append(TIMER)
     limits = "；".join(f"{NAMES[k]} {GROUP_DAILY[k]} 次" + (f"（每人 {PERSON_DAILY[k]} 次）" if k in PERSON_DAILY else "")
                       for k in used)
     explain = {
@@ -304,6 +318,8 @@ def exemption_lines(profile: CoworkerProfile) -> list[str]:
         MEETING: "约会议：同上，且参会人都有空、不超过 10 人；改期和取消只限约会的人自己提",
         WRITE: "写资料：只限在登记的可写资料里新增一行、在文末追加，且照提出人的原话写；改已有内容仍要批准",
         SCHEDULE: "定时消息：由 AI 按固定要求起草，直接发到群里，发出前没有人看过；含链接的仍要批准",
+        TIMER: "设定时消息：群成员说一句就设上，可以每天或每周重复，设之前没有人看过；含链接的仍要批准。"
+               "提出人或直属上级能取消；关闭免审后，到点先问直属上级",
     }
     return [
         "注意：下面这些群里写明的操作不再逐条问直属上级，由程序核对后直接办，任何群成员都可以提出。敏感群和有外部人员的群不能开：",

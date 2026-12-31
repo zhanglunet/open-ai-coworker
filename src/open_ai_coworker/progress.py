@@ -1,4 +1,4 @@
-"""群里向它提过的写资料、建任务、约会议的要求，办到哪一步了。
+"""群里向它提过的写资料、建任务、约会议、设定时消息的要求，办到哪一步了。
 
 结果只私聊告诉提出人，群消息里看不到。只看群消息，模型会把提了还没批准的当成已经办好，把已经办好的当成
 还没做完，所以由程序按提议的状态附在消息上。回答会发到群里：没有获批的只说没有办成，不说是谁没批。
@@ -7,10 +7,11 @@ from __future__ import annotations
 
 from typing import Callable
 
-from . import changes, meetings, todos
+from . import changes, meetings, timers, todos
 from .changes import ChangeStore
 from .im import remove_mention
 from .meetings import MeetingStore
+from .timers import TimerStore
 from .todos import TodoStore
 
 KEY = "办理情况"
@@ -30,7 +31,8 @@ _MEETINGS = {
     meetings.DONE: "已办成", meetings.CANCELLED: "约好后取消了", meetings.GONE: "约好后删除了",
     meetings.UNKNOWN: "不知道有没有办成",
 }
-_NOT_WRITTEN, _NOT_CREATED, _NOT_DONE = "没有写入", "没有建任务", "没有办成"
+_TIMERS = {timers.PENDING: "还没设，在等批准", timers.ACTIVE: "定时消息已设好", timers.CANCELLED: "定时消息后来取消了"}
+_NOT_WRITTEN, _NOT_CREATED, _NOT_DONE, _NOT_SET = "没有写入", "没有建任务", "没有办成", "没有设定时消息"
 
 
 def asked_text(record: dict, bot_id: str) -> str:
@@ -47,6 +49,7 @@ def asked_text(record: dict, bot_id: str) -> str:
 
 def progress_notes(
     change_store: ChangeStore, todo_store: TodoStore, meeting_store: MeetingStore, bot_id: str = "",
+    timer_store: TimerStore | None = None,
 ) -> Callable[[dict], dict]:
     """返回 note(收件箱记录)，给 drafting.recent_messages 用。没有整理成提议的要求按固定说法认，要有 bot_id。"""
     states: dict[str, str] = {}
@@ -58,6 +61,8 @@ def progress_notes(
     for item in meeting_store.list():
         for message_id in (item["message_id"], item["chosen_by"]):
             states[message_id] = _MEETINGS.get(item["status"], _NOT_DONE)
+    for item in timer_store.list() if timer_store else ():
+        states[item["message_id"]] = _TIMERS.get(item["status"], _NOT_SET)
     states.pop("", None)
 
     def note(record: dict) -> dict:
@@ -71,6 +76,8 @@ def progress_notes(
         meeting = meetings.parse_request(text)
         if meeting and meeting[0] in (meetings.CREATE, meetings.MOVE, meetings.CANCEL):
             return {KEY: _NOT_DONE}
-        return {KEY: _NOT_WRITTEN} if changes.parse_request(text) else {}
+        if changes.parse_request(text):
+            return {KEY: _NOT_WRITTEN}
+        return {KEY: _NOT_SET} if timer_store and timers.parse_request(text) else {}
 
     return note

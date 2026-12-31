@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from .approval_types import by_code, types_for
 from .documents import Document, for_group, writable
-from .exemption_rules import MEETING, NAMES, SCHEDULE, WRITE
+from .exemption_rules import MEETING, NAMES, SCHEDULE, TIMER, WRITE
 from .mailboxes import Mailbox
 from .onboarding import AUTH_FEISHU, Onboarding
 from .profile import CoworkerProfile
@@ -226,6 +226,12 @@ def authorize_meeting(onboarding: Onboarding, group_id: str) -> Decision:
     return _authorize_request(onboarding, group_id, onboarding.profile.meeting_groups, "约会议", external_ok=True)
 
 
+def authorize_scheduling(onboarding: Onboarding, group_id: str) -> Decision:
+    """能否在该群提出、批准定时消息，以及到点照发批准过的固定内容。获准把消息发给模型的群都可以提，
+    和「记住」一样不另外授权：每一条都由直属上级批准才设上，开了定时消息免审的群除外（见 exemptions）。"""
+    return _authorize_request(onboarding, group_id, onboarding.profile.model_groups, "设定时消息")
+
+
 def authorize_making(onboarding: Onboarding, group_id: str) -> Decision:
     """能否在该群提出做 PPT 和信息图。每一份仍须直属上级看过文件再批准，才发到群里。"""
     return _authorize_request(onboarding, group_id, onboarding.profile.make_groups, "做 PPT 和图片")
@@ -327,10 +333,12 @@ def authorize_exemption(onboarding: Onboarding, group_id: str, kind: str, item: 
     profile = onboarding.profile
     if group_id in profile.sensitive_groups or group_id in profile.external_groups:
         return Decision(False, "敏感群和有外部人员的群不能免逐条审批")
-    if kind not in profile.exemptions.get(group_id, ()):
+    if (SCHEDULE if kind == TIMER else kind) not in profile.exemptions.get(group_id, ()):
         return Decision(False, f"档案没有授权该群的{NAMES[kind]}免逐条审批")
     if kind == MEETING:
         return authorize_meeting(onboarding, group_id)
+    if kind == TIMER:
+        return authorize_scheduling(onboarding, group_id)
     if kind == WRITE:
         return (authorize_write(onboarding, group_id, item["url"]) if item is not None
                 else authorize_group_action(onboarding, group_id, DRAFT_REPLY_SCOPE))

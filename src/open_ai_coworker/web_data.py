@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Callable, Mapping
 
-from . import changes, filings, importing, meetings, onboarding, todos, works
+from . import changes, filings, importing, meetings, onboarding, timers, todos, works
 from .approval_types import by_code
 from .approvals import (
     KIND_CHANGE,
@@ -26,12 +26,13 @@ from .approvals import (
     KIND_PRACTICE,
     KIND_REQUIREMENTS,
     KIND_SUPERVISOR,
+    KIND_TIMER,
     KIND_TODO,
     KIND_WORK,
 )
 from .approvals import PENDING as REQUEST_PENDING
 from .autodraft import DONE, FAILED, QUEUED, RECALLED_REASON, RUNNING, SKIPPED, JobQueue
-from .drafts import AUTO_REPLY, EXEMPT, PENDING, RECALLED, REJECTED, SENDABLE, SENT
+from .drafts import AUTO_REPLY, CANCELLED, EXEMPT, PENDING, PRESET, RECALLED, REJECTED, SENDABLE, SENT
 from .im import readable_mentions
 from .timings import duration
 from .topics import is_flagged
@@ -39,9 +40,9 @@ from .usage import DAY, PRECHECK, PRIVATE, PURPOSE_NAMES, Call, Limit, UsageLog
 from .usage import MAIL as MAIL_PURPOSE
 from .work_content import KIND_NAMES
 
-QUESTION, PRIVATE_QUESTION, SCHEDULED, WRITE, TODO, MEETING, FILING, CHECK, MAIL, WORK, MANUAL = (
-    "群里提问", "私聊提问", "定时任务和巡检", "写资料", "任务", "会议", "代拟审批", "审批预审", "邮件", "PPT 和图片", "其他草稿")
-KINDS = (QUESTION, PRIVATE_QUESTION, SCHEDULED, WRITE, TODO, MEETING, FILING, CHECK, MAIL, WORK, MANUAL)
+QUESTION, PRIVATE_QUESTION, SCHEDULED, WRITE, TODO, MEETING, FILING, CHECK, MAIL, WORK, TIMER, MANUAL = (
+    "群里提问", "私聊提问", "定时任务和巡检", "写资料", "任务", "会议", "代拟审批", "审批预审", "邮件", "PPT 和图片", "设定时消息", "其他草稿")
+KINDS = (QUESTION, PRIVATE_QUESTION, SCHEDULED, WRITE, TODO, MEETING, FILING, CHECK, MAIL, WORK, TIMER, MANUAL)
 
 R_SENT, R_DONE, R_WAITING, R_RUNNING, R_REFUSED, R_FAILED, R_OTHER = (
     "已发出", "已办成", "等批准", "处理中", "没有获批", "没有成功", "没有处理")
@@ -55,13 +56,13 @@ ONBOARDING_NAMES = {
 # 写资料、任务、会议、代拟审批的状态 -> 活动记录里的结果；没列出的算没有处理
 _RESULTS = {
     "pending": R_WAITING, "choosing": R_WAITING, "approved": R_RUNNING, "creating": R_RUNNING,
-    "writing": R_RUNNING, "sending": R_RUNNING, "open": R_DONE, "done": R_DONE,
+    "writing": R_RUNNING, "sending": R_RUNNING, "open": R_DONE, "done": R_DONE, "active": R_DONE, "expired": R_REFUSED,
     "rejected": R_REFUSED, "failed": R_FAILED, "unknown": R_FAILED,
 }
 # 卡片或回复没送达时，草稿和提议会停在这些状态
 _UNDECIDED = (PENDING, SENDABLE, meetings.CHOOSING)
 _CARDS = {WRITE: KIND_CHANGE, TODO: KIND_TODO, MEETING: KIND_MEETING, FILING: KIND_FILING,
-          WORK: KIND_WORK}
+          WORK: KIND_WORK, TIMER: KIND_TIMER}
 _CHANGE_STATUS = {
     changes.PENDING: "等上级批准", changes.APPROVED: "已批准，还没写", changes.REJECTED: "没有获批",
     changes.WRITING: "正在写", changes.DONE: "已写入", changes.FAILED: "没有写成",
@@ -259,6 +260,11 @@ class View:
             add(KIND_TODO, item["id"],
                 f"建任务 {item['number']}" + ("" if hidden else f"：{_short(item['title'])}"),
                 f"{self.group(item['group_id'])} · {self.requester(item)}", item["created_at"], note=hidden)
+        for item in self.store.timers.list(timers.PENDING):
+            hidden = self.hidden_group(item["group_id"])
+            add(KIND_TIMER, item["id"],
+                f"设定时 {item['number']}" + ("" if hidden else f"：{_short(item['name'])}"),
+                f"{self.group(item['group_id'])} · {self.requester(item)}", item["created_at"], note=hidden)
         for item in self.store.meetings.list():
             where = f"{self.group(item['group_id'])} · {self.requester(item)}"
             title = f"{_MEETING_ACTIONS.get(item['action'], '会议')} {item['number']}"
@@ -289,7 +295,7 @@ class View:
         objects = {}
         for kind, items in ((WRITE, self.store.changes.list()), (TODO, self.store.todos.list()),
                             (MEETING, self.store.meetings.list()), (FILING, self.store.filings.list()),
-                            (WORK, self.store.works.list())):
+                            (WORK, self.store.works.list()), (TIMER, self.store.timers.list())):
             for item in items:
                 objects[(kind, item["message_id"])] = item
         calls: dict[str, list[Call]] = {}
@@ -327,7 +333,7 @@ class View:
                    else job.get("schedule") or job.get("requester_name")
                    or self.person(open_id=job.get("asker") or job.get("requester") or ""))
         steps = [(job["asked_at"], "到点运行" if kind == SCHEDULED else "收到审批任务" if kind == CHECK
-                  else "收到要求" if kind in (WRITE, TODO, MEETING, FILING, MAIL, WORK) else "收到提问")]
+                  else "收到要求" if kind in (WRITE, TODO, MEETING, FILING, MAIL, WORK, TIMER) else "收到提问")]
         if job.get("started_at"):
             steps.append((job["started_at"], "开始处理"))
         steps += _call_steps(calls)
@@ -407,7 +413,9 @@ class View:
         if draft["decided_at"]:
             activity.steps.append((timestamp(draft["decided_at"]), (
                 "按档案授权直接回复，没有人逐条看过" if by == AUTO_REPLY
-                else "免审，由程序放行，没有人逐条看过" if by == EXEMPT else RECALLED_REASON if by == RECALLED
+                else "免审，由程序放行，没有人逐条看过" if by == EXEMPT
+                else "设定时已批准过原文，到点照发" if by == PRESET else RECALLED_REASON if by == RECALLED
+                else "定时消息已取消" if by == CANCELLED
                 else f"{scrub(by)} {'拒绝' if status == REJECTED else '批准'}")))
         if draft["sent_at"]:
             to = "私聊发给提问人" if draft.get("private_to") or draft.get("answer_to") else "发到群里"
@@ -415,7 +423,8 @@ class View:
         activity.result, activity.status = {
             PENDING: (R_WAITING, "等批准"), SENDABLE: (R_WAITING, "已批准，但没有发出"),
             SENT: (R_SENT, "已发出"),
-        }.get(status, (R_OTHER, RECALLED_REASON) if by == RECALLED else (R_REFUSED, "没有获批"))
+        }.get(status, (R_OTHER, RECALLED_REASON) if by == RECALLED
+           else (R_OTHER, "定时消息已取消") if by == CANCELLED else (R_REFUSED, "没有获批"))
 
     def _from_object(self, kind: str, item: dict) -> Activity:
         at = timestamp(item["created_at"])
@@ -426,7 +435,7 @@ class View:
 
     def _add_object(self, activity: Activity, kind: str, item: dict) -> None:
         names = {WRITE: _CHANGE_STATUS, TODO: todos.STATUS_NAMES, MEETING: meetings.STATUS_NAMES,
-                 FILING: filings.STATUS_NAMES, WORK: works.STATUS_NAMES}[kind]
+                 FILING: filings.STATUS_NAMES, WORK: works.STATUS_NAMES, TIMER: timers.STATUS_NAMES}[kind]
         activity.result = _RESULTS.get(item["status"], R_OTHER)
         activity.status = names.get(item["status"], item["status"])
         if kind == FILING:
@@ -438,6 +447,9 @@ class View:
         elif kind == WORK:
             activity.hidden = self.hidden_group(item["group_id"])
             made = f"做好{KIND_NAMES[item['kind']]}" + ("" if activity.hidden else f"：{scrub(item['title'])}")
+        elif kind == TIMER:
+            activity.hidden = self.hidden_group(item["group_id"])
+            made = f"整理成定时 {item['number']}" + ("" if activity.hidden else f"：{scrub(item['name'])}")
         elif kind == TODO:
             activity.hidden = self.hidden_group(item["group_id"])
             made = f"整理成任务 {item['number']}" + ("" if activity.hidden else f"：{scrub(item['title'])}")
@@ -523,7 +535,7 @@ def _job_kind(job: dict) -> str:
     if job.get("schedule_id"):
         return SCHEDULED
     for key, kind in (("write_to", WRITE), ("todo", TODO), ("meeting", MEETING), ("filing", FILING), ("mail", MAIL),
-                      ("work", WORK)):
+                      ("work", WORK), ("timer", TIMER)):
         if job.get(key):
             return kind
     return QUESTION

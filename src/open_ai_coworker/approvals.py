@@ -6,7 +6,7 @@
 在锁内重新核对：点击人、有效期、所批内容、AI 同事当前状态。
 每个请求只能处理一次，重复点击或重复推送不会重复生效。
 
-加锁顺序：approvals → coworker → imports → drafts、requirements、practices、changes、todos、meetings、filings、works、prechecks 或 proposals → memory
+加锁顺序：approvals → coworker → imports → drafts、requirements、practices、changes、todos、meetings、filings、works、prechecks、timers → schedules 或 proposals → memory
 （见 coworker 模块）；开通通知为 coworker → notices。
 """
 from __future__ import annotations
@@ -24,7 +24,8 @@ from .changes import ADD_RECORD, APPEND, FIXED_KEYS, UPDATE_RECORD, ChangeStore,
 from .changes import PENDING as CHANGE_PENDING
 from .coworker import CoworkerStore, Handover
 from .drafts import PENDING as DRAFT_PENDING
-from .drafts import RECALLED, DraftQueue
+from .drafts import CANCELLED, RECALLED, DraftQueue
+from .exemption_rules import SCHEDULE as EXEMPT_SCHEDULE
 from .exemptions import exemption_lines
 from .filings import FIXED_KEYS as FILING_KEYS
 from .filings import PENDING as FILING_PENDING
@@ -60,6 +61,7 @@ from .permissions import (
     authorize_meeting,
     authorize_precheck,
     authorize_private_reply,
+    authorize_scheduling,
     authorize_todo,
     authorize_write,
 )
@@ -71,7 +73,12 @@ from .proposals import PENDING as PROPOSAL_PENDING
 from .proposals import MemoryProposals
 from .requirements import PENDING as REQUIREMENTS_PENDING
 from .requirements import RequirementStore
+from .schedules import describe as describe_schedule
 from .storage import file_lock, write_json
+from .timers import FIXED as TIMER_FIXED
+from .timers import FIXED_KEYS as TIMER_KEYS
+from .timers import PENDING as TIMER_PENDING
+from .timers import TimerStore, timer_name
 from .todos import FIXED_KEYS as TODO_KEYS
 from .todos import MAX_REMINDERS, TodoStore, due_text
 from .todos import PENDING as TODO_PENDING
@@ -94,6 +101,7 @@ KIND_CHANGE = "change"
 KIND_TODO = "todo"
 KIND_MEETING = "meeting"
 KIND_WORK = "work"  # 做好的 PPT 或信息图，发到群里之前
+KIND_TIMER = "timer"  # 群里提出的定时消息，设上之前
 KIND_FILING = "filing"  # 代拟的飞书审批单，申请人本人确认
 KIND_IMPORT = "import"
 KIND_PRECHECK = "precheck"  # 把预审结果登记到表格，收到意见的审批人点
@@ -449,6 +457,28 @@ def _work_lines(item: dict, group_name: Callable[[str], str] = str) -> list[str]
     ]
 
 
+def _timer_digest(timer: dict) -> str:
+    return _digest([timer[key] for key in TIMER_KEYS])
+
+
+def _timer_lines(timer: dict, group_name: Callable[[str], str] = str, exempt: bool = False) -> list[str]:
+    fixed = timer["mode"] == TIMER_FIXED
+    return [
+        f"提出人：{timer['requester'] or timer['requester_open_id']}",
+        f"发到群：{group_name(timer['group_id'])}",
+        f"群成员的要求（原文）：{timer['request']}",
+        timer_name(timer),
+        f"什么时候：{describe_schedule(timer)}",
+        "到点发这段原文：" if fixed else "到点按这个要求，看群里最近一天的消息起草：",
+        timer["content"],
+        "时间和内容由 AI 按群成员的要求整理，请逐字核对。"
+        + ("批准后到点直接照发，不再问你" if fixed
+           else "这个群的定时消息开了免审，批准后每次起草好就直接发到群里，不再问你；个别不符合免审条件的仍会发卡片" if exempt
+           else "批准后每次起草好仍会发卡片给你，批准了才发到群里")
+        + f"。不要了，在群里 @ 它说「取消定时 {timer['number']}」",
+    ]
+
+
 def _filing_digest(item: dict) -> str:
     return _digest([item[key] for key in FILING_KEYS])
 
@@ -623,6 +653,7 @@ class Approvals:
         prechecks: PrecheckStore,
         notices: NoticeStore,
         imports: Imports,
+        timers: TimerStore,
         clock: Callable[[], float] = time.time,
         group_name: Callable[[str], str] = str,
     ):
@@ -643,6 +674,7 @@ class Approvals:
         self.prechecks = prechecks
         self.notices = notices
         self.imports = imports
+        self.timers = timers
         self._clock = clock
         self._group_name = group_name
 
@@ -679,6 +711,7 @@ class Approvals:
             KIND_TODO: [profile.supervisor],
             KIND_MEETING: [profile.supervisor],
             KIND_WORK: [profile.supervisor],
+            KIND_TIMER: [profile.supervisor],
         }[kind]
         if draft is not None:
             names = confirmers(profile, draft) or names
@@ -823,6 +856,24 @@ class Approvals:
         return self._create(
             KIND_WORK, item_id, _work_digest(item), _work_lines(item, self._group_name),
             self._approvers(KIND_WORK, onboarding, None), actor)
+
+    def _timer_card(self, timer: dict, profile: CoworkerProfile) -> list[str]:
+        exempt = EXEMPT_SCHEDULE in profile.exemptions.get(timer["group_id"], ())
+        return _timer_lines(timer, self._group_name, exempt)
+
+    def create_timer(self, timer_id: str, actor: str) -> Ticket:
+        """为群里提出的定时消息创建请求，只由直属上级审批。可用来重发。"""
+        timer = self.timers.get(timer_id)
+        if timer["status"] != TIMER_PENDING:
+            raise ValueError(f"定时 {timer['number']} 已是 {timer['status']}，无需审批")
+        onboarding = self.coworker.load()
+        decision = authorize_scheduling(onboarding, timer["group_id"])
+        if not decision.allowed:
+            raise ValueError(decision.reason)
+        ticket = self._create(
+            KIND_TIMER, timer_id, _timer_digest(timer), self._timer_card(timer, onboarding.profile),
+            self._approvers(KIND_TIMER, onboarding, None), actor)
+        return replace(ticket, person_open_id=timer["requester_open_id"])
 
     def create_filing(self, item_id: str, actor: str) -> Ticket:
         """为代拟的审批单创建确认请求，只发给申请人本人。可用来重发。"""
@@ -992,7 +1043,7 @@ class Approvals:
                 KIND_REQUIREMENTS: self._apply_requirements, KIND_PRACTICE: self._apply_practice,
                 KIND_CHANGE: self._apply_change, KIND_TODO: self._apply_todo,
                 KIND_MEETING: self._apply_meeting, KIND_FILING: self._apply_filing,
-                KIND_WORK: self._apply_work,
+                KIND_WORK: self._apply_work, KIND_TIMER: self._apply_timer,
                 KIND_PRECHECK: self._apply_precheck, KIND_IMPORT: self._apply_import,
             }.get(request["kind"], self._apply_onboarding)
             try:
@@ -1029,6 +1080,8 @@ class Approvals:
         draft = self.drafts.get(request["target"])
         if draft["decided_by"] == RECALLED:
             raise _Stale("提问人已撤回这个问题，草稿不会发送")
+        if draft["decided_by"] == CANCELLED:
+            raise _Stale("这条定时消息已取消，草稿不会发送")
         if draft["status"] != DRAFT_PENDING:
             raise _Stale(f"草稿已是 {draft['status']}，本次点击未生效")
         if _draft_digest(draft) != request["digest"]:
@@ -1136,6 +1189,24 @@ class Approvals:
                 raise ValueError(allowed.reason)
         self.todos.decide(todo["id"], decision == APPROVE, person["name"], **identity)
         return _todo_lines(todo, self._group_name)
+
+    def _apply_timer(
+        self, request: dict, decision: str, person: dict, identity: dict
+    ) -> list[str]:
+        """批准时直接写进定时任务，到点才运行。"""
+        timer = self.timers.get(request["target"])
+        if timer["status"] != TIMER_PENDING:
+            raise _Stale(f"这条定时消息已是 {timer['status']}，本次点击未生效")
+        if _timer_digest(timer) != request["digest"]:
+            raise ValueError("定时消息与卡片不一致，请重新发起审批")
+        onboarding = self.coworker.load()
+        self._check_current(request, person, onboarding, None)
+        if decision == APPROVE:
+            allowed = authorize_scheduling(onboarding, timer["group_id"])
+            if not allowed.allowed:
+                raise ValueError(allowed.reason)
+        self.timers.decide(timer["id"], decision == APPROVE, person["name"], **identity)
+        return self._timer_card(timer, onboarding.profile)
 
     def _apply_meeting(
         self, request: dict, decision: str, person: dict, identity: dict

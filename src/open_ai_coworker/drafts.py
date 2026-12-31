@@ -25,7 +25,9 @@ SENT = "sent"
 
 AUTO_REPLY = "auto_reply"  # decided_by 取此值：按档案授权放行，没有人逐条看过
 EXEMPT = "exempt"  # 同上，是免逐条审批的群里的操作（见 exemptions）；提议的 decided_by 也用它
+PRESET = "preset"  # 同上，是到点照发的固定内容：设定时直属上级已经批准过原文（见 scheduling）
 RECALLED = "recalled"  # decided_by 取此值：提问被撤回而作废，不是谁拒绝的
+CANCELLED = "cancelled"  # 同上：定时消息被取消，还没发出的作废
 
 
 class DraftQueue:
@@ -180,9 +182,10 @@ class DraftQueue:
 
     def approve_auto(self, draft_id: str, detail: str, actor: str = AUTO_REPLY) -> dict:
         """按档案的授权放行。调用方须先通过 permissions.authorize_auto_reply
-        （私聊为 authorize_private_auto；定时消息和任务提醒由 exemptions 核对，actor 为 EXEMPT）。
+        （私聊为 authorize_private_auto；定时消息和任务提醒由 exemptions 核对，actor 为 EXEMPT；
+        到点照发的固定内容由 scheduling 核对，actor 为 PRESET）。
 
-        裁决人记为 AUTO_REPLY 或 EXEMPT 而不是某个人，以免看上去像有人看过这一条。
+        裁决人记为 AUTO_REPLY、EXEMPT 或 PRESET 而不是某个人，以免看上去像有人看过这一条。
         """
         return self._decide(draft_id, actor, SENDABLE, "draft.auto_approve",
                             {"via": "auto"}, detail)
@@ -205,6 +208,28 @@ class DraftQueue:
         if self.audit is not None:
             self.audit.append(RECALLED, "draft.recall", draft["id"], f"group={draft['group_id']}", via="auto")
         return True
+
+    def of_schedule(self, schedule_id: str) -> list[dict]:
+        """这个定时任务历次运行写的草稿。"""
+        return [d for d in self._load() if schedule_id and (d.get("run_id") or "").startswith(f"schedule-{schedule_id}-")]
+
+    def cancel_schedule(self, schedule_id: str) -> list[dict]:
+        """定时消息取消了：它写的、还没发出的草稿作废，返回历次的草稿。
+
+        先拿发送锁：正在发的等它发完，返回之后就不会再发出。
+        """
+        with file_lock(self.path, suffix=".send.lock"), file_lock(self.path):
+            mine = {d["id"] for d in self.of_schedule(schedule_id)}
+            drafts = self._load()
+            cancelled = [d for d in drafts if d["id"] in mine and d["status"] in (PENDING, SENDABLE)]
+            for draft in cancelled:
+                draft.update(status=REJECTED, decided_by=CANCELLED, decided_at=utc_now_iso())
+            if cancelled:
+                self._save(drafts)
+        if self.audit is not None:
+            for draft in cancelled:
+                self.audit.append(CANCELLED, "draft.cancel", draft["id"], f"group={draft['group_id']}", via="auto")
+        return [d for d in drafts if d["id"] in mine]
 
     def revoke_approvals(self, actor: str) -> int:
         """把已批准未发送的草稿全部退回待审批，返回条数（切换认证模式和交接时用）。
