@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -198,8 +199,9 @@ class FakeCalendar:
         self.outsiders = set()  # 公司以外的群成员
         self.chats = [{"chat_id": "g-in", "external": False, "tenant_key": "t-own"}]  # 机器人所在的别的群
         self.busy = {}  # open_id -> [(开始, 结束)]
+        self.past = time.time() - 7 * 86400  # 各人上周都有过一次安排，用来证明看得到日历
         self.hidden = set()  # 查不到忙闲的人
-        self.events, self.calls, self.queried = {}, [], []
+        self.events, self.calls, self.queried, self.alone = {}, [], [], []
         self.before, self.after = {}, {}
 
     def __call__(self, method, url, body):
@@ -210,8 +212,8 @@ class FakeCalendar:
             return self.ok(items=[
                 {"member_id": key, "name": name, "tenant_key": "t-x" if key in self.outsiders else "t-own"}
                 for key, name in self.members.items()])
-        kind = ("free" if "/freebusy/" in path else "calendar" if path.endswith("/primary")
-                else "invite" if path.endswith("/attendees") else method)
+        kind = ("free" if path.endswith("/freebusy/batch") else "one" if path.endswith("/freebusy/list")
+                else "calendar" if path.endswith("/primary") else "invite" if path.endswith("/attendees") else method)
         self.calls.append((kind, body, url))
         self.before.get(kind, lambda: None)()
         answer = self.handle(kind, path, url, body)
@@ -225,12 +227,14 @@ class FakeCalendar:
     def handle(self, kind, path, url, body):
         if kind == "calendar":
             return self.ok(calendars=[{"calendar": {"calendar_id": "cal@x"}}])
-        if kind == "free":
+        if kind == "free":  # 和真实接口一样：那段时间没有日程的人不返回
             self.queried.append(body["user_ids"])
-            iso = lambda t: datetime.fromtimestamp(t).astimezone().isoformat()  # noqa: E731
-            return self.ok(freebusy_lists=[{"user_id": user, "freebusy_items": [
-                {"start_time": iso(a), "end_time": iso(b), "rsvp_status": "accept"}
-                for a, b in self.busy.get(user, [])]} for user in body["user_ids"] if user not in self.hidden])
+            return self.ok(freebusy_lists=[{"user_id": user, "freebusy_items": items}
+                                           for user in body["user_ids"] if (items := self.items(user, body))])
+        if kind == "one":
+            self.alone.append(body["user_id"])
+            items = self.items(body["user_id"], body)  # 没有安排的、看不到的都没有这个字段，也不报错
+            return self.ok(**({"freebusy_list": items} if items else {}))
         if kind == "POST":
             key = url.partition("idempotency_key=")[2]
             event_id = next((i for i, e in self.events.items() if e["key"] == key), None)
@@ -250,6 +254,13 @@ class FakeCalendar:
         elif kind == "DELETE":
             event["status"] = "cancelled"
         return self.ok(event=event)
+
+    def items(self, user, body):
+        low, high = (datetime.fromisoformat(body[key]).timestamp() for key in ("time_min", "time_max"))
+        return [{key: datetime.fromtimestamp(t).astimezone().isoformat() for key, t in
+                 (("start_time", a), ("end_time", b))} | {"rsvp_status": "accept"}
+                for a, b in [(self.past, self.past + 1800), *self.busy.get(user, [])]
+                if user not in self.hidden and a < high and b > low]
 
     def count(self, kind):
         return sum(call[0] == kind for call in self.calls)
@@ -542,7 +553,49 @@ class EndToEndTest(test_tasking.EndToEndTest):
         self.calendar.hidden = {"ou_li"}
         with self.model(plan()), self.running_server("--auto-draft") as post:
             self.ask(post, ASK)
-        self.assertIn("没有查到 李小明 的忙闲", self.text(self.cards()[0]))
+        self.assertIn("没有查到 李小明 的任何安排", self.text(self.cards()[0]))
+
+    def test_nothing_scheduled_is_free_not_unknown(self):
+        """飞书不返回那段时间没有日程的人：别的时候查到过安排的算有空，一条都没有的算没查到，不说有空。"""
+        self.calendar.busy["ou_w2"] = [(when("16:00"), when("17:00"))]
+        self.calendar.hidden = {"ou_w1"}
+        with self.model(plan(), self.query(参会人=["李小明", "王芳"]), self.query(参会人=["王芳"]),
+                        self.query()), self.running_server("--auto-draft") as post:
+            self.ask(post, ASK)
+            self.assertNotIn("没有查到", self.text(self.cards()[0]))
+            self.assertEqual((self.items()[0]["unseen"], self.calendar.alone), ([], ["ou_a", "ou_li"]))
+            self.ask(post, "@_user_1 查忙闲：李小明、@_user_2 那天下午", mentions=[("ou_w2", "王芳")], message_id="om_2")
+            self.assertNotIn("没有查到", self.private("ou_a")[-1])
+            self.assertEqual(self.calendar.alone, ["ou_a", "ou_li", "ou_li"])  # 批量里有的不再单独查
+            self.ask(post, "@_user_1 查忙闲：@_user_2 那天下午", mentions=[("ou_w1", "王芳")], message_id="om_3")
+            self.assertIn("没有查到 王芳 的任何安排", self.private("ou_a")[-1])
+            self.assertNotIn("都有空", self.private("ou_a")[-1])
+            self.ask(post, "@_user_1 查忙闲：李小明、@_user_2 那天下午", mentions=[("ou_w1", "王芳")], message_id="om_4")
+            self.assertIn("都有空的时间（李小明，", self.private("ou_a")[-1])
+            self.assertIn("没有查到 王芳 的任何安排", self.private("ou_a")[-1])
+
+    def test_only_the_requester(self):
+        """明说只约自己可以约，也能改期、取消；没说跟谁的照旧请提出人补充。"""
+        alone = ASK.replace("和李小明", "{}")
+        with self.model(*[plan(参会人=["赵一"], 主题=f"第{n}件") for n in range(4)], plan(参会人=[]),
+                        plan(参会人=["赵一"]), moved("16:00")), self.running_server("--auto-draft") as post:
+            for n, who in enumerate(("和赵一", "参会人赵一", "和 @_user_2", "只有我")):
+                with self.subTest(who):
+                    self.ask(post, alone.format(who), message_id=f"om_{n}",
+                             mentions=[("ou_a", "赵一")] if "@" in who else [])
+                    self.assertEqual([a["open_id"] for a in self.items()[-1]["attendees"]], ["ou_a"])
+            for n in (4, 5):  # 模型没列人，或照例写上了提出人
+                self.ask(post, "@_user_1 约会议：需求评审，那天下午两点，一小时", message_id=f"om_{n}")
+                self.assertIn("没有说清有哪些人", self.private("ou_a")[-1])
+            self.assertEqual(len(self.items()), 4)
+            self.decide(post, self.cards()[0])
+            self.ask(post, "@_user_1 会议 1 改到下午四点", message_id="om_6")
+            self.decide(post, self.cards()[-1])
+            self.ask(post, "@_user_1 会议 1 取消", message_id="om_7")
+            self.decide(post, self.cards()[-1])
+        self.assertEqual(self.states(), ["cancelled", "pending", "pending", "pending", "done", "done"])
+        event, = self.calendar.events.values()
+        self.assertEqual(([a["user_id"] for a in event["attendees"]], event["status"]), (["ou_a"], "cancelled"))
 
     def test_mentioned_but_left_out(self):
         with self.model(plan()), self.running_server("--auto-draft") as post:

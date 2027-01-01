@@ -22,6 +22,7 @@ import itertools
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -57,6 +58,7 @@ TASKS_PATH = "/open-apis/task/v2/tasks"
 CALENDAR_PATH = "/open-apis/calendar/v4/calendars/primary"
 EVENTS_PATH = "/open-apis/calendar/v4/calendars/{}/events"
 FREEBUSY_PATH = "/open-apis/calendar/v4/freebusy/batch"
+FREEBUSY_ONE_PATH = "/open-apis/calendar/v4/freebusy/list"
 APPROVALS_PATH = "/open-apis/approval/v4/approvals/{}"
 INSTANCES_PATH = "/open-apis/approval/v4/instances"
 MAILS_PATH = "/open-apis/mail/v1/user_mailboxes/{}/messages"
@@ -65,6 +67,7 @@ MAIL_PAGE = 20  # 飞书一页最多给 20 封
 # 审批附件的地址由飞书给出，只从飞书自己的域名下载
 _FILE_HOST = re.compile(r"([a-z0-9-]+\.)+(feishu\.cn|feishucdn\.com|larkoffice\.com)")
 FREEBUSY_USERS = 10  # 一次最多查几个人
+FREEBUSY_PROOF_DAYS = (60, 28)  # 证明看得到某人的日历时，往前、往后看几天；飞书一次最多 90 天
 # token 过期前提前刷新的秒数，避免临界过期导致发送失败
 TOKEN_REFRESH_MARGIN_SECONDS = 60
 
@@ -583,20 +586,36 @@ class FeishuAdapter:
     # ---- 日历（日程建在应用自己的主日历上，只办经人批准的，见 booking） ----
 
     def free_busy(self, open_ids: list[str], start: float, end: float) -> dict[str, list[tuple[float, float]]]:
-        """各人主日历上忙的时段，不含日程内容。响应里没有的人不在结果里；最多查两周。"""
+        """各人主日历上忙的时段，不含日程内容；最多查两周。查不到的人不在结果里。
+
+        那段时间没有日程的人，飞书的响应里没有，也不报错；应用可用范围以外的人也是这样（2027-01-01 在真实租户查过），
+        说不准是没有安排还是看不到。所以给这些人另查较长的一段：查到过安排，证明看得到，那段就是有空；
+        一条都没有的算查不到。这里只看有没有，时段不留。
+        """
         def iso(timestamp: float) -> str:
             return datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds")
 
+        def ask(path: str, who: dict, low: float, high: float) -> dict:
+            return self._fetch("POST", path, "查询忙闲", {"user_id_type": "open_id"}, {
+                **who, "time_min": iso(low), "time_max": iso(high), "only_busy": True, "need_rsvp_status": True})
+
         found: dict[str, list[tuple[float, float]]] = {}
         for index in range(0, len(open_ids), FREEBUSY_USERS):
-            data = self._fetch("POST", FREEBUSY_PATH, "查询忙闲", {"user_id_type": "open_id"}, {
-                "user_ids": open_ids[index:index + FREEBUSY_USERS],
-                "time_min": iso(start), "time_max": iso(end), "only_busy": True, "need_rsvp_status": True})
+            data = ask(FREEBUSY_PATH, {"user_ids": open_ids[index:index + FREEBUSY_USERS]}, start, end)
             for person in data.get("freebusy_lists") or []:
                 found[person.get("user_id") or ""] = [
                     tuple(datetime.fromisoformat(item[key]).timestamp() for key in ("start_time", "end_time"))
                     for item in person.get("freebusy_items") or []
                     if item.get("rsvp_status") not in ("decline", "removed")]
+        before, after = (days * 86400 for days in FREEBUSY_PROOF_DAYS)
+        now = time.time()
+        for open_id in open_ids:
+            if open_id not in found:
+                try:
+                    if ask(FREEBUSY_ONE_PATH, {"user_id": open_id}, now - before, now + after).get("freebusy_list"):
+                        found[open_id] = []
+                except FeishuError as exc:
+                    print(f"[meeting] 有一位参会人查不到忙闲：{exc}", file=sys.stderr)
         return found
 
     def own_calendar(self) -> str:

@@ -69,7 +69,7 @@ MAX_SPANS = 10  # 查忙闲时最多列几段
 
 # 模型只能选这几种，由程序换成固定的话：它自己写的理由没人看过，不能发出去
 _DECLINED = {
-    "没有参会人": "没有说清有哪些人，请写出姓名（最好直接 @ 本人），「大家」「产品组」这类说法不行",
+    "没有参会人": "没有说清有哪些人，请写出姓名（最好直接 @ 本人；只约自己就写「只有我」），「大家」「产品组」这类说法不行",
     "没有时间": "没有说清什么时候，请写明哪天、几点",
     "没有时长": "没有说清开多久，请写明时长或几点结束",
     "重复会议": "只能约单次的会议，定期的请在飞书日历里建",
@@ -98,6 +98,7 @@ _CREATE_INSTRUCTIONS = """你是{name}，{department}的 AI 同事。群成员�
 - 只整理「要求」所指的那一个会议。「所回复的消息」给出时，「要求」里的「这个」「上面」就是指它。
 {speakers}
 - 参会人写材料里出现的姓名，只写原话里点到的人，或自己说要参加的人；「我」指说这句话的人。\
+原话点到提出人自己的，也写上；只点到提出人一个人也可以。\
 说的是「大家」「你们」「产品组」这类，就算没有参会人。
 - 主题写清楚谈什么，不超过 30 字，不写时间和人名；没说谈什么就写「会议」。
 - 「时长」是分钟数，按原话里的时长或起止时间算；「时长原话」照抄。没说开多久就算没有时长，不要推测。
@@ -134,6 +135,7 @@ _MOVE_INSTRUCTIONS = """你是{name}，{department}的 AI 同事。群成员请�
 
 提出要求的时间：{asked_at}"""
 
+_ONLY_ME = re.compile(r"(?:只有|只约|就|仅)我|我(?:自己|一个人|本人)")
 _REPEATED = re.compile(r"每(?:个|隔)?(?:天|日|周|星期|礼拜|月|季度|年|工作日|双周|两周)")
 _ZONES = re.compile(
     r"UTC|GMT|(?<![A-Za-z])(?:[PECM][SD]?T|JST|KST|CET|BST|IST|SGT)(?![A-Za-z])|时区|当地时间"
@@ -257,6 +259,11 @@ def _names(attendees: list[dict]) -> str:
     return "、".join(a["name"] for a in attendees)
 
 
+def _unseen_text(attendees: list[dict]) -> str:
+    return (f"没有查到 {_names(attendees)} 的任何安排，可能真没有，也可能是我看不到，所以没有算进去，请问一下本人。"
+            if attendees else "")
+
+
 def _title(item: dict) -> str:
     return f"会议 {item['number']}「{item['title']}」"
 
@@ -378,12 +385,11 @@ class Booking:
 
     def _free(
         self, attendees: list[dict], low: float, high: float, own: tuple[float, float] | None = None,
-    ) -> tuple[list[tuple[float, float]], str]:
-        """大家都有空的时段，和要一并说明的话。"""
+    ) -> tuple[list[tuple[float, float]], list[dict]]:
+        """大家都有空的时段，和没查到忙闲、没有算进去的人。"""
         found = self._busy(attendees, low, high, own)
-        missing = [a["name"] for a in attendees if a["open_id"] not in found]
         spans = free_spans([s for spans in found.values() for s in spans], low, high)
-        return spans, f"没有查到 {'、'.join(missing)} 的忙闲，没有算进去。" if missing else ""
+        return spans, [a for a in attendees if a["open_id"] not in found]
 
     # ---- 提出 ----
 
@@ -478,20 +484,23 @@ class Booking:
             raise ValueError(f"{_names(guests)} 是公司以外的人，查不到忙闲")
         now = self._clock()
         times = check_times({**plan, "开始": ""}, [job["question"]], now)
-        spans, note = self._free(attendees, *times["range"])
+        spans, missing = self._free(attendees, *times["range"])
         spans = [s for s in spans if s[1] - s[0] >= max(times["seconds"], 15 * 60)]
         self._authorize(job["group_id"])
         check()
+        outside = f"{_names(guests)} 是公司以外的人，查不到忙闲，没有算进去。" if guests else ""
+        if len(missing) == len(attendees):  # 谁的都没查到，不能说有空
+            self._notify(job["requester"], _unseen_text(missing) + outside)
+            return
         low, high = times["range"]
-        scope = f"{_names(attendees)}，{moment(low)} 到 {moment(high)}（{offset_text(low)}）"
+        scope = f"{_names([a for a in attendees if a not in missing])}，{moment(low)} 到 {moment(high)}（{offset_text(low)}）"
         if moment(low)[:10] != moment(high - 1)[:10]:
             scope += f"，只看工作日 {WORK_HOURS[0]}:00–{WORK_HOURS[1]}:00"
         self._notify(job["requester"], "\n".join([
             f"都有空的时间（{scope}）：" if spans else f"没有找到都有空的时间（{scope}）。",
             *(span_text(moment(a), moment(b), zone=False) for a, b in spans[:MAX_SPANS]),
             *([f"还有 {len(spans) - MAX_SPANS} 段没有列出"] if len(spans) > MAX_SPANS else []),
-            *([note] if note else []),
-            *([f"{_names(guests)} 是公司以外的人，查不到忙闲，没有算进去。"] if guests else []),
+            *filter(None, (_unseen_text(missing), outside)),
             *(["要约会议，请在群里 @我 说「约会议：主题，参会人，哪天几点，开多久」。"] if spans else [])]))
 
     @staticmethod
@@ -528,7 +537,8 @@ class Booking:
             raise ModelError("模型给的主题为空或过长")
         # 提出人总是参会，排在最前
         people = list(dict.fromkeys([job["requester"], *find_attendees(plan["参会人"], job, sources, members)]))
-        if len(people) < 2:
+        # 只约自己也行，但要明说：模型只是照例把提出人写上时，多半是漏说了跟谁
+        if len(people) < 2 and not (plan["参会人"] and self._names_myself(job, members)):
             raise ValueError(_DECLINED["没有参会人"])
         attendees, guests = self._attendees(people, members, outsiders)
         times = check_times(
@@ -557,6 +567,11 @@ class Booking:
             content.update(options=options, notes=[*notes, *([note] if note else [])])
         return content
 
+    @staticmethod
+    def _names_myself(job: dict, members: dict[str, str]) -> bool:
+        said, me = _plain(job["question"]), job["requester"]
+        return me in job["mentions"] or _plain(members[me]) in said or bool(_ONLY_ME.search(said))
+
     def _check_time(
         self, attendees: list[dict], start: float, seconds: float, own: tuple[float, float] | None = None,
     ) -> dict:
@@ -568,7 +583,8 @@ class Booking:
         self, attendees: list[dict], scope: tuple[float, float], seconds: float,
         own: tuple[float, float] | None = None,
     ) -> tuple[list[list[str]], str]:
-        spans, note = self._free(attendees, *scope, own)
+        spans, missing = self._free(attendees, *scope, own)
+        note = _unseen_text(missing)
         options = suggest(spans, seconds)
         if not options:
             raise ValueError(f"{moment(scope[0])} 到 {moment(scope[1])} 之间没有大家都有空的时间，"

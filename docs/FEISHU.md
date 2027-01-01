@@ -459,13 +459,13 @@ WantedBy=multi-user.target
 ## 17. 查忙闲和约会议
 
 规则见 [MODEL-DESIGN.md](MODEL-DESIGN.md#查忙闲和约会议每次先批准)。不用就不要开这些权限。
-**以下按 2026-12-28 查到的官方文档写，还没有在真实租户试过。**
+**以下按 2026-12-28 查到的官方文档写；查忙闲的接口 2027-01-01 在真实租户查过返回，约会议、改期、取消还没有走通过。**
 
 1. 开通下面的权限（应用须已开启机器人能力）：
 
    | 权限 | 用途 | 官方文档 |
    |---|---|---|
-   | `calendar:calendar.free_busy:read` | 查忙闲，只有时段，没有日程内容 | [批量查询主日历忙闲](https://open.feishu.cn/document/calendar-v4/calendar/batch) |
+   | `calendar:calendar.free_busy:read` | 查忙闲，只有时段，没有日程内容 | [批量查询主日历忙闲](https://open.feishu.cn/document/calendar-v4/calendar/batch)、[查询主日历忙闲](https://open.feishu.cn/document/server-docs/calendar-v4/calendar/list) |
    | `calendar:calendar:read` | 找到应用自己的日历 | [查询主日历信息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/calendar-v4/calendar/primary) |
    | `calendar:calendar.event:create` | 建日程 | [创建日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/create) |
    | `calendar:calendar.event:update` | 邀请参会人、改期 | [添加日程参与人](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event-attendee/create)、[更新日程](https://open.feishu.cn/document/server-docs/calendar-v4/calendar-event/patch) |
@@ -478,6 +478,9 @@ WantedBy=multi-user.target
 3. 先在测试群用虚构的会议，按文末清单验一遍。
 
 日程建在应用自己的日历上，组织者是应用，所以提出人也作为参会人收到邀请；参会人不能在飞书里改时间，要改就 @ 它说。
+
+那段时间没有日程的人，飞书不返回，也不报错；应用可用范围以外的人也是这样。所以它会另查这些人前 60 天到后 28 天有没有过安排：
+有过，算那段有空；一条都没有，说「没有查到任何安排」，约会议照常送审，不免审。**应用看不看得到可用范围以外的人的日历，还没有确认。**
 
 有外部人员的群也能约，但应用不能邀请外部人员（见上面「添加日程参与人」的文档：参与人须和组织者在同一个企业），要由参会人
 自己在日程里加；参会人在飞书里能不能加外部联系人，还没有试过。要分清谁是外部人员，机器人至少要在一个内部群里。
@@ -935,7 +938,9 @@ WantedBy=multi-user.target
 查忙闲、约会议时另加（都没有验过；请在测试群用虚构的会议）：
 
 - [ ] 开通第 17 节的权限后，「查忙闲：某某明天下午」私聊回复都有空的时段，和本人日历对得上，不含日程标题
-- [ ] 日历上完全没有安排的人，能查到（显示有空），而不是「没有查到」
+- [ ] 那段时间没有安排、平时有安排的人，显示有空；几个月里一条安排都没有的人，说「没有查到任何安排」
+- [ ] 应用可用范围以外、那时确实有安排的同事（先征得本人同意）：不会显示有空
+- [ ] 「约会议：主题，只有我，明天下午三点，一小时」：能约上，也能改期、取消
 - [ ] 「约会议：主题，某某，明天下午三点，一小时」送审，批准后各人收到邀请，时间没有差几个小时，日程里有飞书视频会议
 - [ ] 参会人那时有别的安排时，卡片写明是谁
 - [ ] 只说「明天下午」：私聊给出几个时间，说「会议 1 选 2」后送审的就是那个时间
