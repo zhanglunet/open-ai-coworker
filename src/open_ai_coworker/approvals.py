@@ -426,7 +426,7 @@ def _meeting_lines(item: dict, group_name: Callable[[str], str] = str) -> list[s
            + ("批准后参会人可以在日程里自己加人" if item["action"] == MEETING_CREATE else "要由提出人告诉他们")]
           if item["guests"] else []),
         *([f"注意：{names(item['busy'])} 那时有别的安排"] if item["busy"] else []),
-        *([f"注意：没有查到 {names(item['unseen'])} 的忙闲"] if item["unseen"] else []),
+        *([f"注意：没有查到 {names(item['unseen'])} 的任何安排，可能那时有空，也可能是我看不到"] if item["unseen"] else []),
         *item["notes"],
         f"提出人：{item['requester'] or item['requester_open_id']}",
         f"来源群：{group_name(item['group_id'])}",
