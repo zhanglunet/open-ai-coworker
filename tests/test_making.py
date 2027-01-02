@@ -64,7 +64,15 @@ class ParseTest(unittest.TestCase):
             self.assertEqual(parse_request(said), SLIDES, said)
         for said in ("做信息图：需求怎么上线", "画一张流程图：先评审再开发", "把上面的数据画成条形图", "画图：各组工单", "做张图片：新人须知"):
             self.assertEqual(parse_request(said), IMAGE, said)
-        for said in ("能做 PPT 吗", "做 PPT，怎么收费？", "PPT 谁来做", "把上面说的做成 PPT 了吗", "谁负责做 PPT：小李还是小王",
+        for said in ("根据上面的讨论做个PPT", "把这周的进展做个PPT", "把这周进展做成 PPT 给我", "做一份三页的PPT：订单改版", "做PPT 订单改版",
+                     "做个关于新人培训的PPT", "做一份新人入职 PPT", "可以帮我把上面的内容做成PPT吗？", "能帮我做个 PPT 吗？主题是订单改版",
+                     "把上面说的做成ppt可以吗", "把上面说的做成 PPT 谢谢", "PPT：订单改版"):
+            self.assertEqual(parse_request(said), SLIDES, said)
+        for said in ("用上面的数据画个柱状图", "把各组工单数做成图表"):
+            self.assertEqual(parse_request(said), IMAGE, said)
+        for said in ("你能不能做 PPT", "做 PPT 怎么收费", "根据上面的讨论，谁来做 PPT", "不要把上面的内容做成 PPT", "怎么把上面的内容做成 PPT",
+                     "小李把方案做成 PPT 了", "做了一份订单 PPT", "做一份 PPT 的人是谁", "PPT：谁来做？", "为什么要做 PPT：浪费时间",
+                     "能做 PPT 吗", "做 PPT，怎么收费？", "PPT 谁来做", "把上面说的做成 PPT 了吗", "谁负责做 PPT：小李还是小王",
                      "把这件事建成任务", "上次的图在哪", "做图表分析", ""):
             self.assertIsNone(parse_request(said), said)
 
@@ -91,6 +99,11 @@ class ParseTest(unittest.TestCase):
         with self.assertRaises(ModelError):
             image_content(chart(版式="饼图"), 0)
 
+    def test_limits_count_width(self):
+        """英文和数字窄，两个才占一个字的位置。"""
+        text = "Upgrade order-service to v2.10.3, then rerun the nightly job"
+        self.assertEqual(slides_content(deck(页=[{**deck()["页"][0], "要点": [text + "!" * 10]}]), 0)["pages"][0]["bullets"], [text + "!" * 10])
+
     def test_declined_with_fixed_words(self):
         with self.assertRaises(ValueError) as caught:
             making.parse_plan('{"操作": "不做", "原因": "画不了"}', IMAGE, 0)
@@ -112,7 +125,8 @@ class ParseTest(unittest.TestCase):
 
     def test_numbers_not_in_the_messages(self):
         content = slides_content(deck(), 0)
-        self.assertEqual(unsaid_numbers(SLIDES, content, ["完成了百分之六十"]), ["60"])
+        self.assertEqual(unsaid_numbers(SLIDES, content, ["完成了一大半，十分顺利"]), ["60"])
+        self.assertEqual(unsaid_numbers(SLIDES, content, ["完成了百分之六十"]), [])  # 转写和口语里常写成汉字
         self.assertEqual(unsaid_numbers(SLIDES, content, ["联调到 60% 了"]), [])
         image = image_content(chart(), 0)
         self.assertEqual(unsaid_numbers(IMAGE, image, ["一组 42 单"]), ["17.5"])
@@ -338,12 +352,50 @@ class EndToEndTest(TaskingEndToEnd):
         self.assertEqual((self.works(), self.uploads, len(self.store.drafts.list())), ([], [], 1))
 
     def test_failures_told_to_requester(self):
-        with self.model({"操作": "不做", "原因": "没有内容"}, "不是 JSON", deck(标题="长" * 31)), \
+        with self.model({"操作": "不做", "原因": "没有内容"}, "不是 JSON", "不是 JSON", deck(标题="长" * 31), deck(标题="长" * 31)), \
                 self.running_server("--auto-draft") as post:
             for number, told in enumerate(("没有找到可以写进去的内容", "整理时出错", "超过 30 字")):
                 self.ask(post, message_id=f"om_{number}")
                 self.wait_for(lambda: any(told in text for text in self.private("ou_a")))
         self.assertEqual((self.works(), self.uploads), ([], []))
+
+    def test_too_long_is_rewritten_once(self):
+        with self.model(deck(标题="长" * 31), deck()), self.running_server("--auto-draft") as post:
+            self.ask(post)
+        self.assertEqual(len(self.cards()), 1)
+        first, second = (json.loads(json.loads(call[2])["messages"][1]["content"]) for call in self.calls)
+        self.assertNotIn("要改的地方", first)
+        self.assertIn("长" * 31, second["要改的地方"])
+        self.assertIn("长" * 31, second["上次的输出"])
+        self.assertEqual(second["要求"], first["要求"])
+
+    def test_too_many_pages_is_not_rewritten(self):
+        with self.model(deck(页=deck()["页"] * 4), deck()), self.running_server("--auto-draft") as post:
+            self.ask(post)  # 改写就得丢内容，由提出人决定要哪些
+            self.wait_for(lambda: self.private("ou_a"))
+        self.assertIn("超过 10 个", self.private("ou_a")[-1])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_own_reply_is_material(self):
+        """先整理出会议结论，再回复那条说「做成 PPT」。"""
+        drafts = self.store.drafts
+        for group, answer_to, text in (("g1", "", "会上定了：一月先上线搜索"), ("g2", "", "别的群的回复"), ("g1", "ou_x", "私聊给本人的")):
+            draft = drafts.add(text, group, created_by="小同", **({"answer_to": answer_to} if answer_to else {}))
+            drafts.approve(draft["id"], "王经理")
+            drafts.mark_sent(draft["id"], "小同", message_id=f"om_{group}{answer_to}")
+        with self.model(deck()), self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 做成 PPT", reply_to="om_g1")
+        material = json.loads(json.loads(self.calls[0][2])["messages"][1]["content"])
+        said, = material["群消息"]
+        self.assertEqual((said["内容"], material["所回复的消息"]), ("会上定了：一月先上线搜索", said["编号"]))
+        self.assertIn("AI 同事", said["发言人"])
+
+    def test_minutes_link_is_explained(self):
+        with self.model(deck()), self.running_server("--auto-draft") as post:
+            self.ask(post, "@_user_1 做 PPT：https://example.feishu.cn/" + "minutes/" + "a" * 24)
+            self.wait_for(lambda: self.private("ou_a"))
+        self.assertIn("不会打开妙记", self.private("ou_a")[-1])
+        self.assertEqual(self.calls, [])
 
     def test_no_drawing_component(self):
         with mock.patch.object(making, "missing", lambda: "安装 requirements-images.txt"), \

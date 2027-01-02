@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Collection
 
@@ -262,8 +263,8 @@ class DraftQueue:
         """回复某条消息的草稿，或某次定时运行的草稿。"""
         return self._find_source(self._load(), source)
 
-    def mark_sent(self, draft_id: str, actor: str, detail: str = "", **identity) -> dict:
-        """发送成功后标记 sent。只有 sendable 可标记，防重复发。"""
+    def mark_sent(self, draft_id: str, actor: str, detail: str = "", message_id: str = "", **identity) -> dict:
+        """发送成功后标记 sent。只有 sendable 可标记，防重复发。message_id 是发出的那条消息，之后有人回复它时据此找到原文。"""
         with file_lock(self.path):
             drafts = self._load()
             draft = self._find(drafts, draft_id)
@@ -274,6 +275,8 @@ class DraftQueue:
             draft["status"] = SENT
             draft["sent_by"] = actor
             draft["sent_at"] = utc_now_iso()
+            if message_id:
+                draft["sent_message_id"] = message_id
             self._save(drafts)
         if self.audit is not None:
             self.audit.append(
@@ -281,6 +284,13 @@ class DraftQueue:
                 detail or f"group={draft['group_id']}", **identity,
             )
         return draft
+
+    def sent_to(self, group_id: str, max_age_seconds: float) -> list[dict]:
+        """近期发到这个群里的，按发出的时间从早到晚。私聊发给提问人的不算。"""
+        since = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+        return sorted((d for d in self._load() if d["status"] == SENT and d["group_id"] == group_id
+                       and not d.get("answer_to") and datetime.fromisoformat(d["sent_at"]) >= since),
+                      key=lambda d: datetime.fromisoformat(d["sent_at"]))
 
     def list(self, status: str | None = None) -> list[dict]:
         drafts = self._load()
@@ -323,9 +333,10 @@ def send_draft(
             raise ValueError("草稿含未经允许的 @ 标签，请重新录入")  # 旧数据
         detail, dedup_key = f"group={draft['group_id']} via={adapter.name}", f"draft-{draft['id']}"
         if draft.get("answer_to"):
-            adapter.send_private_text(draft["answer_to"], draft["content"], dedup_key=dedup_key)
+            sent = adapter.send_private_text(draft["answer_to"], draft["content"], dedup_key=dedup_key)
             detail += f" answer_to={draft['answer_to']}"
         else:
             options = {"reply_to": draft["reply_to"]} if draft.get("reply_to") else {}
-            adapter.send_text(draft["group_id"], draft["content"], dedup_key=dedup_key, **options)
-        return queue.mark_sent(draft_id, actor, detail=detail, **identity)
+            sent = adapter.send_text(draft["group_id"], draft["content"], dedup_key=dedup_key, **options)
+        return queue.mark_sent(
+            draft_id, actor, detail=detail, message_id=str((sent or {}).get("message_id") or ""), **identity)

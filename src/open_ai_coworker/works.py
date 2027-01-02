@@ -40,29 +40,57 @@ FIXED_KEYS = ("id", "uuid", "message_id", "group_id", "requester_open_id", "kind
               "content", "footer", "notes", "sources", "filename", "sha256")
 _PRIVATE = {"request": "", "content": {}, "notes": [], "sources": []}
 
-_POLITE = r"(?:请|麻烦)?(?:你|帮我|帮忙|帮|替我|给我)*(?:再)?"
-_MAKE = r"(?:制作|生成|整理|做|画|出|写|弄)(?:成|出)?(?:一下|一份|一个|一张|一套|个|份|张|套)?\s*"
-_TURN = r"(?:做成|整理成|生成|写成|画成|变成|改成|转成)(?:一份|一个|一张|一套|个|份|张|套)?\s*"
-_WHAT = {
-    SLIDES: r"(?:\d{1,2}\s*页(?:的|左右的)?\s*)?(?:PPT|幻灯片|演示文稿)",
-    IMAGE: r"(?:信息图|流程图|条形图|柱状图|图片|图)",
+_POLITE = r"(?:请|麻烦|辛苦|能不能|能否|可不可以|可以|能|你|帮我|帮忙|帮|替我|给我|给大家|再|来)*\s*"
+# 「根据上面的讨论做个 PPT」里说明用什么材料的半句
+_BASIS = r"(?:(?:根据|按照|按|基于|参考|参照|用|拿)[^？?。！!\n谁怎]{1,80}?[，,]?\s*)?"
+_COUNT = r"(?:一下|[一两]?(?:份|个|张|套))"
+_MAKE = rf"(?:制作|生成|整理|做|画|出|写|弄)(?:成|出)?{_COUNT}?\s*"
+_TURN = rf"(?:做成|整理成|生成|写成|画成|变成|改成|转成){_COUNT}?\s*"
+_KINDS = {
+    SLIDES: (r"(?:PPT|幻灯片|演示文稿)(?:文件|文档)?", ""),
+    IMAGE: (r"(?:信息图|流程图|条形图|柱状图|图表)", r"(?:图片|图)"),
 }
-_END = r"[\s。.!！]*"
-_PATTERNS = [(kind, re.compile(pattern, re.DOTALL | re.IGNORECASE)) for kind, what in _WHAT.items() for pattern in (
-    _POLITE + _MAKE + what + r"\s*[：:，,\n].*\S.*",
-    _POLITE + r"把.{1,200}?" + _TURN + what + r"(?:\s*[：:，,\n].*|" + _END + ")",
-    _POLITE + "(?:" + _MAKE + "|" + _TURN + ")" + what + _END,
-)]
+_NAMES = "(?:" + "|".join(part for names in _KINDS.values() for part in names if part) + ")"
+# 名词前面的说明：「三页的」「关于新人培训的」，或有量词的「一份新人入职」
+_ABOUT = r"[^，,。？?！!：:\n]{1,40}?"
+_PAGES = r"\d{1,2}\s*页(?:的|左右的|以内的)?\s*"
+_ASK = r"(?:可以吗|可以么|好吗|行吗|好不好|行不行)[\s。.!！?？]*$"
+_END = r"(?:[\s，,。.!！~]|谢谢|谢了|辛苦了|吧|哈|啊|呗|给我|发给?我|发到?群里|给大家)*"
+_MORE = r"(?:\s*[：:，,。\n].*\S.*|\s+(?![的了吗]|怎么|如何|谁|多少|要多久|什么时候).*\S.*|\s*(?:介绍|讲|关于|主题|内容|汇报|用来|用于|给).*\S.*)"
+
+
+def _patterns(named: str, bare: str) -> list[re.Pattern]:
+    any_name = f"(?:{named}|{bare})" if bare else named
+    what = f"(?:(?:{_PAGES})?{any_name}|{_ABOUT}的\\s*{named})"
+    counted = rf"(?:制作|生成|整理|做|画|出|写|弄)(?:成|出)?{_COUNT}\s*{_ABOUT}{named}"
+    return [re.compile(pattern, re.DOTALL | re.IGNORECASE) for pattern in (
+        rf"{_BASIS}{_POLITE}(?:{_MAKE}|{_TURN}){what}(?:{_END}|{_MORE})",
+        rf"{_BASIS}{_POLITE}{counted}(?:{_END}|{_MORE})",
+        rf"{_BASIS}{_POLITE}[把将].{{1,200}}?(?:{_MAKE}|{_TURN}){what}(?:{_END}|{_MORE})",
+        rf"{named}\s*[：:].*\S.*",
+    )]
+
+
+_PATTERNS = [(kind, pattern) for kind, names in _KINDS.items() for pattern in _patterns(*names)]
 
 
 def parse_request(text: str) -> str | None:
-    """「做 PPT：……」「把上面说的做成 PPT」「做信息图：……」：要做哪一种；其余返回 None，当普通提问。
+    """「做 PPT：……」「根据上面的讨论做个 PPT」「做信息图：……」：要做哪一种；其余返回 None，当普通提问。
 
-    只按固定说法识别，不调用模型。
+    只按说法识别，不调用模型。问会不会做、谁来做、怎么做的不算；客气地问「能帮我把……做成 PPT 吗」算。
     """
-    text = text.strip()
+    text = re.sub(_ASK, "", text.strip()).strip()
+    if re.match(r"(?:你|请问)?(?:能|可以|可不可以)", text):
+        # 「能帮我做个 PPT 吗？主题是……」说了内容，是要求；只问「能做 PPT 吗」不是
+        text = re.sub(r"吗\s*[？?，,。]?\s*(?=\S)", "，", text, count=1)
+        if re.search(r"[把将].+(?:成|个|份|张)", text):
+            text = re.sub(r"(?<!了)吗?\s*[？?]*$", "", text)
     if re.search(r"(?:[?？]|吗)$", text) and not re.search(r"[：:\n]", text):
         return None
+    if re.match(rf"{_NAMES}\s*[：:]", text, re.IGNORECASE) and re.search(r"[?？吗]$", text):
+        return None
+    if re.fullmatch(rf"(?:你|请问)?(?:能不能|能否|能|可不可以|可以){_POLITE}{_MAKE}{_NAMES}[\s。.!！?？]*", text, re.IGNORECASE):
+        return None  # 「你能不能做 PPT」
     return next((kind for kind, pattern in _PATTERNS if pattern.fullmatch(text)), None)
 
 

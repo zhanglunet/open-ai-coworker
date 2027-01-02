@@ -38,7 +38,14 @@ MAX_SOURCES = 5
 
 
 class TooMuch(ValueError):
-    """内容放不下。说明可以直接告诉提出人。"""
+    """内容放不下。说明可以直接告诉提出人。
+
+    detail 指明是哪一处，只给模型看，有它的可以请模型改写一次；没有的改写就得丢内容，要由提出人决定。
+    """
+
+    def __init__(self, notice: str, detail: str = ""):
+        super().__init__(notice)
+        self.detail = detail
 
 
 def _drawn(char: str) -> str:
@@ -66,16 +73,18 @@ def _text(value: object, most: int, what: str, empty: bool = False) -> str:
     text = clean(value)
     if not text and not empty:
         raise ModelError(f"模型没有写{what}")
-    if len(text) > most:
-        raise TooMuch(f"{what}超过 {most} 字，版面放不下，请把内容说得更集中些")
+    if text_width(text) > most:  # 按占的宽度算，英文和数字约两个算一个字
+        raise TooMuch(f"{what}超过 {most} 字，版面放不下，请把内容说得更集中些", f"{what}超过 {most} 字：「{text}」")
     return text
 
 
-def _list(value: object, least: int, most: int, what: str) -> list:
+def _list(value: object, least: int, most: int, what: str, split: bool = False) -> list:
+    """split 表示超出的可以拆到另一页，不会丢内容。"""
     if not isinstance(value, list) or len(value) < least:
         raise ModelError("模型没有按要求的格式输出")
     if len(value) > most:
-        raise TooMuch(f"{what}超过 {most} 个，版面放不下，请分开做或说明只要哪些")
+        raise TooMuch(f"{what}超过 {most} 个，版面放不下，请分开做或说明只要哪些",
+                      f"{what}有 {len(value)} 个，超过 {most} 个，请拆成几页" if split else "")
     return value
 
 
@@ -93,7 +102,7 @@ def _sources(value: object, count: int) -> list[int]:
 
 
 def _bullets(value: object, most: int) -> list[str]:
-    return [_text(item, MAX_BULLET_CHARS, "一条要点") for item in _list(value, 1, most, "一页里的要点")]
+    return [_text(item, MAX_BULLET_CHARS, "一条要点") for item in _list(value, 1, most, "一页里的要点", split=True)]
 
 
 def _side(value: object) -> dict:
@@ -115,7 +124,7 @@ def _page(value: object, count: int) -> dict:
         head = [_text(cell, MAX_CELL_CHARS, "表头的一格")
                 for cell in _list(page.get("表头"), 2, MAX_COLUMNS, "表格的列")]
         rows = []
-        for row in _list(page.get("行"), 1, MAX_ROWS, "表格的行"):
+        for row in _list(page.get("行"), 1, MAX_ROWS, "表格的行", split=True):
             if not isinstance(row, list) or len(row) != len(head):
                 raise ModelError("模型给的表格每行的列数不一致")
             rows.append([_text(cell, MAX_CELL_CHARS, "表格的一格", empty=True) for cell in row])
@@ -191,6 +200,35 @@ def outline(kind: str, content: dict) -> list[str]:
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
+# 单独一个字的多半不是数（「一起」「十分」），后面跟着这些单位才算
+_CHINESE_NUMBER = re.compile(r"[零一二两三四五六七八九十百千]{2,}|[一二两三四五六七八九十百千](?=[月号日点万亿倍成])")
+_DIGITS = {char: n for n, chars in enumerate(("零", "一", "二两", "三", "四", "五", "六", "七", "八", "九")) for char in chars}
+_UNITS = {"十": 10, "百": 100, "千": 1000}
+
+
+def chinese_number(text: str) -> int | None:
+    """「三十五」「一百二十」写成数字；认不出的返回 None。到千为止，后面的万、亿当单位看。"""
+    total, digit = 0, None
+    if not text or any(char not in _DIGITS and char not in _UNITS for char in text):
+        return None
+    if all(char in _DIGITS for char in text):  # 一个字，或「二零二六」这样逐字念的
+        return int("".join(str(_DIGITS[char]) for char in text))
+    for char in text:
+        if char in _DIGITS:
+            digit = _DIGITS[char]
+        else:
+            total += (1 if digit is None else digit) * _UNITS[char]
+            digit = None
+    return total + (digit or 0)
+
+
+def missing_numbers(texts: list[str], said: list[str]) -> list[str]:
+    """texts 里有、原话里找不到的数字；原话里写成「三十」的也算说过。"""
+    spoken = {n for text in said for n in _numbers(text)}
+    spoken |= {str(chinese_number(n)) for text in said for n in _CHINESE_NUMBER.findall(text)}
+    return list(dict.fromkeys(n for text in texts for n in _numbers(text) if n not in spoken))
+
+
 def _numbers(text: str) -> list[str]:
     text = unicodedata.normalize("NFKC", text)
     return [number_text(Decimal(n)) for n in _NUMBER.findall(re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text))]
@@ -211,10 +249,13 @@ def unsaid_numbers(kind: str, content: dict, said: list[str]) -> list[str]:
                 texts += [side["title"], *side["bullets"]]
             for row in [page.get("head", []), *page.get("rows", [])]:
                 texts += row
-    spoken = {n for text in said for n in _numbers(text)}
-    return list(dict.fromkeys(n for text in texts for n in _numbers(text) if n not in spoken))
+    return missing_numbers(texts, said)
+
+
+_WIDE = frozenset("MWmw@%&")
 
 
 def text_width(text: str) -> float:
     """大约几个汉字宽。"""
-    return sum(1 if unicodedata.east_asian_width(char) in "WF" else 0.56 for char in text)
+    return sum(1 if unicodedata.east_asian_width(char) in "WFA" else 0.85 if char in _WIDE
+               else 0.68 if char.isupper() else 0.56 for char in text)

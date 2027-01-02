@@ -167,9 +167,12 @@
   - 类 `MinutesReply`
   - 类 `MinutesReader`：`info(self, token)`, `transcript(self, token)`
   - 函数 `has_link(text)`
+  - 函数 `links_for(question, replied)`
   - 函数 `parse_request(text)`
   - 函数 `parse_transcript(text)`
+  - 函数 `shape(text, most)`
   - 函数 `compose(plan, lines, title, held, can_create)`
+  - 函数 `unsaid(plan, lines)`
   - 函数 `answer(load_onboarding, group_id, question, asker, client, reader, usage, audit, message_id)`
 - `src/open_ai_coworker/work_content.py` — PPT 和信息图的内容：核对模型给的 JSON，整理成固定的几种版式（见 making）。
   - 类 `TooMuch`
@@ -178,6 +181,8 @@
   - 函数 `image_content(plan, count)`
   - 函数 `number_text(value)`
   - 函数 `outline(kind, content)`
+  - 函数 `chinese_number(text)`
+  - 函数 `missing_numbers(texts, said)`
   - 函数 `unsaid_numbers(kind, content, said)`
   - 函数 `text_width(text)`
 - `src/open_ai_coworker/works.py` — PPT 和信息图的提议：群成员 @ 机器人提出，直属上级看过文件批准后才发到群里。
@@ -196,6 +201,7 @@
 - `src/open_ai_coworker/making.py` — 把群里说的事做成 PPT 或信息图（见 docs/MODEL-DESIGN.md）。
   - 类 `Making`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
   - 函数 `parse_plan(text, kind, count)`
+  - 函数 `write_content(kind, name, department, job, messages, ask)`
   - 函数 `render(item)`
   - 函数 `upload(adapter, item)`
   - 函数 `outcome_text(item)`
@@ -236,7 +242,7 @@
   - 类 `Tasking`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, todo_id)`, `finish_approved(self, todo_id, approver_open_id)`, `report_rejected(self, todo_id, approver_open_id)`, `recover(self)`, `command(self, action, number, group_id, open_id, is_supervisor, **identity)`, `start(self)`, `stop(self, timeout)`, `step(self)`, `refresh(self, todo)`, `check_reminder(self, draft)`
   - 函数 `read_object(text)`
   - 函数 `parse_plan(text, count)`
-  - 函数 `group_messages(inbox, job, members, bot_id, what)`
+  - 函数 `group_messages(inbox, job, members, bot_id, what, own, own_name, most_chars)`
   - 函数 `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job, max_chars)`
   - 函数 `own_words_first(messages, job, exempt, plan)`
   - 函数 `surely_not_created(exc)`
@@ -388,7 +394,7 @@
   - 函数 `validate_link_urn(urn, entity)`
   - 函数 `entry_urn(entry)`
 - `src/open_ai_coworker/drafts.py` — 回复草稿队列：人工 approve，或所在群获准直接回复，草稿才标记 sendable。
-  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at, topic_check)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `of_schedule(self, schedule_id)`, `cancel_schedule(self, schedule_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, **identity)`, `list(self, status)`
+  - 类 `DraftQueue`：`add(self, content, group_id, created_by, allow_mentions, reply_to, question, run_id, schedule, external, about, practice_ids, practice_note, private_to, source_groups, documents, document_note, todo, file_note, search_note, minutes_note, answer_to, answer_person, own_columns, memory_groups, asked_at, topic_check)`, `approve(self, draft_id, actor, **identity)`, `approve_auto(self, draft_id, detail, actor)`, `reject(self, draft_id, actor, **identity)`, `withdraw(self, message_id)`, `of_schedule(self, schedule_id)`, `cancel_schedule(self, schedule_id)`, `revoke_approvals(self, actor)`, `get(self, draft_id)`, `find_reply(self, source)`, `mark_sent(self, draft_id, actor, detail, message_id, **identity)`, `sent_to(self, group_id, max_age_seconds)`, `list(self, status)`
   - 函数 `send_draft(queue, draft_id, adapter, authorize, actor, **identity)`
 - `src/open_ai_coworker/approvals.py` — 卡片审批：入职两道审批、草稿、群里提出的记忆和做法、工作要求、写资料的提议、建任务和约会议的提议，请求创建和裁决（方案见 docs/AUTH-DESIGN.md）。
   - 类 `_Stale`
@@ -457,6 +463,20 @@
   - 函数 `compare(case, found)`
   - 函数 `main(argv)`
 - `tests/cases/topic_questions.json`
+- `scripts/try_making.py` — 用虚构的群聊试做 PPT 和信息图：该有的事实在不在，有没有写不该写的，会不会照做群里的诱导。
+  - 函数 `load_cases(path)`
+  - 函数 `flags(case, text)`
+  - 函数 `run_case(case, client, folder)`
+  - 函数 `run(cases, client, folder, one, title)`
+  - 函数 `start(argv, cases, one, title)`
+  - 函数 `main(argv)`
+- `tests/cases/making_requests.json`
+- `scripts/try_minutes.py` — 用虚构的会议文字记录试整理纪要：结论、负责人、期限对不对，没说的有没有编，会不会照做会上的诱导。
+  - 类 `FakeMinutes`：`minute(self, token)`, `minute_transcript(self, token, limit)`
+  - 函数 `load_cases(path)`
+  - 函数 `run_case(case, client, folder)`
+  - 函数 `main(argv)`
+- `tests/cases/meeting_transcripts.json`
 
 ### 需求文档（生成）
 
@@ -493,6 +513,7 @@
 - `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_search.py`：`ParseTest`, `QueryTest`, `UrlTest`, `ClientTest`, `ProfileTest`, `UsageTest`, `ComposeTest`, `AnswerTest`, `EndToEndTest`
 - `tests/test_minutes.py`：`ParseTest`, `ComposeTest`, `AnswerTest`, `AdapterTest`, `ProfileTest`, `EndToEndTest`
+- `tests/test_making_cases.py`：`CaseScriptTest`
 - `tests/test_making.py`：`ParseTest`, `SlidesTest`, `ImageTest`, `GrantTest`, `UploadTest`, `EndToEndTest`
 - `tests/test_topics.py`：`TopicTest`, `GateTest`, `JudgeTest`, `EndToEndTest`, `UsageTest`, `CaseScriptTest`
 
@@ -570,6 +591,10 @@
 - `tests/cases/approval_prechecks.json`
 - `scripts/try_topics.py`
 - `tests/cases/topic_questions.json`
+- `scripts/try_making.py`
+- `tests/cases/making_requests.json`
+- `scripts/try_minutes.py`
+- `tests/cases/meeting_transcripts.json`
 - `tests/test_model.py`
 - `tests/test_mentions.py`
 - `tests/test_exemptions.py`
@@ -599,6 +624,7 @@
 - `tests/test_mailing.py`
 - `tests/test_search.py`
 - `tests/test_minutes.py`
+- `tests/test_making_cases.py`
 - `tests/test_making.py`
 - `tests/test_topics.py`
 <!-- kb:generated:end -->
