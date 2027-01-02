@@ -201,6 +201,9 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(minutes._assignee(item, lines[:1], {"王芳", "李小明"}), "李小明")
         self.assertEqual(minutes._assignee(item, lines[:1], {"张小明", "李小明"}), "")  # 有两位小明
         self.assertEqual(minutes._assignee(item, lines[:1], {"王芳"}), "")
+        for said, who in (("王小明负责写接口文档", ""), ("文档请小明写", "李小明"), ("那好，小明来写", "李小明"), ("王小明和小明一起写", "李小明")):
+            with self.subTest(said=said):  # 「王小明」是没参会的另一个人
+                self.assertEqual(minutes._assignee(item, [Line("王芳", "00:01", said)], {"王芳", "李小明"}), who)
 
     def test_numbers_not_in_the_cited_words(self):
         lines = [Line("王芳", "00:01", "预算三十万"), Line("王芳", "00:02", "先做 2 期")]

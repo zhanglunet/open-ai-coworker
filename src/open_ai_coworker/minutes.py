@@ -262,19 +262,25 @@ def _cite(sources: list[Line]) -> str:
     return f"〔{'、'.join(times)}〕" if times else ""
 
 
-def _called(name: str, speakers: set[str]) -> set[str]:
-    """大家可能怎么叫他：全名，以及参会的人里只有一位这样叫时的「小明」。"""
+# 「小明」前面是这些字或标点、句首时，才是单说名字；「王小明」说的是另一个人
+_BEFORE_NAME = r"(?:^|[^\u4e00-\u9fff]|[请让叫由给和跟找问要等是归那就])"
+
+
+def _named(name: str, speakers: set[str], text: str) -> bool:
+    """这句话有没有点到他：全名，或参会的人里只有一位这样叫时的「小明」。"""
+    if name in text:
+        return True
     short = name[-2:]
-    if re.fullmatch(r"[\u4e00-\u9fff]{3,4}", name) and name in speakers and sum(s.endswith(short) for s in speakers) == 1:
-        return {name, short}
-    return {name}
+    return (re.fullmatch(r"[\u4e00-\u9fff]{3,4}", name) is not None and name in speakers
+            and sum(s.endswith(short) for s in speakers) == 1
+            and re.search(_BEFORE_NAME + re.escape(short), text) is not None)
 
 
 def _assignee(item: dict, sources: list[Line], speakers: set[str]) -> str:
     """只认依据里点到名的，或者说了「我」的那位发言人。"""
     name = _clean(item.get("负责人"), 40).lstrip("@")
     plain = _plain(name)
-    if plain and any(any(called in _plain(line.text) for called in _called(plain, speakers)) or (_plain(line.speaker) == plain and "我" in line.text)
+    if plain and any(_named(plain, speakers, _plain(line.text)) or (_plain(line.speaker) == plain and "我" in line.text)
                      for line in sources):
         return name
     return ""
