@@ -168,11 +168,20 @@ class ComposeTest(unittest.TestCase):
             ("这周五之前", "2027-01-01"), ("下周三给你", "2027-01-06"), ("下下周一", "2027-01-11"), ("周日", "2027-01-03"),
             ("明天", "2026-12-29"), ("大后天", "2026-12-31"), ("1 月 15 日前", "2027-01-15"), ("十二月三十号", "2026-12-30"),
             ("周一", None), ("上周五", None), ("周三或者周五", None), ("明天或者周五", None), ("月底", None), ("20 号", None),
-            ("二月三十号", None), ("尽快", None),
+            ("二月三十号", None), ("尽快", None), ("2027年12月31日前", "2027-12-31"), ("明年 12 月 31 日", "2027-12-31"),
+            ("二零二七年一月五号", "2027-01-05"), ("最晚明天下午 3 点", "2026-12-29"), ("去年 1 月 5 日", None),
+            ("明天起三天内", None), ("明天或者后天", None), ("下周三以后", None), ("周三到周五", None),
         ):
             with self.subTest(said=said):
                 found = minutes._resolve(said, date(2026, 12, 28))
                 self.assertEqual(found and found.isoformat(), day)
+
+    def test_more_than_one_day_is_left_unsure(self):
+        lines = [Line("李小明", "00:01", "我明天起三天内给，或者明天或者后天，不行就周三到周五，两周内一定好")]
+        for said, due in (("明天起三天内", "2026-12-31"), ("明天或者后天", "2026-12-30"), ("周三到周五", "2027-01-01")):
+            with self.subTest(said=said):  # 不能悄悄换成其中一天
+                self.assertEqual(minutes._deadline({"期限": due, "期限原话": said}, lines, HELD), f"会上说「{said}」，哪一天没对上")
+        self.assertIn("2027-01-11", minutes._deadline({"期限": "2027-01-11", "期限原话": "两周内"}, lines, HELD))
 
     def test_dates_checked_against_the_words(self):
         for said, day, right in (

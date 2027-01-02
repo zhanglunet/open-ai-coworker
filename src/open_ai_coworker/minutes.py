@@ -312,27 +312,44 @@ def _matches(said: str, due: date, held: date | None) -> bool:
     return not weekdays or (due - held).days <= 7  # 只说「周五」，是最近的那个
 
 
-def _resolve(said: str, held: date) -> date | None:
-    """「这周五之前」「下周三」「明天」「20 号」是哪一天，由程序算；说法不止一种意思的返回 None，用模型推算的。"""
+_NUMBER = r"(\d{1,2}|[一二三四五六七八九十]{1,3})"
+_MONTH_DAY = re.compile(rf"(?:(\d{{4}}|[零一二三四五六七八九]{{4}})年|(今年|明年|后年))?{_NUMBER}月{_NUMBER}[号日]?")
+_NEAR_DAY = re.compile("|".join(word for word, _ in _NEAR_DAYS))
+_WEEKDAY = re.compile(r"([上下]+|[这本])?个?(?:周|星期|礼拜)([一二三四五六日天])")
+# 一个日期之外还有这些，就不是单单那一天：「明天起三天内」「周三或者周五」「下周三以后」
+_MORE_THAN_A_DAY = re.compile(r"[起或后内至到隔年月周天日号]|开始|还是|星期|礼拜|[这那]之间")
+
+
+def _day_in(said: str) -> re.Match | None:
+    """原话里的第一个日期：几月几日、明天这类，或星期几。"""
+    return _MONTH_DAY.search(said) or _NEAR_DAY.search(said) or _WEEKDAY.search(said)
+
+
+def _more_than_a_day(said: str) -> bool:
+    """说了某一天，但前后的话改了意思，不能当成就是那一天。"""
     said = _plain(said)
-    number = r"(\d{1,2}|[一二三四五六七八九十]{1,3})"
-    try:
-        if dates := re.findall(number + "月" + number + r"[号日]?", said):
-            if len(dates) > 1:
-                return None
-            due = date(held.year, _number(dates[0][0]), _number(dates[0][1]))
-            return due.replace(year=held.year + 1) if (held - due).days > 180 else due  # 年底说的「1 月 5 日」
-        if re.search(number + "[号日]", said):
+    found = _day_in(said)
+    return found is not None and _MORE_THAN_A_DAY.search(said[:found.start()] + "，" + said[found.end():]) is not None
+
+
+def _resolve(said: str, held: date) -> date | None:
+    """「这周五之前」「下周三」「明天」「1 月 15 日」是哪一天，由程序算；分不清的返回 None，用模型推算的。"""
+    said = _plain(said)
+    found = _day_in(said)
+    if found is None or _more_than_a_day(said):
+        return None
+    if found.re is _MONTH_DAY:
+        year, which, month, day = found.groups()
+        try:
+            start = _number(year) if year else held.year + ("今年", "明年", "后年").index(which or "今年")
+            due = date(start, _number(month), _number(day))
+            # 没说年份时，年底说的「1 月 5 日」是明年的
+            return due.replace(year=held.year + 1) if not year and not which and (held - due).days > 180 else due
+        except ValueError:
             return None
-    except (TypeError, ValueError):
-        return None
-    near = [days for word, days in _NEAR_DAYS if word in said][:1]
-    weekdays = re.findall(r"((?:[上下]+|[这本])?)个?(?:周|星期|礼拜)([一二三四五六日天])", said)
-    if len(near) + len(weekdays) != 1:
-        return None
-    if near:
-        return held + timedelta(days=near[0])
-    which, weekday = weekdays[0]
+    if found.re is _NEAR_DAY:
+        return held + timedelta(days=dict(_NEAR_DAYS)[found[0]])
+    which, weekday = found[1] or "", found[2]
     day = held - timedelta(days=held.weekday()) + timedelta(days="一二三四五六日".index(weekday.replace("天", "日")))
     if "上" in which or (not which and day <= held):  # 只说「周一」而今天就是周一，分不清
         return None
@@ -352,7 +369,7 @@ def _deadline(item: dict, sources: list[Line], held: float) -> str:
         due = ""
     if day and (exact := _resolve(said, day)) and (not due or due_day(due) != exact):
         due = exact.isoformat()  # 模型算星期几常常算错，以程序算的为准
-    if not due or (day and due_day(due) < day) or not _matches(said, due_day(due), day):
+    if not due or _more_than_a_day(said) or (day and due_day(due) < day) or not _matches(said, due_day(due), day):
         return unsure
     return f"{due_text(due)}（会上说「{said}」）"
 
