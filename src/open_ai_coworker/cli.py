@@ -141,7 +141,7 @@ from .requirements import PENDING as REQUIREMENTS_PENDING
 from .schedules import ScheduleStore, describe, next_time
 from .scheduling import Scheduling
 from .storage import private_opener, tighten
-from .tasking import Tasking, todo_line
+from .tasking import REPLY_LOOKBACK_SECONDS, Tasking, todo_line
 from .tasknet import (
     DeploymentConfig,
     TasknetClient,
@@ -167,7 +167,7 @@ from .search_service import (
 )
 from .minutes import (
     MinutesReader, answer as answer_from_minutes, has_link as has_minutes_link,
-    parse_request as parse_minutes_request, parse_transcript,
+    links_for as minutes_links_for, parse_request as parse_minutes_request, parse_transcript, shape,
 )
 from .topics import Topic, confirmers, describe_topics, edit_topics, is_flagged, needs_confirmation
 from .usage import DAY, MONTH, PRICES_ENV, PURPOSE_NAMES, SCHEDULE, TRY, Call, UsageLog
@@ -1944,8 +1944,9 @@ def _making(
     store: Store, adapter: FeishuAdapter, inbox: Inbox, notify, bot_id: Callable[[], str] = str,
 ) -> Making:
     return Making(
-        store.works, store.coworker, adapter, inbox,
-        lambda: ModelClient.from_env(store.coworker.load().profile.model_name),
+        store.works, store.drafts, store.coworker, adapter, inbox,
+        # 一份 PPT 的内容比回答长得多，按较长的时限等
+        lambda: ModelClient.from_env(store.coworker.load().profile.model_name, background=True),
         lambda: UsageLog.from_env(store.dir / "usage.jsonl"),
         lambda item: _deliver(store, adapter, store.approvals.create_work(
             item["id"], item["requester"] or item["requester_open_id"])),
@@ -2185,6 +2186,9 @@ def cmd_minutes(store: Store, args: argparse.Namespace) -> int:
         lines = parse_transcript(text)
         print(f"文字记录：读得到，{len(text)} 字，{len(lines)} 段；"
               f"认出发言人和时间的有 {sum(bool(line.speaker) for line in lines)} 段")
+        if not any(line.speaker for line in lines):
+            print("没有认出发言人。开头几行是这样的（字已换成「字」和 x，不含内容，可以直接反馈）：")
+            print("\n".join(f"  {row}" for row in shape(text)))
     except (FeishuError, OSError, ValueError) as exc:
         notice = getattr(exc, "notice", "")
         print(f"没有读到：{exc}" + (f"。{notice}" if notice and notice != str(exc) else ""), file=sys.stderr)
@@ -2360,11 +2364,17 @@ def _serve(store: Store, args: argparse.Namespace) -> int:
         return True
 
     def about_minutes(message, queued: list) -> bool:
-        """「@机器人 妙记链接 ……」：排队读妙记，照常建草稿。群没有授权的，当普通提问，不会去读。"""
+        """「@机器人 妙记链接 ……」，或回复带链接的消息说「整理一下」：排队读妙记，照常建草稿。群没有授权的，当普通提问，不会去读。"""
         text = question_for(message, bot_id)
-        if (message.chat_id not in store.coworker.load().profile.minutes_groups
-                or not has_minutes_link(text)):
+        if not text or message.chat_id not in store.coworker.load().profile.minutes_groups:
             return False
+        if not has_minutes_link(text):  # 链接发在前一条、再回复它来提的
+            replied = next((r["text"] for r in inbox.recent(message.chat_id, 1, REPLY_LOOKBACK_SECONDS, wanted=lambda r:
+                            r.get("message_id") == message.reply_to)), "") if message.reply_to else ""
+            links = minutes_links_for(text, replied)
+            if not links:
+                return False
+            text = f"{text} {links}"
         if drafter.queue.add(message, text, minutes=True):
             queued.append(message)
             drafter.wake()

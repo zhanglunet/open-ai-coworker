@@ -163,18 +163,26 @@ def _find_assignee(name: str, job: dict, sources: list[dict], members: dict[str,
 
 def group_messages(
     inbox: Inbox, job: dict, members: dict[str, str], bot_id: str, what: str,
+    own: Callable[[float], list[dict]] = lambda age: [], own_name: str = "", most_chars: int = MAX_MESSAGE_CHARS,
 ) -> list[dict]:
-    """可以作为依据的群消息，从早到晚。明确回复的那条即使较早也带上，找不到时请提出人写明 what。"""
-    records = [r for r in inbox.recent(job["group_id"], MAX_MESSAGES + 1, LOOKBACK_SECONDS)
+    """可以作为依据的群消息，从早到晚。明确回复的那条即使较早也带上，找不到时请提出人写明 what。
+
+    own(秒数) 给出机器人自己近期发在这个群里的（收件箱里没有这些），发言人写 own_name。
+    """
+    def recent(most: int, age: float) -> list[dict]:
+        return sorted([*inbox.recent(job["group_id"], most, age), *own(age)],
+                      key=lambda r: datetime.fromisoformat(r["received_at"]))
+
+    records = [r for r in recent(MAX_MESSAGES + 1, LOOKBACK_SECONDS)
                if r.get("message_id") and r["message_id"] != job["message_id"]][-MAX_MESSAGES:]
     reply_to = job.get("reply_to")
     if reply_to and reply_to not in [r["message_id"] for r in records]:
-        older = inbox.recent(job["group_id"], 2000, REPLY_LOOKBACK_SECONDS)
+        older = recent(2000, REPLY_LOOKBACK_SECONDS)
         found = [r for r in older if r.get("message_id") == reply_to]
         if not found:
             raise ValueError(f"没有找到你回复的那条消息，请把{what}直接写出来")
         records = found + records
-    speakers: dict[str, str] = {}
+    speakers: dict[str, str] = {bot_id: own_name} if own_name else {}
     messages = []
     for record in records:
         text, sender = record["text"], record.get("sender_id", "")
@@ -185,7 +193,7 @@ def group_messages(
             "message_id": record["message_id"], "sender_id": sender, "time": sent_at(record),
             "mentions": list(mentions),
             "speaker": speakers.setdefault(sender, members.get(sender) or f"成员{len(speakers) + 1}"),
-            "text": clip(readable_mentions(text), MAX_MESSAGE_CHARS),
+            "text": clip(readable_mentions(text), most_chars),
         })
     return messages
 

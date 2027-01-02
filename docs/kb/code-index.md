@@ -73,13 +73,13 @@
 - `src/open_ai_coworker/mailing.py` — 读指定邮箱的邮件：列出、概括、拟回信（见 docs/MODEL-DESIGN.md）。
   - `Mail`, `Mailing`, `parse_request(text)`, `mail_code(mailbox, message_id)`, `parse_summary(text)`, `parse_reply(text)`, `check_reply(body, request, mail)`, `describe(mailboxes)`
 - `src/open_ai_coworker/making.py` — 把群里说的事做成 PPT 或信息图（见 docs/MODEL-DESIGN.md）。
-  - `Making`, `parse_plan(text, kind, count)`, `render(item)`, `upload(adapter, item)`, `outcome_text(item)`
+  - `Making`, `parse_plan(text, kind, count)`, `write_content(kind, name, department, job, messages, ask)`, `said_texts(job, messages)`, `render(item)`, `upload(adapter, item)`, `outcome_text(item)`
 - `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
   - `MeetingStore`, `parse_request(text)`, `parse_moment(text)`, `moment(timestamp)`, `offset_text(timestamp)`, `span_text(start, end, zone)`, `free_spans(busy, start, end)`, `suggest(spans, seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。
   - `AliasResolver`, `MemoryStore`, `validate_link_urn(urn, entity)`, `entry_urn(entry)`
 - `src/open_ai_coworker/minutes.py` — 会后读飞书妙记的文字记录，整理结论和待办，或回答提问（方案见 docs/MODEL-DESIGN.md）。
-  - `MinutesError`, `Line`, `MinutesReply`, `MinutesReader`, `has_link(text)`, `parse_request(text)`, `parse_transcript(text)`, `compose(plan, lines, title, held, can_create)`, `answer(load_onboarding, group_id, question, asker, client, reader, usage, audit, message_id)`
+  - `MinutesError`, `Line`, `MinutesReply`, `MinutesReader`, `has_link(text)`, `links_for(question, replied)`, `parse_request(text)`, `parse_transcript(text)`, `shape(text, most)`, `compose(plan, lines, title, held, can_create)`, `unsaid(plan, lines)`, `answer(load_onboarding, group_id, question, asker, client, reader, usage, audit, message_id)`
 - `src/open_ai_coworker/model.py` — 模型客户端：OpenAI 兼容的 chat/completions，纯标准库。
   - `ModelError`, `ModelConfigError`, `_Retryable`, `Completion`, `ModelClient`
 - `src/open_ai_coworker/notices.py` — 开通功能的群通知：授权生效后，在那个群里发一条固定文字，写明新开了什么、怎么用（见 docs/MODEL-DESIGN.md）。
@@ -125,7 +125,7 @@
 - `src/open_ai_coworker/storage.py` — 状态文件的跨进程锁、原子写与访问权限（纯标准库）。
   - `make_private_dir(path)`, `private_opener(path, flags)`, `tighten(directory, names)`, `file_lock(path, suffix)`, `write_json(path, data)`
 - `src/open_ai_coworker/tasking.py` — 把群里说定的事建成飞书任务，并跟进到办完（见 docs/MODEL-DESIGN.md）。
-  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job, max_chars)`, `own_words_first(messages, job, exempt, plan)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
+  - `Tasking`, `read_object(text)`, `parse_plan(text, count)`, `group_messages(inbox, job, members, bot_id, what, own, own_name, most_chars)`, `ask_model(coworker, onboarding, group_id, client, usage, instructions, material, purpose, job, max_chars)`, `own_words_first(messages, job, exempt, plan)`, `surely_not_created(exc)`, `todo_line(todo)`, `reminder_text(todo, key)`, `outcome_text(todo)`
 - `src/open_ai_coworker/tasknet.py` — 通用领单客户端：与任务网/AgentNet 结合的第一期实现。
   - `TasknetError`, `TasknetConfigError`, `TaskValidationError`, `DeploymentConfig`, `Task`, `Receipt`, `TaskTransport`, `HttpTaskTransport`, `OutboundPollTransport`, `DirectTransport`, `TaskStateStore`, `TasknetClient`, `transport_from_config(config)`, `default_executor(task)`
 - `src/open_ai_coworker/timers.py` — 群里提出的定时要求：群成员 @ 机器人说「明天早上 9 点提醒大家交周报」，直属上级批准后才设上。
@@ -147,7 +147,7 @@
 - `src/open_ai_coworker/web_pages.py` — 后台的五个页面和登录页，服务端拼出 HTML，不用脚本。见 docs/WEB-DESIGN.md。
   - `Html`, `join(*children)`, `tag(*children, **attrs)`, `document(title, body)`, `login_page(error)`, `message_page(title, text)`, `overview(view, params)`, `pending(view, params)`, `activity(view, params)`, `usage(view, params)`, `access(view, params)`, `render(view, path, params, name)`
 - `src/open_ai_coworker/work_content.py` — PPT 和信息图的内容：核对模型给的 JSON，整理成固定的几种版式（见 making）。
-  - `TooMuch`, `clean(value)`, `slides_content(plan, count)`, `image_content(plan, count)`, `number_text(value)`, `outline(kind, content)`, `unsaid_numbers(kind, content, said)`, `text_width(text)`
+  - `TooMuch`, `clean(value)`, `slides_content(plan, count)`, `image_content(plan, count)`, `number_text(value)`, `outline(kind, content)`, `chinese_number(text)`, `missing_numbers(texts, said)`, `unsaid_numbers(kind, content, said)`, `text_width(text)`
 - `src/open_ai_coworker/works.py` — PPT 和信息图的提议：群成员 @ 机器人提出，直属上级看过文件批准后才发到群里。
   - `WorkStore`, `parse_request(text)`
 - `src/open_ai_coworker/writing.py` — 群成员请 AI 同事写多维表格和云文档：整理成一条改动、送审、批准后写入（见 docs/MODEL-DESIGN.md）。
@@ -195,6 +195,7 @@
 - `tests/test_limited_documents.py`：`RuleTest`, `OwnRowsTest`, `EndToEndTest`
 - `tests/test_mailing.py`：`ParseTest`, `GrantTest`, `EndToEndTest`
 - `tests/test_making.py`：`ParseTest`, `SlidesTest`, `ImageTest`, `GrantTest`, `UploadTest`, `EndToEndTest`
+- `tests/test_making_cases.py`：`CaseScriptTest`
 - `tests/test_mentions.py`：`StripMentionsTest`, `DraftMentionTest`
 - `tests/test_minutes.py`：`ParseTest`, `ComposeTest`, `AnswerTest`, `AdapterTest`, `ProfileTest`, `EndToEndTest`
 - `tests/test_model.py`：`ModelClientTest`

@@ -182,6 +182,10 @@ REQUIREMENTS: list[dict] = [
             "tests/cases/approval_prechecks.json",
             "scripts/try_topics.py",
             "tests/cases/topic_questions.json",
+            "scripts/try_making.py",
+            "tests/cases/making_requests.json",
+            "scripts/try_minutes.py",
+            "tests/cases/meeting_transcripts.json",
         ],
         "tests": [
             "tests/test_model.py",
@@ -213,6 +217,7 @@ REQUIREMENTS: list[dict] = [
             "tests/test_mailing.py",
             "tests/test_search.py",
             "tests/test_minutes.py",
+            "tests/test_making_cases.py",
             "tests/test_making.py",
             "tests/test_topics.py",
         ],

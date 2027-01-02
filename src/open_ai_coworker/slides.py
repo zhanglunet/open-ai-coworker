@@ -33,8 +33,15 @@ def _fill(color: str) -> str:
     return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
 
 
+# 每段字都写明字体：只有标题会从母版继承，其余的由打开它的软件自己挑，同一页里就不一致。
+# panose 和 pitchFamily 说明是无衬线体，电脑上没装微软雅黑时照着挑相近的
+_FONT = ('<a:latin typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/>'
+         '<a:ea typeface="Microsoft YaHei" panose="020B0503020204020204" pitchFamily="34" charset="-122"/>'
+         '<a:cs typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/>')
+
+
 def _run(text: str, size: float, color: str, bold: bool = False) -> str:
-    return (f'<a:r><a:rPr lang="zh-CN" altLang="en-US" sz="{round(size * 100)}" b="{int(bold)}" dirty="0">{_fill(color)}</a:rPr>'
+    return (f'<a:r><a:rPr lang="zh-CN" altLang="en-US" sz="{round(size * 100)}" b="{int(bold)}" dirty="0">{_fill(color)}{_FONT}</a:rPr>'
             f"<a:t>{escape(text)}</a:t></a:r>")
 
 
@@ -107,11 +114,15 @@ def _lines(text: str, size: float, width: int) -> int:
     return max(1, math.ceil(text_width(text) * size * _POINT * 1.04 / width))
 
 
+def _height(items: list[str], width: int, size: int, gap: float) -> int:
+    used = sum(_lines(t, size, width - round(size * 1.1 * _POINT)) * size * 1.32 + size * gap for t in items)
+    return round(used * _POINT)
+
+
 def _fit(items: list[str], width: int, height: int, sizes: tuple[int, ...], gap: float) -> int:
     """放得下的最大字号；上限（见 work_content）保证最小的一定放得下。"""
     for size in sizes:
-        used = sum(_lines(t, size, width - round(size * 1.1 * _POINT)) * size * 1.32 + size * gap for t in items)
-        if used * _POINT <= height:
+        if _height(items, width, size, gap) <= height:
             return size
     return sizes[-1]
 
@@ -141,13 +152,20 @@ def _content_slide(page: dict, number: int, total: int, footer: str) -> str:
     slide.box("装饰线", _LEFT, 1307592, 594360, 45720, fill=ACCENT)
     height = _BOTTOM - _TOP
     if page["layout"] == BULLETS:
-        size = _fit(page["bullets"], _INNER, height, (24, 22, 20, 18, 16), 0.7)
-        slide.box("要点", _LEFT, _TOP, _INNER, height, _bullets(page["bullets"], size, 0.7))
+        few = len(page["bullets"]) <= 3  # 条数少就写大些、隔开些，免得挤在上面一角
+        gap = 1.0 if few else 0.7
+        size = _fit(page["bullets"], _INNER, height, (28, 24, 22, 20, 18, 16) if few else (24, 22, 20, 18, 16), gap)
+        slide.box("要点", _LEFT, _TOP, _INNER, height, _bullets(page["bullets"], size, gap))
     elif page["layout"] == COMPARE:
         gap, inset = 320040, 228600
         width = (_INNER - gap) // 2
         room = height - 2 * inset - 594360
-        size = min(_fit(side["bullets"], width - 2 * inset, room, (20, 18, 16, 14), 0.55) for side in page["sides"])
+        sizes = (24, 20, 18, 16, 14) if all(len(side["bullets"]) <= 3 for side in page["sides"]) else (20, 18, 16, 14)
+        size = min(_fit(side["bullets"], width - 2 * inset, room, sizes, 0.55) for side in page["sides"])
+        # 底色随内容多少变高矮，两边一样高
+        used = max(_height(side["bullets"], width - 2 * inset, size, 0.55) for side in page["sides"])
+        room = min(room, max(used, 1371600))
+        height = room + 2 * inset + 594360
         for n, side in enumerate(page["sides"]):
             x = _LEFT + n * (width + gap)
             slide.box("底色", x, _TOP, width, height, fill=PALE, rounded=True)
@@ -186,7 +204,7 @@ def _theme() -> str:
               "accent3": "D97706", "accent4": "7C3AED", "accent5": "DC2626", "accent6": MUTED,
               "hlink": ACCENT, "folHlink": "7C3AED"}
     scheme = "".join(f'<a:{name}><a:srgbClr val="{value}"/></a:{name}>' for name, value in colors.items())
-    font = '<a:latin typeface="Microsoft YaHei"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/>'
+    font = '<a:latin typeface="Arial"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/>'
     solid = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
     line = f'<a:ln w="9525" cap="flat" cmpd="sng" algn="ctr">{solid}<a:prstDash val="solid"/></a:ln>'
     return (f'{_HEAD}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="AI 同事"><a:themeElements>'

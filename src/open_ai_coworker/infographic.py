@@ -174,7 +174,10 @@ def _bars(canvas: _Canvas, y: int, content: dict) -> int:
         y += 56 + 28
     if canvas.draw is not None:
         canvas.draw.line([(left, y - 84 * len(items) - 8), (left, y - 20)], fill=MUTED, width=2)
-    return y - 28
+    y -= 28
+    if content.get("remark"):
+        y += 28 + canvas.text(_MARGIN, y + 28, canvas.wrap(f"备注：{content['remark']}", 30, WIDTH - 2 * _MARGIN), 30, INK)
+    return y
 
 
 def render_image(content: dict, footer: str) -> bytes:
@@ -184,7 +187,7 @@ def render_image(content: dict, footer: str) -> bytes:
     from PIL import Image, ImageDraw
 
     canvas = _Canvas(font_path())
-    canvas.check("".join([content["title"], footer, content.get("unit", ""),
+    canvas.check("".join([content["title"], footer, content.get("unit", ""), "备注：" + content.get("remark", ""),
                           *(item["title"] + item.get("note", "") for item in content["items"])]))
     body = _bars if content["layout"] == BARS else _steps if content["layout"] == STEPS else _cards
 
