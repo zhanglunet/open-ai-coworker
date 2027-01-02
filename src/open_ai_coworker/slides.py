@@ -33,8 +33,15 @@ def _fill(color: str) -> str:
     return f'<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>'
 
 
+# 每段字都写明字体：只有标题会从母版继承，其余的由打开它的软件自己挑，同一页里就不一致。
+# panose 和 pitchFamily 说明是无衬线体，电脑上没装微软雅黑时照着挑相近的
+_FONT = ('<a:latin typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/>'
+         '<a:ea typeface="Microsoft YaHei" panose="020B0503020204020204" pitchFamily="34" charset="-122"/>'
+         '<a:cs typeface="Arial" panose="020B0604020202020204" pitchFamily="34" charset="0"/>')
+
+
 def _run(text: str, size: float, color: str, bold: bool = False) -> str:
-    return (f'<a:r><a:rPr lang="zh-CN" altLang="en-US" sz="{round(size * 100)}" b="{int(bold)}" dirty="0">{_fill(color)}</a:rPr>'
+    return (f'<a:r><a:rPr lang="zh-CN" altLang="en-US" sz="{round(size * 100)}" b="{int(bold)}" dirty="0">{_fill(color)}{_FONT}</a:rPr>'
             f"<a:t>{escape(text)}</a:t></a:r>")
 
 
@@ -197,7 +204,7 @@ def _theme() -> str:
               "accent3": "D97706", "accent4": "7C3AED", "accent5": "DC2626", "accent6": MUTED,
               "hlink": ACCENT, "folHlink": "7C3AED"}
     scheme = "".join(f'<a:{name}><a:srgbClr val="{value}"/></a:{name}>' for name, value in colors.items())
-    font = '<a:latin typeface="Microsoft YaHei"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/>'
+    font = '<a:latin typeface="Arial"/><a:ea typeface="Microsoft YaHei"/><a:cs typeface=""/>'
     solid = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
     line = f'<a:ln w="9525" cap="flat" cmpd="sng" algn="ctr">{solid}<a:prstDash val="solid"/></a:ln>'
     return (f'{_HEAD}<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="AI 同事"><a:themeElements>'

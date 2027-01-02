@@ -163,7 +163,8 @@ def image_content(plan: dict, count: int) -> dict:
             items.append({"title": _text(item.get("标题"), MAX_ITEM_TITLE_CHARS, "一项的标题"), "value": value})
         if not any(item["value"] for item in items):
             raise TooMuch("数值都是 0，画不成条形图")
-        return {**done, "unit": _text(plan.get("单位", ""), MAX_UNIT_CHARS, "单位", empty=True), "items": items}
+        return {**done, "unit": _text(plan.get("单位", ""), MAX_UNIT_CHARS, "单位", empty=True), "items": items,
+                "remark": _text(plan.get("备注", ""), MAX_NOTE_CHARS, "备注", empty=True)}
     raise ModelError("模型用了没有的版式")
 
 
@@ -182,7 +183,7 @@ def outline(kind: str, content: dict) -> list[str]:
                 lines.append(f"{item['title']}：{number_text(item['value'])}{content['unit']}")
             else:
                 lines.append(f"{number}. {item['title']}" + (f"：{item['note']}" if item["note"] else ""))
-        return lines
+        return lines + ([f"备注：{content['remark']}"] if content.get("remark") else [])
     lines = ["封面：" + content["title"] + (f"\n{content['subtitle']}" if content["subtitle"] else "")]
     for number, page in enumerate(content["pages"], 2):
         text = [f"第 {number} 页 {page['title']}"]
@@ -237,7 +238,7 @@ def _numbers(text: str) -> list[str]:
 def unsaid_numbers(kind: str, content: dict, said: list[str]) -> list[str]:
     """内容里有、材料里找不到的数字，请批准的人核对。换算、加总出来的都会列出，宁可多提醒。"""
     if kind == IMAGE:
-        texts = [content["title"]]
+        texts = [content["title"], content.get("remark", "")]
         for item in content["items"]:
             texts += [item["title"], number_text(item["value"]) if "value" in item else item["note"]]
     else:

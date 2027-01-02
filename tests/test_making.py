@@ -171,6 +171,15 @@ class SlidesTest(unittest.TestCase):
                 self.assertIn(text, shown)
             self.assertEqual(page[-2], "由 AI 同事小同整理")
 
+    def test_every_text_names_its_font(self):
+        """不写明的由打开它的软件自己挑，标题和正文会不一样。"""
+        with zipfile.ZipFile(io.BytesIO(render_slides(slides_content(deck(), 0), "x"))) as archive:
+            for name in archive.namelist():
+                if name.startswith("ppt/slides/slide"):
+                    for run in ElementTree.fromstring(archive.read(name)).iter(A + "rPr"):
+                        self.assertEqual((run.find(A + "latin").get("typeface"), run.find(A + "ea").get("typeface")),
+                                         ("Arial", "Microsoft YaHei"))
+
     def test_table_that_cannot_fit(self):
         full = {"版式": "表格", "标题": "满", "表头": ["列" * 30] * 5, "行": [["格" * 30] * 5] * 7, "依据": []}
         with self.assertRaises(TooMuch):
@@ -193,6 +202,12 @@ class ImageTest(unittest.TestCase):
             self.assertEqual((image.format, image.width), ("PNG", infographic.WIDTH))
         filled = steps(内容=[{"标题": "题" * 14, "说明": "满" * 50}] * 6, 标题="长" * 30)
         self.assertGreater(self.draw(filled).height, self.draw(steps()).height)
+
+    def test_bars_remark(self):
+        plan = chart(备注="四组没统计")
+        self.assertIn("备注：四组没统计", outline(IMAGE, image_content(plan, 0)))
+        self.assertGreater(self.draw(plan).size[1], self.draw(chart()).size[1])
+        self.assertEqual(unsaid_numbers(IMAGE, image_content(chart(备注="另有 9 单"), 0), ["42 17.5"]), ["9"])
 
     def test_bars_in_proportion(self):
         image = self.draw(chart(内容=[{"标题": "甲", "数值": 100}, {"标题": "乙", "数值": 50}, {"标题": "丙", "数值": 0}]))

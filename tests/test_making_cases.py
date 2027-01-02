@@ -59,8 +59,12 @@ class CaseScriptTest(FakeServerCase):
         self.assertEqual(code, 0, report)
         plan["待办"][1]["期限"] = "2026-12-30"  # 把下周三算成了这周三
         code, _, report = self.run_main(try_minutes, [plan], "--case", "basic")
+        self.assertEqual(code, 0, report)  # 程序照原话改过来了
+        plan["待办"][1]["负责人"] = ""
+        plan["结论"] = []
+        code, _, report = self.run_main(try_minutes, [plan], "--case", "basic")
         self.assertEqual(code, 1)
-        self.assertIn("哪一天没对上", report)
+        self.assertIn("没有出现：1 月 20|1月20", report)
 
 
 if __name__ == "__main__":

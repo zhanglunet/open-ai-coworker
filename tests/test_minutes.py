@@ -153,9 +153,26 @@ class ComposeTest(unittest.TestCase):
         self.assertIn("负责人：没说清", self.todo(**{"负责人": "赵六"}))
         self.assertIn("负责人：没说清", self.todo(**{"负责人": None}))
         self.assertIn("期限：没说清", self.todo(**{"期限原话": "周四前"}))
-        for changes in ({"期限": "周五"}, {"期限": "2026-12-01"}, {"期限": 5}, {"期限": "2026-12-31"}, {"期限": "2027-01-15"}):
-            with self.subTest(changes=changes):  # 说了期限，只是日期算错了：原话要留着
-                self.assertIn("期限：会上说「周五前」，哪一天没对上", self.todo(**changes))
+        for due in ("周五", "2026-12-01", 5, None, "", "2026-12-31", "2027-01-15"):
+            with self.subTest(due=due):  # 模型没算或算错了，程序照原话算
+                self.assertIn("期限：2027-01-01 星期五（会上说「周五前」）", self.todo(**{"期限": due}))
+        self.assertIn("2027-01-01 星期五 18:00", self.todo(**{"期限": "2027-01-01 18:00"}))
+        lines = [Line("李小明", "00:01", "我月底前写完"), Line("李小明", "00:02", "我 15 号给")]
+        for said, due, source in (("月底前", "", 1), ("月底前", "2026-12-01", 1), ("15 号", "2027-01-16", 2)):
+            with self.subTest(said=said, due=due):  # 程序也算不准的：原话要留着
+                text = minutes._deadline({"期限": due, "期限原话": said}, [lines[source - 1]], HELD)
+                self.assertEqual(text, f"会上说「{said}」，哪一天没对上")
+
+    def test_dates_worked_out_from_the_words(self):
+        for said, day in (
+            ("这周五之前", "2027-01-01"), ("下周三给你", "2027-01-06"), ("下下周一", "2027-01-11"), ("周日", "2027-01-03"),
+            ("明天", "2026-12-29"), ("大后天", "2026-12-31"), ("1 月 15 日前", "2027-01-15"), ("十二月三十号", "2026-12-30"),
+            ("周一", None), ("上周五", None), ("周三或者周五", None), ("明天或者周五", None), ("月底", None), ("20 号", None),
+            ("二月三十号", None), ("尽快", None),
+        ):
+            with self.subTest(said=said):
+                found = minutes._resolve(said, date(2026, 12, 28))
+                self.assertEqual(found and found.isoformat(), day)
 
     def test_dates_checked_against_the_words(self):
         for said, day, right in (
@@ -199,7 +216,12 @@ class ComposeTest(unittest.TestCase):
         text = self.write(**{"回答": "一月先上线搜索", "依据": [1]})
         self.assertIn("一月先上线搜索〔00:00:05〕", text)
         self.assertNotIn("待办", text)
-        self.assertIn("没有标明依据", self.write(**{"回答": "会上没有说到"}))
+        text = self.write(**{"回答": "会上没有说到谁写宣传稿。", "依据": [1, 2]})
+        self.assertNotIn("〔", text)
+        self.assertNotIn("没有标明依据", text)
+        self.assertIn("〔", self.write(**{"回答": "会上没有说到预算，只说了一月上线", "依据": [1]}))
+        self.assertIn("1. 改会议室；负责人", self.todo(**{"内容": "改会议室。"}))
+        self.assertIn("没有标明依据", self.write(**{"回答": "一月上线"}))
 
     def test_bad_format(self):
         for bad in ({"结论": "x"}, {"待办": ["x"]}, {"待办": None}):
