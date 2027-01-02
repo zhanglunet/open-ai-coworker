@@ -127,7 +127,8 @@ def _page(value: object, count: int) -> dict:
         for row in _list(page.get("行"), 1, MAX_ROWS, "表格的行", split=True):
             if not isinstance(row, list) or len(row) != len(head):
                 raise ModelError("模型给的表格每行的列数不一致")
-            rows.append([_text(cell, MAX_CELL_CHARS, "表格的一格", empty=True) for cell in row])
+            # 空着的看不出是没提到还是漏了
+            rows.append([_text(cell, MAX_CELL_CHARS, "表格的一格", empty=True) or "—" for cell in row])
         return {**done, "head": head, "rows": rows}
     raise ModelError("模型用了没有的版式")
 

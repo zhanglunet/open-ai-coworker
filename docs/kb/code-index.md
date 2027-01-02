@@ -73,7 +73,7 @@
 - `src/open_ai_coworker/mailing.py` — 读指定邮箱的邮件：列出、概括、拟回信（见 docs/MODEL-DESIGN.md）。
   - `Mail`, `Mailing`, `parse_request(text)`, `mail_code(mailbox, message_id)`, `parse_summary(text)`, `parse_reply(text)`, `check_reply(body, request, mail)`, `describe(mailboxes)`
 - `src/open_ai_coworker/making.py` — 把群里说的事做成 PPT 或信息图（见 docs/MODEL-DESIGN.md）。
-  - `Making`, `parse_plan(text, kind, count)`, `write_content(kind, name, department, job, messages, ask)`, `render(item)`, `upload(adapter, item)`, `outcome_text(item)`
+  - `Making`, `parse_plan(text, kind, count)`, `write_content(kind, name, department, job, messages, ask)`, `said_texts(job, messages)`, `render(item)`, `upload(adapter, item)`, `outcome_text(item)`
 - `src/open_ai_coworker/meetings.py` — 会议的提议和状态：群成员 @ 机器人提出，直属上级批准后才约，改期和取消也一样。
   - `MeetingStore`, `parse_request(text)`, `parse_moment(text)`, `moment(timestamp)`, `offset_text(timestamp)`, `span_text(start, end, zone)`, `free_spans(busy, start, end)`, `suggest(spans, seconds)`
 - `src/open_ai_coworker/memory.py` — 团队记忆存储（JSON 文件）。

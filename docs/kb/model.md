@@ -202,6 +202,7 @@
   - 类 `Making`：`propose(self, job, delivered, check)`, `report_failure(self, job, error)`, `execute(self, item_id)`, `finish_approved(self, item_id, approver_open_id)`, `report_rejected(self, item_id, approver_open_id)`, `recover(self)`
   - 函数 `parse_plan(text, kind, count)`
   - 函数 `write_content(kind, name, department, job, messages, ask)`
+  - 函数 `said_texts(job, messages)`
   - 函数 `render(item)`
   - 函数 `upload(adapter, item)`
   - 函数 `outcome_text(item)`

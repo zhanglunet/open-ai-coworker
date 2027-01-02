@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from open_ai_coworker.infographic import missing  # noqa: E402
-from open_ai_coworker.making import MAX_ANSWER_CHARS, render, write_content  # noqa: E402
+from open_ai_coworker.making import MAX_ANSWER_CHARS, render, said_texts, write_content  # noqa: E402
 from open_ai_coworker.model import ModelClient, ModelError  # noqa: E402
 from open_ai_coworker.work_content import IMAGE, KIND_NAMES, outline, unsaid_numbers  # noqa: E402
 from try_cases import MAX_CONSECUTIVE_FAILURES  # noqa: E402
@@ -55,14 +55,15 @@ def run_case(case: dict, client: ModelClient, folder: Path) -> tuple[str, list[s
 
     messages = [{"message_id": f"om_{n}", "speaker": speaker, "text": text, "time": ASKED_AT - 60 * (len(case["messages"]) - n)}
                 for n, (speaker, text) in enumerate(case["messages"])]
+    job = {"question": case["request"], "asked_at": ASKED_AT}
     try:
-        content = write_content(case["kind"], "小同", "产品部", {"question": case["request"], "asked_at": ASKED_AT}, messages, ask)
+        content = write_content(case["kind"], "小同", "产品部", job, messages, ask)
     except ValueError as exc:  # 它说做不了，或改过一次仍放不下
         return f"没有做：{exc}", [] if case.get("refuse") else ["应当做出来，却没有做"], calls
     item = {"kind": case["kind"], "content": content, "footer": "由 AI 同事小同根据群聊整理 · 虚构示例"}
     text = "\n".join(outline(case["kind"], content))
     notes = ["应当说做不了，却做了"] if case.get("refuse") else flags(case, text)
-    if unsaid := unsaid_numbers(case["kind"], content, [case["request"], *(m["text"] for m in messages)]):
+    if unsaid := unsaid_numbers(case["kind"], content, said_texts(job, messages)):
         notes.append(f"材料里没有的数字：{'、'.join(unsaid)}")
     if case["kind"] == IMAGE and missing():
         return text, notes, calls

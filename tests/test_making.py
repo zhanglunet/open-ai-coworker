@@ -134,6 +134,13 @@ class ParseTest(unittest.TestCase):
             {"标题": "a", "数值": 1200}, {"标题": "b", "数值": 3}]), 0), ["1,200 和３"]), [])
 
 
+    def test_date_of_the_request_is_known(self):
+        said = making.said_texts({"question": "做 PPT", "asked_at": time.mktime((2026, 12, 28, 15, 0, 0, 0, 0, -1))}, [])
+        self.assertEqual(unsaid_numbers(SLIDES, slides_content(deck(副标题="2026-12-28 群内讨论"), 0), said), ["60"])
+
+    def test_empty_cells_are_marked(self):
+        self.assertIn("测试 | —", "\n".join(outline(SLIDES, slides_content(deck(), 0))))
+
     def test_numbers_shown_exactly(self):
         for value, shown in ((1234567.89, "1234567.89"), (0.00000000001, "0.00000000001"), (0.1, "0.1"), (42.0, "42"),
                              (100, "100"), (1e14, "100000000000000"), (0, "0"), (0.0, "0")):

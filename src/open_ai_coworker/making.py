@@ -65,8 +65,9 @@ _INSTRUCTIONS = {
 {{"版式": "表格", "标题": "分工", "表头": ["事项", "负责人"], "行": [["联调", "李小明"]], "依据": [4]}},
 {{"版式": "对比", "标题": "两种方案", "左": {{"标题": "先上线", "要点": ["快一周"]}}, "右": {{"标题": "等联调完", "要点": ["不用补丁"]}}, "依据": [5]}}]}}
 - 「页」是封面以外的正文，最多 10 页，内容少就少做几页，不要凑页数。说了要几页的，封面也算一页。
+- 副标题写用在哪里或讲什么，不要重复正文。群里交代怎么准备这份材料的话（如「先写清楚」）是说给做材料的人的，不要写进去。
 - 标题不超过 25 字，副标题不超过 40 字，可以为空。要点每页最多 6 条，每条一句话，不超过 45 字。\
-表格最多 5 列、7 行（不含表头），每格不超过 25 字，没有的写空字符串。对比每边最多 5 条，小标题不超过 12 字。
+表格最多 5 列、7 行（不含表头），每格不超过 25 字，原话没说的写「没提到」，不要留空。对比每边最多 5 条，小标题不超过 12 字。
 - 不能做时输出 {{"操作": "不做", "原因": "没有内容" 或 "不明确"}}。
 
 提出要求的时间：{asked_at}""",
@@ -122,6 +123,12 @@ def write_content(
             raise
         print("[work] 模型写的放不下或格式不对，请它改一次")
         return parse_plan(ask(instructions, {**material, "上次的输出": answer, "要改的地方": why}), kind, len(messages))
+
+
+def said_texts(job: dict, messages: list[dict]) -> list[str]:
+    """给过模型的原话和时间，用来核对内容里的数字。"""
+    return [job["question"], format_time(job["asked_at"]), *(m["text"] for m in messages),
+            *(format_time(m["time"]) for m in messages)]
 
 
 def render(item: dict) -> bytes:
@@ -246,8 +253,7 @@ class Making:
                 MAKING, job["message_id"], MAX_ANSWER_CHARS))
         cited = content["sources"] if kind == IMAGE else [n for page in content["pages"] for n in page["sources"]]
         cut = sum(len(messages[n - 1]["text"]) > MAX_MATERIAL_CHARS for n in set(cited))  # 截断的会多出一截说明
-        said = [request, *(m["text"] for m in messages), *(format_time(m["time"]) for m in messages)]
-        unsaid = unsaid_numbers(kind, content, said)
+        unsaid = unsaid_numbers(kind, content, said_texts(job, messages))
         item = {
             "message_id": job["message_id"], "group_id": group_id, "requester_open_id": job["requester"],
             "requester": job["requester_name"] or members.get(job["requester"], ""), "request": request,
